@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-FILES=("handoff.md" "resume.md" "handoff-auto.md" "resume-auto.md")
+FILES=("handoff.md" "resume.md" "handoff-auto.md" "resume-auto.md" "guard-project.md")
 DRY_RUN=0
 
 usage() {

@@ -3,3 +3,5 @@ __pycache__/
 *.bak
 /candidate_models.json
 /opencode.jsonc
+/.scratch/
+/.opencode/commands/

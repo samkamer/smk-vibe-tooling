@@ -8,6 +8,7 @@ Generate a concise, high-density handoff file at `.handoff.md` in the repository
 2. **Introspect First:** Run `git status -s` and `git diff --stat` (plus the last test command output if applicable) to verify exact modified files and test status before writing.
 3. **Reference by Path, Never Inline:** Refer to existing project docs (such as `SPEC.md` or `AGENTS.md`, only if present) and code files by exact path and line ranges—never copy their contents into `.handoff.md`.
 4. **Explicit Active File Map:** List every file modified in this session and every file needed for the immediate next step with `path:start-end` line numbers and key function/class names so the next session reads them directly without spawning `@explore`.
+5. **Carry Access Constraints:** Include the `## Access & Environment Constraints` section, summarized from `docs/agent-policy.md` if present (workspace root, allowed `.scratch/` dirs, external-access protocol, denied secrets, system-tool rules, sub-agent limits, `policy_version`). If no policy doc exists, use the defaults shown below.
 
 ### Required `.handoff.md` Structure
 Write `.handoff.md` using these exact Markdown sections:
@@ -20,6 +21,14 @@ Write `.handoff.md` using these exact Markdown sections:
 
     ## Completed in This Session
     - <bullet list of concrete changes + commit hash if committed>
+
+    ## Access & Environment Constraints
+    - Workspace root: <absolute project path> (no read/write outside without approval + reason)
+    - Allowed scratch: .scratch/{tmp,cache,toolchains,logs}
+    - Never: ~/.ssh, ~/.aws, ~/.gnupg, ~/.config, other repos, /etc, /var
+    - System tools: read/execute allowed; no installs/sudo without approval
+    - Sub-agents: same rules; explore read-only
+    - policy_version: 1
 
     ## Active File Map (Read Directly on Resume)
     - `path/to/file.ext:10-85` — <key functions/classes & role>

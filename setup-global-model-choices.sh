@@ -118,7 +118,16 @@ cat <<'EOF' > "$TEMPLATE_FILE"
     }
   },
   "permission": {
-    "external_directory": "deny",
+    "external_directory": "ask",
+    "read": {
+      "$HOME/.ssh/*": "deny",
+      "$HOME/.aws/*": "deny",
+      "$HOME/.gnupg/*": "deny",
+      "$HOME/.config/*": "ask"
+    },
+    "bash": {
+      "sudo *": "deny"
+    },
     "task": {
       "*": "ask",
       "explore": "allow",

@@ -14,6 +14,19 @@ The installers modify user or project configuration. The analytics scripts open 
 
 ## Quickstart
 
+### 0. Initialize or Refresh Project Guardrails
+
+From the target repository, preview and apply the project guard (safe to re-run anytime):
+
+```bash
+python3 /path/to/toolkit/guard-project.py --dry-run
+python3 /path/to/toolkit/guard-project.py
+```
+
+This creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy, and writes `docs/agent-policy.md`. Add `--install-commands` to also install/update the `handoff`/`resume`/`guard-project` command templates.
+
+External-directory access defaults to **ask**: the agent must state the absolute path, read/write intent, reason, scope, and rejected local alternative first. Secrets (`~/.ssh`, `~/.aws`, `~/.gnupg`) stay denied.
+
 ### 1. Choose Models, Preview, and Install Profiles
 
 Run from the toolkit directory:
@@ -21,7 +34,7 @@ Run from the toolkit directory:
 ```bash
 chmod +x setup-global-model-choices.sh global-handoff-setup.sh \
          recommend-models.py compare_opencode_runs.py active_compute_time.py \
-         zdrcompliant-model-search.sh
+         guard-project.py zdrcompliant-model-search.sh
 ```
 
 Recommended first: let `recommend-models.py` analyze your recent sessions. With no session IDs it uses the **20 most recent root sessions** (use `--recent N` for a different count, or `--recent 0` for all):
@@ -72,6 +85,7 @@ Omit `--models-file` to install the built-in default profile. The default mode d
      "$TOOLKIT_DIR/resume.md" \
      "$TOOLKIT_DIR/handoff-auto.md" \
      "$TOOLKIT_DIR/resume-auto.md" \
+     "$TOOLKIT_DIR/guard-project.md" \
      .opencode/commands/
   chmod 644 .opencode/commands/*.md
   ```
@@ -89,15 +103,17 @@ The auto variants add a `ROUTINE` or `COMPLEX` routing hint for use with `openro
 
 ## 1. Repository Layout & File Roles
 
-Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/`). Notice that `global-handoff-setup.sh` reads `handoff.md`, `resume.md`, `handoff-auto.md`, and `resume-auto.md` from its own directory (`SCRIPT_DIR`), and the Python analytics scripts import `opencode_sessions.py` from the same folder.
+Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/`). Notice that `global-handoff-setup.sh` reads `handoff.md`, `resume.md`, `handoff-auto.md`, `resume-auto.md`, and `guard-project.md` from its own directory (`SCRIPT_DIR`), and the Python analytics scripts import `opencode_sessions.py` from the same folder.
 
 | File | Category | Purpose |
 | ----- | ----- | ----- |
 | `setup-global-model-choices.sh` | Installer | Safely deep-merges (or overwrites with `--overwrite`) the `complex` / `routine` Tab profiles, cheap `@explore` sub-agent pinning, and `@general` restrictions into `~/.config/opencode/opencode.jsonc` with schema pre-validation and backups. Pass `--models-file candidate_models.json` to substitute model slugs saved by `recommend-models.py`. |
-| `global-handoff-setup.sh` | Installer | Installs `handoff.md`, `resume.md`, `handoff-auto.md`, and `resume-auto.md` into `~/.config/opencode/commands/` with `644` permissions and timestamped backups. |
+| `global-handoff-setup.sh` | Installer | Installs `handoff.md`, `resume.md`, `handoff-auto.md`, `resume-auto.md`, and `guard-project.md` into `~/.config/opencode/commands/` with `644` permissions and timestamped backups. |
 | `handoff.md` & `resume.md` | Slash Commands | Standard checkpoint pair (< 350 words) with an explicit `Active File Map` (`path:start-end`) so fresh sessions read target files directly without `@explore` scans. |
 | `handoff-auto.md` & `resume-auto.md` | Slash Commands | Variants that add a `## Routing Hint` (`ROUTINE` vs. `COMPLEX`) for sessions using `openrouter/auto` or `openrouter/auto-code`. |
 | `opencode_sessions.py` | Shared Library | Read-only SQLite helper module used by the three analytics scripts to expand child sessions and compute assistant-message intervals. |
+| `guard-project.py` | Setup | Re-runnable project guard: creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy (V1 `permission` now, V2 `permissions` when supported), and writes `docs/agent-policy.md`; `--install-commands` additionally installs command templates. |
+| `guard-project.md` | Slash Command | Asks the agent to run `guard-project.py` (preview first) to initialize or refresh guardrails in the current project. |
 | `recommend-models.py` | Telemetry & Audit | Audits configured slugs against OpenRouter's live catalog and simulates costs across candidate models using recorded token buckets. ZDR filtering is on by default; pass `--no-zdr-ok` to include non-ZDR models. Use `--complex-model <rank> --routine-model <rank>` (optionally `--explore-model <rank>`) with `--save` to write a `candidate_models.json` sidecar for the installer, then `--check-file candidate_models.json` to re-validate it against the live catalog before installing. `--catalog-cache <path>` caches the catalog and `--offline` reuses it without network access. Simulations are estimates, not actual charges. |
 | `compare_opencode_runs.py` | Telemetry | Lists recent sessions (`--list`) with recorded cost, working directory, and a total-cost footer, optionally filtered by `--days N` or `--dir`; `--estimate-auto-cost SLUG` estimates the missing cost of zero-cost `openrouter/auto` messages. Also compares recorded token/cost fields, cache-rate estimates, and root-assistant interval sums between a continuous session and handoff sessions. |
 | `active_compute_time.py` | Telemetry | Reports overlapping (`union`) versus raw (`sum`) assistant-message wall-clock intervals. These are observational durations, not guaranteed LLM execution time. |
@@ -169,7 +185,7 @@ Before launching OpenCode in a repository, check for a project `./opencode.jsonc
    - `/resume` for a handoff written by `/handoff`.
    - `/resume-auto` for a handoff written by `/handoff-auto` and containing a `## Routing Hint`.
 
-   Resume verifies `git status -s`, reads the exact `path:start-end` ranges in `## Active File Map`, and executes `## Immediate Next Step` without an exploratory repository scan.
+   Resume applies `## Access & Environment Constraints` (workspace boundary, `.scratch/`, external `ask` protocol) before `git status -s`, then reads the exact `path:start-end` ranges in `## Active File Map`, and executes `## Immediate Next Step` without an exploratory repository scan.
 
    3. **Stick to two milestones:** Keep edits in the main session, do not delegate to `@general`, and stop once both milestones pass verification or the session reaches approximately 40 assistant turns.
 
@@ -378,6 +394,8 @@ Verified on 2026-12-07 against Python 3.14.4, GNU bash 5.3.9, and OpenCode CLI 1
 - **Database:** scripts read only `session` and `message`; `parent_id` and `directory` are optional. Without `parent_id`, child sessions are not expanded; without `directory`, listings show `-`. Both tools open the database read-only.
 - **Python:** standard library only; no third-party packages are required.
 - **OpenCode CLI:** `setup-global-model-choices.sh` and `select-openrouter-models-optimized-for-cost.py` validate the candidate config with `opencode debug config --pure` under an isolated `HOME`. If the CLI is missing, the installer warns and skips validation, and the selector warns but still writes; pass `--require-validation` there to make a missing CLI fatal.
+- **Permission schema:** `guard-project.py` emits V1 `permission` rules on OpenCode 1.x (the current install rejects V2 `permissions`) and automatically emits V2 `permissions`/`agents` when the CLI accepts them. Use `--permission-format v1|v2` to override.
+- **Access guardrails:** the project config sets `external_directory: ask`, denies `~/.ssh`, `~/.aws`, and `~/.gnupg`, and keeps `explore` read-only. Bash rules (`sudo *` deny) are defense-in-depth; use a container for hard isolation.
 - **Network:** `--check-config`, `--check-file`, catalog fetches, and `zdrcompliant-model-search.sh` need network access. Use `recommend-models.py --catalog-cache <path> --offline` for repeat or air-gapped audits.
 
 Migrating from an older setup:

@@ -11,6 +11,7 @@ Generate a concise, high-density handoff file at `.handoff.md` in the repository
    - `COMPLEX` — multi-file refactor, concurrency/state-machine logic, tricky failing test diagnosis, or architectural change (signals `auto-router` to select a high-capability reasoning model).
 4. **Reference by Path, Never Inline:** Refer to existing project docs (such as `SPEC.md` or `AGENTS.md`, only if present) and code files by exact path and line ranges—never copy their contents into `.handoff.md`.
 5. **Explicit Active File Map:** Provide exact `path:start-end` line ranges and symbol names so `/resume-auto` reads them directly without `@explore` sub-agent overhead.
+6. **Carry Access Constraints:** Include the `## Access & Environment Constraints` section, summarized from `docs/agent-policy.md` if present (workspace root, allowed `.scratch/` dirs, external-access protocol, denied secrets, system-tool rules, sub-agent limits, `policy_version`). If no policy doc exists, use the defaults shown below.
 
 ### Required `.handoff.md` Structure
 Write `.handoff.md` using these exact Markdown sections:
@@ -27,6 +28,14 @@ Write `.handoff.md` using these exact Markdown sections:
 
     ## Completed in This Session
     - <bullet list of concrete changes + commit hash if committed>
+
+    ## Access & Environment Constraints
+    - Workspace root: <absolute project path> (no read/write outside without approval + reason)
+    - Allowed scratch: .scratch/{tmp,cache,toolchains,logs}
+    - Never: ~/.ssh, ~/.aws, ~/.gnupg, ~/.config, other repos, /etc, /var
+    - System tools: read/execute allowed; no installs/sudo without approval
+    - Sub-agents: same rules; explore read-only
+    - policy_version: 1
 
     ## Active File Map (Read Directly on Resume)
     - `path/to/file.ext:10-85` — <key functions/classes & role>

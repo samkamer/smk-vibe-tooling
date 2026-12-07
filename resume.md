@@ -5,11 +5,12 @@ Resume the active task from `.handoff.md` in the repository root with minimal to
 
 ### Startup & Execution Protocol (Execute in Order)
 1. **Read Handoff State:** Read `.handoff.md` (and `SPEC.md` only if it exists and is referenced in `.handoff.md`). If `.handoff.md` does not exist, stop and ask the user what task to start.
-2. **Verify Workspace:** Run `git status -s` to confirm the working tree matches `.handoff.md`.
-3. **Targeted Direct Reads Only:** Read **only** the exact file paths and line ranges listed under `## Active File Map` in `.handoff.md`.
+2. **Apply Access Constraints:** Read `## Access & Environment Constraints` (and `docs/agent-policy.md` if referenced). Do not read, write, or execute outside the workspace unless explicitly approved. Before asking, state the absolute path/command, read vs write, why the workspace cannot satisfy it, the scope, and the local alternative you rejected. If the section is missing, default to `external_directory: ask` and deny `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config`, and other repositories.
+3. **Verify Workspace:** Run `git status -s` to confirm the working tree matches `.handoff.md`.
+4. **Targeted Direct Reads Only:** Read **only** the exact file paths and line ranges listed under `## Active File Map` in `.handoff.md`.
    - **DO NOT** spawn `@explore` or `@general` sub-agents to scan the repository.
    - **DO NOT** read unrelated files unless a test failure explicitly points to them.
-4. **Execute Immediate Next Step:** Perform the concrete action listed under `## Immediate Next Step` directly in this main session, run its verification command, and report exact pass/fail results.
+5. **Execute Immediate Next Step:** Perform the concrete action listed under `## Immediate Next Step` directly in this main session, run its verification command, and report exact pass/fail results.
 
 ### Session Guardrails
 - Execute edits directly in this main session to preserve prompt cache warmth—do not delegate edits or reviews to `@general` sub-agents.

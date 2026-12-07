@@ -11,7 +11,7 @@ import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-COMMAND_FILES = ["handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md"]
+COMMAND_FILES = ["handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md"]
 
 
 def run(script, *args, cwd, env=None):
@@ -1529,6 +1529,129 @@ def test_list_without_flag_does_not_estimate(monkeypatch, tmp_path, capsys):
     assert rc == 0
     assert "Estimated auto cost" not in out
     assert "0.0002" not in out
+
+
+def _load_guard_project_module():
+    spec = importlib.util.spec_from_file_location(
+        "guard_project", REPO_ROOT / "guard-project.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _init_env(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    return {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+
+
+def test_guard_project_scaffolds_project(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _init_env(tmp_path)
+
+    result = run("guard-project.py", "--project-root", str(project), cwd=project, env=env)
+
+    assert result.returncode == 0, result.stderr
+    for name in ("tmp", "cache", "toolchains", "logs"):
+        assert (project / ".scratch" / name).is_dir()
+    gitignore = (project / ".gitignore").read_text().splitlines()
+    assert "/.scratch/" in gitignore
+
+    cfg = json.loads((project / "opencode.jsonc").read_text())
+    assert cfg["permission"]["external_directory"] == "ask"
+    assert cfg["permission"]["task"]["explore"] == "allow"
+    assert "$HOME/.ssh/*" in cfg["permission"]["read"]
+
+    policy = (project / "docs" / "agent-policy.md").read_text()
+    assert "policy_version: 1" in policy
+    assert not (project / ".opencode" / "commands").exists()
+
+
+def test_guard_project_install_commands_is_opt_in(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _init_env(tmp_path)
+
+    result = run(
+        "guard-project.py",
+        "--project-root", str(project),
+        "--install-commands",
+        cwd=project, env=env,
+    )
+
+    assert result.returncode == 0, result.stderr
+    for name in COMMAND_FILES:
+        assert (project / ".opencode" / "commands" / name).is_file()
+
+
+def test_guard_project_dry_run_writes_nothing(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _init_env(tmp_path)
+
+    result = run(
+        "guard-project.py", "--project-root", str(project), "--dry-run", cwd=project, env=env
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "[dry-run]" in result.stdout
+    assert not (project / ".scratch").exists()
+    assert not (project / "opencode.jsonc").exists()
+    assert not (project / ".opencode").exists()
+
+
+def test_guard_project_preserves_config_and_backs_up(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _init_env(tmp_path)
+    config = project / "opencode.jsonc"
+    original = '{"custom_key": "keep_me", "permission": {"edit": "allow"}}\n'
+    config.write_text(original)
+
+    result = run("guard-project.py", "--project-root", str(project), cwd=project, env=env)
+
+    assert result.returncode == 0, result.stderr
+    cfg = json.loads(config.read_text())
+    assert cfg["custom_key"] == "keep_me"
+    assert cfg["permission"]["edit"] == "allow"
+    assert cfg["permission"]["external_directory"] == "ask"
+
+    backups = list(project.glob("opencode.jsonc.*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text() == original
+
+
+def test_guard_project_is_idempotent(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _init_env(tmp_path)
+
+    first = run("guard-project.py", "--project-root", str(project), cwd=project, env=env)
+    second = run("guard-project.py", "--project-root", str(project), cwd=project, env=env)
+
+    assert first.returncode == 0, first.stderr
+    assert second.returncode == 0, second.stderr
+    assert not list(project.glob("opencode.jsonc.*.bak"))
+    assert (project / ".gitignore").read_text().splitlines().count("/.scratch/") == 1
+
+
+def test_guard_project_v2_policy_is_idempotent():
+    module = _load_guard_project_module()
+    first = module.apply_policy({}, "v2")
+    second = module.apply_policy(first, "v2")
+
+    assert "permissions" in first
+    assert "permission" not in first
+    assert len(second["permissions"]) == len(first["permissions"])
+
+
+def test_handoff_templates_carry_access_constraints():
+    for name in ("handoff.md", "handoff-auto.md"):
+        assert "## Access & Environment Constraints" in (REPO_ROOT / name).read_text()
+    for name in ("resume.md", "resume-auto.md"):
+        assert "Apply Access Constraints" in (REPO_ROOT / name).read_text()
 
 
 def _load_select_module():
