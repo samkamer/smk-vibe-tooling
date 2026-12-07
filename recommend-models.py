@@ -10,6 +10,7 @@ import json
 import re
 import sqlite3
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import quote
@@ -251,15 +252,25 @@ def main() -> int:
     if not args.check_config and not args.session_ids:
         parser.error("Provide one or more session_ids, or run with --check-config.")
 
-    pricing = fetch_openrouter_pricing()
+    try:
+        pricing = fetch_openrouter_pricing()
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+        print(f"Error fetching OpenRouter catalog: {exc}", file=sys.stderr)
+        return 1
 
+    audit_status = 0
     if args.check_config:
-        status = check_config_models(args.config, pricing)
+        audit_status = check_config_models(args.config, pricing)
         if not args.session_ids:
-            return status
+            return audit_status
         print()
 
-    conn = connect_readonly(args.db)
+    try:
+        conn = connect_readonly(args.db)
+    except FileNotFoundError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
     with conn:
         buckets = extract_workload(conn, args.session_ids)
 
@@ -277,6 +288,10 @@ def main() -> int:
         root_usd = calc_bucket_cost(r, rates)
         sub_usd = calc_bucket_cost(s, rates)
         results.append((root_usd + sub_usd, root_usd, sub_usd, mid, rates))
+
+    if not results:
+        print("Error: none of the requested models were found in the OpenRouter catalog.", file=sys.stderr)
+        return 1 if audit_status == 0 else audit_status
 
     results.sort(key=lambda x: x[0])
 

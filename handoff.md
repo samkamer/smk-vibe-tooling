@@ -32,4 +32,4 @@ Write `.handoff.md` using these exact Markdown sections:
     1. <single concrete action to execute first>
     2. <verification command to run>
 
-After writing `.handoff.md`, confirm it is untracked (`git status -s`), output a 2-line confirmation with the path `.handoff.md`, and stop—do not start new implementation work.
+After writing `.handoff.md`, confirm it is not tracked by Git (`git ls-files --error-unmatch .handoff.md` should fail; `git status -s --ignored .handoff.md` shows `??` or `!!`), output a 2-line confirmation with the path `.handoff.md`, and stop—do not start new implementation work.

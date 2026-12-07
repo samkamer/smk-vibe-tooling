@@ -1,146 +1,130 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-mkdir -p .opencode/commands
-chmod 755 .opencode .opencode/commands
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+FILES=("handoff.md" "resume.md" "handoff-auto.md" "resume-auto.md")
+DRY_RUN=0
+ADD_EXCLUDE=0
 
-cat <<'EOF' > .opencode/commands/handoff.md
----
-description: Write a high-density, state-aware .handoff.md with an explicit Active File Map and exit cleanly
----
-Generate a concise, high-density handoff file at `.handoff.md` in the repository root so a fresh session can resume immediately without re-exploring the codebase.
+usage() {
+  cat <<'EOF'
+Usage: setup-handoff.sh [OPTIONS]
 
-### Strict Rules
-1. **Budget:** Keep `.handoff.md` under **350 words** (≤ 450 tokens). No prose fluff, no greetings, no pasted source code blocks.
-2. **Introspect First:** Run `git status -s` and `git diff --stat` (plus the last test command output if applicable) to verify exact modified files and test status before writing.
-3. **Reference by Path, Never Inline:** Refer to existing project docs (such as `SPEC.md` or `AGENTS.md`, only if present) and code files by exact path and line ranges—never copy their contents into `.handoff.md`.
-4. **Explicit Active File Map:** List every file modified in this session and every file needed for the immediate next step with `path:start-end` line numbers and key function/class names so the next session reads them directly without spawning `@explore`.
+Install handoff/resume slash commands into ./.opencode/commands/.
 
-### Required `.handoff.md` Structure
-Write `.handoff.md` using these exact Markdown sections:
-
-    # Session Handoff
-
-    ## Goal & Current Milestone
-    - Active goal/milestone: <feature/task name, plus SPEC.md section path only if SPEC.md exists>
-    - Status: <PASSING | FAILING | IN_PROGRESS> (`<exact test or verification command, or "none">`)
-
-    ## Completed in This Session
-    - <bullet list of concrete changes + commit hash if committed>
-
-    ## Active File Map (Read Directly on Resume)
-    - `path/to/file.ext:10-85` — <key functions/classes & role>
-    - `tests/test_file.ext:1-60` — <test coverage or next-step target>
-
-    ## Decisions, Constraints & Gotchas
-    - <non-obvious edge cases, environment constraints, or failed approaches not to repeat>
-
-    ## Immediate Next Step
-    1. <single concrete action to execute first>
-    2. <verification command to run>
-
-After writing `.handoff.md`, confirm it is untracked (`git status -s`), output a 2-line confirmation with the path `.handoff.md`, and stop—do not start new implementation work.
+Options:
+  -n, --dry-run   Show planned changes without modifying files
+  --exclude       Add .opencode/ and .handoff.md to .git/info/exclude
+  -h, --help      Show this help message
 EOF
+}
 
-cat <<'EOF' > .opencode/commands/resume.md
----
-description: Resume work from .handoff.md without cold-start codebase exploration
----
-Resume the active task from `.handoff.md` in the repository root with minimal token overhead.
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -n|--dry-run)
+      DRY_RUN=1
+      ;;
+    --exclude)
+      ADD_EXCLUDE=1
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
 
-### Startup & Execution Protocol (Execute in Order)
-1. **Read Handoff State:** Read `.handoff.md` (and `SPEC.md` only if it exists and is referenced in `.handoff.md`). If `.handoff.md` does not exist, stop and ask the user what task to start.
-2. **Verify Workspace:** Run `git status -s` to confirm the working tree matches `.handoff.md`.
-3. **Targeted Direct Reads Only:** Read **only** the exact file paths and line ranges listed under `## Active File Map` in `.handoff.md`.
-   - **DO NOT** spawn `@explore` or `@general` sub-agents to scan the repository.
-   - **DO NOT** read unrelated files unless a test failure explicitly points to them.
-4. **Execute Immediate Next Step:** Perform the concrete action listed under `## Immediate Next Step` directly in this main session, run its verification command, and report exact pass/fail results.
+for fname in "${FILES[@]}"; do
+  if [ ! -r "$SCRIPT_DIR/$fname" ]; then
+    echo "Error: missing template file: $SCRIPT_DIR/$fname" >&2
+    exit 1
+  fi
+done
 
-### Session Guardrails
-- Execute edits directly in this main session to preserve prompt cache warmth—do not delegate edits or reviews to `@general` sub-agents.
-- Complete **one milestone or discrete fix** per session. Once it passes tests (or if this session reaches **~40 assistant turns**), stop and remind the user to run `/handoff` before starting the next feature.
-EOF
+if [ "$ADD_EXCLUDE" -eq 1 ]; then
+  if ! EXCLUDE_FILE="$(git rev-parse --git-path info/exclude 2>/dev/null)"; then
+    echo "Error: --exclude requested, but current directory is not a Git repository." >&2
+    exit 1
+  fi
+fi
 
-cat <<'EOF' > .opencode/commands/handoff-auto.md
----
-description: Write a complexity-tagged .handoff.md optimized for openrouter/auto-code routing
----
-Generate a concise, high-density handoff file at `.handoff.md` in the repository root tailored for `openrouter/auto` / `openrouter/auto-code` dynamic model routing.
+CMD_DIR=".opencode/commands"
+BACKUP_DIR="$CMD_DIR/backups"
+TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 
-### Strict Rules
-1. **Budget:** Keep `.handoff.md` under **350 words** (≤ 450 tokens). No prose fluff, no greetings, no pasted source code blocks.
-2. **Introspect First:** Run `git status -s` and `git diff --stat` to verify exact modified files and current test state before writing.
-3. **Classify Next-Step Complexity:** Tag `## Routing Hint` as either:
-   - `ROUTINE` — single-file edit, straightforward CLI/script logic, test addition, or deterministic bug fix (allows fast/low-cost auto-routing without deep reasoning).
-   - `COMPLEX` — multi-file refactor, concurrency/state-machine logic, tricky failing test diagnosis, or architectural change (signals `auto-router` to select a high-capability reasoning model).
-4. **Reference by Path, Never Inline:** Refer to existing project docs (such as `SPEC.md` or `AGENTS.md`, only if present) and code files by exact path and line ranges—never copy their contents into `.handoff.md`.
-5. **Explicit Active File Map:** Provide exact `path:start-end` line ranges and symbol names so `/resume-auto` reads them directly without `@explore` sub-agent overhead.
+next_backup_path() {
+  local base="$1"
+  local candidate="$BACKUP_DIR/${base}.${TIMESTAMP}.bak"
+  local n=1
+  while [ -e "$candidate" ]; do
+    candidate="$BACKUP_DIR/${base}.${TIMESTAMP}.${n}.bak"
+    n=$((n + 1))
+  done
+  printf '%s\n' "$candidate"
+}
 
-### Required `.handoff.md` Structure
-Write `.handoff.md` using these exact Markdown sections:
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo "[dry-run] Target directory: $CMD_DIR"
+  for fname in "${FILES[@]}"; do
+    if [ -f "$CMD_DIR/$fname" ]; then
+      echo "[dry-run] Backup: $CMD_DIR/$fname -> $(next_backup_path "$fname")"
+    fi
+    echo "[dry-run] Install: $SCRIPT_DIR/$fname -> $CMD_DIR/$fname (644)"
+  done
+  if [ "$ADD_EXCLUDE" -eq 1 ]; then
+    echo "[dry-run] Ensure .opencode/ and .handoff.md in $EXCLUDE_FILE"
+  fi
+  exit 0
+fi
 
-    # Session Handoff
+for dir in ".opencode" "$CMD_DIR"; do
+  if [ ! -d "$dir" ]; then
+    mkdir -p "$dir"
+    chmod 755 "$dir"
+  fi
+done
 
-    ## Routing Hint
-    - Tier: <ROUTINE | COMPLEX>
-    - Reason: <one-line justification based on immediate next step>
+backed_up=0
+for fname in "${FILES[@]}"; do
+  if [ -f "$CMD_DIR/$fname" ]; then
+    if [ ! -d "$BACKUP_DIR" ]; then
+      mkdir -p "$BACKUP_DIR"
+      chmod 700 "$BACKUP_DIR"
+    fi
+    backup_target="$(next_backup_path "$fname")"
+    cp -p "$CMD_DIR/$fname" "$backup_target"
+    echo "Backed up: $CMD_DIR/$fname -> $backup_target"
+    backed_up=$((backed_up + 1))
+  fi
+done
 
-    ## Goal & Current Milestone
-    - Active goal/milestone: <feature/task name, plus SPEC.md section path only if SPEC.md exists>
-    - Status: <PASSING | FAILING | IN_PROGRESS> (`<exact test or verification command, or "none">`)
+if [ "$backed_up" -eq 0 ]; then
+  echo "No existing project handoff/resume command files found; skipping backup."
+fi
 
-    ## Completed in This Session
-    - <bullet list of concrete changes + commit hash if committed>
+for fname in "${FILES[@]}"; do
+  cp "$SCRIPT_DIR/$fname" "$CMD_DIR/$fname"
+  chmod 644 "$CMD_DIR/$fname"
+done
 
-    ## Active File Map (Read Directly on Resume)
-    - `path/to/file.ext:10-85` — <key functions/classes & role>
-    - `tests/test_file.ext:1-60` — <test coverage or next-step target>
-
-    ## Decisions, Constraints & Gotchas
-    - <non-obvious edge cases, environment constraints, or failed approaches not to repeat>
-
-    ## Immediate Next Step
-    1. <single concrete action to execute first>
-    2. <verification command to run>
-
-After writing `.handoff.md`, confirm it is untracked (`git status -s`), output a 2-line confirmation with the path `.handoff.md` and chosen `Routing Hint` tier, and stop.
-EOF
-
-cat <<'EOF' > .opencode/commands/resume-auto.md
----
-description: Resume from .handoff.md using Routing Hint complexity calibration and zero cold-start exploration
----
-Resume the active task from `.handoff.md` in the repository root, calibrating reasoning depth to the `## Routing Hint` tier so `openrouter/auto` / `openrouter/auto-code` avoids unnecessary reasoning-token bloat.
-
-### Startup & Execution Protocol (Execute in Order)
-1. **Read Handoff State & Routing Tier:** Read `.handoff.md` (and `SPEC.md` only if it exists and is referenced in `.handoff.md`). If `.handoff.md` does not exist, stop and ask the user what task to start. Check `## Routing Hint` (`ROUTINE` vs. `COMPLEX`):
-   - If **`ROUTINE`**: Keep responses terse, skip extended deliberation, and execute straightforward edits and test runs directly.
-   - If **`COMPLEX`**: Carefully verify edge cases and invariants across the mapped files before editing.
-2. **Verify Workspace:** Run `git status -s` to confirm the working tree matches `.handoff.md`.
-3. **Targeted Direct Reads Only:** Read **only** the exact file paths and line ranges listed under `## Active File Map` in `.handoff.md`.
-   - **DO NOT** spawn `@explore` or `@general` sub-agents to scan the repository.
-   - **DO NOT** read unrelated files unless a test failure explicitly points to them.
-4. **Execute Immediate Next Step:** Perform the concrete action listed under `## Immediate Next Step` directly in this main session, run its verification command, and report exact pass/fail results.
-
-### Session Guardrails
-- Execute edits directly in this main session—never spawn `@general` sub-agents for edits or reviews (each sub-agent resets cache context and triggers independent `auto-router` calls).
-- Complete **one milestone or discrete fix** per session. Once it passes tests (or if this session reaches **~40 assistant turns**), stop and remind the user to run `/handoff-auto` before starting the next feature.
-EOF
-
-chmod 644 .opencode/commands/handoff.md \
-          .opencode/commands/resume.md \
-          .opencode/commands/handoff-auto.md \
-          .opencode/commands/resume-auto.md
-
-if EXCLUDE_FILE="$(git rev-parse --git-path info/exclude 2>/dev/null)"; then
+if [ "$ADD_EXCLUDE" -eq 1 ]; then
   mkdir -p "$(dirname "$EXCLUDE_FILE")"
   touch "$EXCLUDE_FILE"
   for pattern in '.opencode/' '.handoff.md'; do
     if ! grep -qxF "$pattern" "$EXCLUDE_FILE"; then
       printf '%s\n' "$pattern" >> "$EXCLUDE_FILE"
+      echo "Added to $EXCLUDE_FILE: $pattern"
     fi
   done
 fi
 
-ls -la .opencode/commands/
-git status -s
+ls -la "$CMD_DIR"
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git status -s
+fi

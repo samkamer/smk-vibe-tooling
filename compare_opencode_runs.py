@@ -171,8 +171,9 @@ def list_recent_sessions(
 
     if directory and has_dir:
         resolved = str(Path(directory).expanduser().resolve())
-        where_clauses.append("(s.directory = ? OR s.directory LIKE ?)")
-        params.extend([resolved, f"{resolved}/%"])
+        escaped = resolved.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where_clauses.append("(s.directory = ? OR s.directory LIKE ? ESCAPE '\\')")
+        params.extend([resolved, f"{escaped}/%"])
     elif directory and not has_dir:
         print("Warning: 'directory' column not found in session table; showing all directories.", file=sys.stderr)
 

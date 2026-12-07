@@ -1,34 +1,60 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONFIG_DIR="$HOME/.config/opencode"
+DRY_RUN=0
+OVERWRITE=0
+
+usage() {
+  cat <<'EOF'
+Usage: setup-global-model-choices.sh [OPTIONS]
+
+Install or merge global OpenCode model choices into ~/.config/opencode/opencode.jsonc.
+
+Options:
+  -n, --dry-run   Validate and show planned changes without modifying files
+  --overwrite     Replace existing opencode.jsonc instead of merging
+  -h, --help      Show this help message
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -n|--dry-run)
+      DRY_RUN=1
+      ;;
+    --overwrite)
+      OVERWRITE=1
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
 BACKUP_DIR="$CONFIG_DIR/backups"
 TARGET_FILE="$CONFIG_DIR/opencode.jsonc"
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 
-mkdir -p "$CONFIG_DIR"
-chmod 755 "$CONFIG_DIR"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
 
-for existing in "$CONFIG_DIR/opencode.jsonc" "$CONFIG_DIR/opencode.json"; do
-  if [ -f "$existing" ]; then
-    mkdir -p "$BACKUP_DIR"
-    chmod 755 "$BACKUP_DIR"
-    base_name="$(basename "$existing")"
-    cp -p "$existing" "$BACKUP_DIR/${base_name}.${TIMESTAMP}.bak"
-    echo "Backed up: $existing -> $BACKUP_DIR/${base_name}.${TIMESTAMP}.bak"
-  fi
-done
+TEMPLATE_FILE="$WORK_DIR/template.jsonc"
+CANDIDATE_FILE="$WORK_DIR/candidate.jsonc"
 
-cat <<'EOF' > "$TARGET_FILE"
+cat <<'EOF' > "$TEMPLATE_FILE"
 {
   "$schema": "https://opencode.ai/config.json",
-  // Default model when OpenCode launches
   "model": "openrouter/anthropic/claude-sonnet-4.6",
-  // Background session titles & compaction summaries
   "small_model": "openrouter/qwen/qwen3.5-flash-02-23",
-
   "agent": {
-    // Primary agent 1: Deep architectural work, multi-file refactors, tricky debugging
     "complex": {
       "mode": "primary",
       "description": "Frontier model for multi-file refactors, architecture, and complex debugging",
@@ -43,8 +69,6 @@ cat <<'EOF' > "$TARGET_FILE"
         }
       }
     },
-
-    // Primary agent 2: Straightforward edits, CLI scripts, unit tests, deterministic fixes
     "routine": {
       "mode": "primary",
       "description": "Fast, low-cost model for single-file edits, tests, and routine tasks",
@@ -59,19 +83,14 @@ cat <<'EOF' > "$TARGET_FILE"
         }
       }
     },
-
-    // Read-only codebase search subagent pinned to the ultra-cheap model
     "explore": {
       "mode": "subagent",
       "model": "openrouter/qwen/qwen3.5-flash-02-23"
     },
-
-    // Disable built-in 'build' so Tab cycles cleanly through complex -> routine -> plan
     "build": {
       "disable": true
     }
   },
-
   "permission": {
     "external_directory": "deny",
     "task": {
@@ -80,7 +99,6 @@ cat <<'EOF' > "$TARGET_FILE"
       "general": "deny"
     }
   },
-
   "compaction": {
     "auto": true,
     "keep": { "tokens": 15000 },
@@ -89,6 +107,131 @@ cat <<'EOF' > "$TARGET_FILE"
 }
 EOF
 
-chmod 644 "$TARGET_FILE"
-echo "Installed: $TARGET_FILE (644)"
-opencode debug config >/dev/null && echo "Verified: OpenCode config schema is valid."
+EXISTING_SOURCE=""
+if [ -f "$TARGET_FILE" ]; then
+  EXISTING_SOURCE="$TARGET_FILE"
+elif [ -f "$CONFIG_DIR/opencode.json" ]; then
+  EXISTING_SOURCE="$CONFIG_DIR/opencode.json"
+fi
+
+if [ "$OVERWRITE" -eq 0 ] && [ -n "$EXISTING_SOURCE" ]; then
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "Error: python3 is required to merge existing config ($EXISTING_SOURCE). Use --overwrite to replace." >&2
+    exit 1
+  fi
+  python3 - "$EXISTING_SOURCE" "$TEMPLATE_FILE" "$CANDIDATE_FILE" <<'PYEOF'
+import json
+import re
+import sys
+from pathlib import Path
+
+def strip_jsonc(text: str) -> str:
+    pattern = re.compile(r'("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*[\s\S]*?\*/', re.MULTILINE)
+    no_comments = pattern.sub(lambda m: m.group(1) if m.group(1) else "", text)
+    return re.sub(r",(\s*[}\]])", r"\1", no_comments)
+
+def deep_merge(base, overlay):
+    if isinstance(base, dict) and isinstance(overlay, dict):
+        merged = dict(base)
+        for k, v in overlay.items():
+            if k in merged and isinstance(merged[k], dict) and isinstance(v, dict):
+                merged[k] = deep_merge(merged[k], v)
+            else:
+                merged[k] = v
+        return merged
+    return overlay
+
+existing_path = Path(sys.argv[1])
+template_path = Path(sys.argv[2])
+out_path = Path(sys.argv[3])
+
+try:
+    base_cfg = json.loads(strip_jsonc(existing_path.read_text(encoding="utf-8")))
+except Exception as exc:
+    print(f"Error parsing existing config {existing_path}: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+if not isinstance(base_cfg, dict):
+    print(f"Error: existing config {existing_path} root must be a JSON object.", file=sys.stderr)
+    sys.exit(1)
+
+overlay_cfg = json.loads(strip_jsonc(template_path.read_text(encoding="utf-8")))
+merged_cfg = deep_merge(base_cfg, overlay_cfg)
+out_path.write_text(json.dumps(merged_cfg, indent=2) + "\n", encoding="utf-8")
+PYEOF
+  MODE_DESC="merge from $EXISTING_SOURCE"
+else
+  cp "$TEMPLATE_FILE" "$CANDIDATE_FILE"
+  if [ -n "$EXISTING_SOURCE" ]; then
+    MODE_DESC="overwrite"
+  else
+    MODE_DESC="create"
+  fi
+fi
+
+if command -v opencode >/dev/null 2>&1; then
+  VAL_HOME="$WORK_DIR/val-home"
+  mkdir -p "$VAL_HOME/.config/opencode"
+  cp "$CANDIDATE_FILE" "$VAL_HOME/.config/opencode/opencode.jsonc"
+  if ! HOME="$VAL_HOME" XDG_CONFIG_HOME="$VAL_HOME/.config" XDG_DATA_HOME="$VAL_HOME/.local/share" XDG_CACHE_HOME="$VAL_HOME/.cache" XDG_STATE_HOME="$VAL_HOME/.local/state" opencode debug config --pure >/dev/null; then
+    echo "Error: candidate OpenCode configuration failed schema validation; no files were modified." >&2
+    exit 1
+  fi
+  echo "Verified: candidate OpenCode config schema is valid."
+else
+  echo "Warning: opencode CLI not found; skipped schema validation." >&2
+fi
+
+next_backup_path() {
+  local base="$1"
+  local candidate="$BACKUP_DIR/${base}.${TIMESTAMP}.bak"
+  local n=1
+  while [ -e "$candidate" ]; do
+    candidate="$BACKUP_DIR/${base}.${TIMESTAMP}.${n}.bak"
+    n=$((n + 1))
+  done
+  printf '%s\n' "$candidate"
+}
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo "[dry-run] Mode: $MODE_DESC"
+  echo "[dry-run] Target file: $TARGET_FILE"
+  for existing in "$CONFIG_DIR/opencode.jsonc" "$CONFIG_DIR/opencode.json"; do
+    if [ -f "$existing" ]; then
+      echo "[dry-run] Backup: $existing -> $(next_backup_path "$(basename "$existing")") (600)"
+    fi
+  done
+  if [ -f "$TARGET_FILE" ]; then
+    diff -u "$TARGET_FILE" "$CANDIDATE_FILE" || true
+  else
+    cat "$CANDIDATE_FILE"
+  fi
+  exit 0
+fi
+
+if [ ! -d "$CONFIG_DIR" ]; then
+  mkdir -p "$CONFIG_DIR"
+  chmod 755 "$CONFIG_DIR"
+fi
+
+for existing in "$CONFIG_DIR/opencode.jsonc" "$CONFIG_DIR/opencode.json"; do
+  if [ -f "$existing" ]; then
+    if [ ! -d "$BACKUP_DIR" ]; then
+      mkdir -p "$BACKUP_DIR"
+      chmod 700 "$BACKUP_DIR"
+    fi
+    backup_target="$(next_backup_path "$(basename "$existing")")"
+    cp -p "$existing" "$backup_target"
+    chmod 600 "$backup_target"
+    echo "Backed up: $existing -> $backup_target (600)"
+  fi
+done
+
+if [ -f "$TARGET_FILE" ]; then
+  chmod --reference="$TARGET_FILE" "$CANDIDATE_FILE"
+else
+  chmod 644 "$CANDIDATE_FILE"
+fi
+
+mv "$CANDIDATE_FILE" "$TARGET_FILE"
+echo "Installed ($MODE_DESC): $TARGET_FILE"
