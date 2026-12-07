@@ -14,7 +14,7 @@ The installers modify user or project configuration. The analytics scripts open 
 
 ## Quickstart
 
-### 1. Preview and Install Model Profiles
+### 1. Choose Models, Preview, and Install Profiles
 
 Run from the toolkit directory:
 
@@ -22,17 +22,37 @@ Run from the toolkit directory:
 chmod +x setup-global-model-choices.sh global-handoff-setup.sh \
          recommend-models.py compare_opencode_runs.py active_compute_time.py \
          zdrcompliant-model-search.sh
-
-./setup-global-model-choices.sh --dry-run
 ```
 
-Review the target, backups, overrides, and diff. Then install:
+Recommended first: let `recommend-models.py` analyze your recent sessions. With no session IDs it uses the **20 most recent root sessions** (use `--recent N` for a different count, or `--recent 0` for all):
 
 ```bash
-./setup-global-model-choices.sh
+./recommend-models.py
 ```
 
-The default mode deep-merges settings. Use `--strict` to abort when template values differ from existing values. `--overwrite` replaces the configuration and should only be used deliberately.
+Review the ranked table, then designate ranks and save:
+
+```bash
+./recommend-models.py --complex-model <complex-rank> --routine-model <routine-rank> \
+    --explore-model <explore-rank> --save candidate_models.json
+```
+
+Validate the saved choices against the live catalog:
+
+```bash
+./recommend-models.py --check-file candidate_models.json
+```
+
+If OpenCode has no sessions yet, run a few commands first; otherwise skip this step to use the built-in defaults. Model pricing requires network access (or a cache; see §4).
+
+Preview the profile change, then install it:
+
+```bash
+./setup-global-model-choices.sh --models-file candidate_models.json --dry-run
+./setup-global-model-choices.sh --models-file candidate_models.json
+```
+
+Omit `--models-file` to install the built-in default profile. The default mode deep-merges settings. Use `--strict` to abort when template values differ from existing values. `--overwrite` replaces the configuration and should only be used deliberately.
 
 ### 2. Install Slash Commands (Choose One Scope)
 
@@ -208,7 +228,7 @@ Run these commands from your toolkit directory to inspect session costs and keep
       --save candidate_models.json
   ```
 
-  The saved file contains `{"complex": "<model-id>", "routine": "<model-id>"}` plus an optional `"explore": "<model-id>"`. `explore` drives `small_model` and `agent.explore.model`; if omitted, both fall back to `routine`. See `candidate_models.example.json` for the expected shape. Verify it looks correct before proceeding to the installer.
+  The saved file contains `{"complex": "<model-id>", "routine": "<model-id>"}` plus an optional `"explore": "<model-id>"`. `explore` drives `small_model` and `agent.explore.model`; if omitted, both fall back to `routine`. See `candidate_models.example.json` for the expected shape. Omit the session IDs to automatically use the most recent root sessions (`--recent N`, default 20; `--recent 0` for all). Verify it looks correct before proceeding to the installer.
 
 - **Cache the catalog for repeat or offline runs:**
 

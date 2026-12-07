@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from opencode_sessions import connect_readonly, expand_with_subagents
+from opencode_sessions import connect_readonly, expand_with_subagents, fetch_recent_root_sessions
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_SAVE_PATH = SCRIPT_DIR / "candidate_models.json"
@@ -470,6 +470,16 @@ def main() -> int:
         help="One or more root session IDs to use as the workload profile.",
     )
     parser.add_argument(
+        "--recent",
+        type=int,
+        default=20,
+        metavar="N",
+        help=(
+            "When no session_ids are given, analyze the N most recent root sessions "
+            "(default: 20; 0 = all available)."
+        ),
+    )
+    parser.add_argument(
         "--models",
         nargs="+",
         default=CANDIDATE_MODELS,
@@ -536,8 +546,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if not args.check_config and not args.check_file and not args.session_ids:
-        parser.error("Provide one or more session_ids, or run with --check-config/--check-file.")
+    if args.recent < 0:
+        parser.error("--recent must be non-negative.")
 
     if args.save and not (args.complex_model and args.routine_model):
         parser.error("--save requires both --complex-model and --routine-model.")
@@ -586,7 +596,24 @@ def main() -> int:
         return 1
 
     with conn:
-        buckets = extract_workload(conn, args.session_ids)
+        session_ids = args.session_ids
+        if not session_ids and not args.check_config and not args.check_file:
+            scope_desc = (
+                f"last {args.recent} root sessions"
+                if args.recent > 0
+                else "all root sessions"
+            )
+            print(f"Fetching cost data from {scope_desc}...", file=sys.stderr)
+            session_ids = fetch_recent_root_sessions(conn, args.recent)
+            if not session_ids:
+                print("Error: No root sessions found in opencode.db.", file=sys.stderr)
+                print(
+                    "Run a few opencode commands first to create sessions, then re-run "
+                    "./recommend-models.py --save candidate_models.json",
+                    file=sys.stderr,
+                )
+                return 1
+        buckets = extract_workload(conn, session_ids)
 
     r, s = buckets["root"], buckets["sub"]
     print("WORKLOAD PROFILE (FROM OPENCODE.DB)")

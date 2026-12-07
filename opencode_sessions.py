@@ -90,3 +90,14 @@ def union_interval_ms(intervals: list[tuple[int, int]]) -> int:
         else:
             current_end = max(current_end, end)
     return total + current_end - current_start
+
+
+def fetch_recent_root_sessions(conn: sqlite3.Connection, limit: int = 20) -> list[str]:
+    """Return root session IDs ordered newest first, up to ``limit`` (0 = all)."""
+    where = "WHERE parent_id IS NULL" if has_column(conn, "session", "parent_id") else ""
+    sql = f"SELECT id FROM session {where} ORDER BY time_created DESC"
+    params: list[int] = []
+    if limit > 0:
+        sql += " LIMIT ?"
+        params.append(limit)
+    return [row[0] for row in conn.execute(sql, params).fetchall() if row[0]]

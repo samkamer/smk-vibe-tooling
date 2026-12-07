@@ -900,6 +900,47 @@ def _create_hierarchy_db(path):
     conn.close()
 
 
+def _create_many_sessions_db(path, num_roots=25, num_children=5):
+    """Create a fixture DB with ordered root sessions plus child sessions."""
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, time_created INTEGER)"
+    )
+    conn.execute("CREATE TABLE message (session_id TEXT, time_created INTEGER, data TEXT)")
+    base = 1_000_000
+    roots = [f"root{i}" for i in range(num_roots)]
+
+    def insert(sid, parent_id, created):
+        conn.execute(
+            "INSERT INTO session VALUES (?, ?, ?, ?, ?)",
+            (sid, parent_id, f"title {sid}", str(path.parent), created),
+        )
+        payload = {
+            "role": "assistant",
+            "cost": 0.001,
+            "tokens": {
+                "input": 10,
+                "output": 2,
+                "reasoning": 1,
+                "cache": {"read": 100, "write": 20},
+            },
+            "time": {"created": created, "completed": created + 1000},
+        }
+        conn.execute(
+            "INSERT INTO message VALUES (?, ?, ?)",
+            (sid, created, json.dumps(payload)),
+        )
+
+    for i, sid in enumerate(roots):
+        insert(sid, None, base + i * 1000)
+    for i in range(num_children):
+        parent = roots[i % len(roots)] if roots else None
+        insert(f"child{i}", parent, base + (num_roots + i) * 1000)
+
+    conn.commit()
+    conn.close()
+
+
 def test_active_compute_time_supports_nonoverlapping_and_summed_modes(tmp_path):
     db = tmp_path / "opencode.db"
     _create_hierarchy_db(db)
@@ -1286,6 +1327,103 @@ spec = importlib.util.spec_from_file_location(
     assert "SCORE" not in src or src.count("SCORE") == 0, "Old SCORE column header should be removed"
     assert "heuristic" in src.lower(), "The word 'heuristic' should appear in a comment or label"
     assert "not a measured saving" in src, "Should explicitly note it is not a measured saving"
+
+
+def _load_opencode_sessions_module():
+    spec = importlib.util.spec_from_file_location(
+        "opencode_sessions", REPO_ROOT / "opencode_sessions.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _readonly_conn(db):
+    return sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+
+
+def test_fetch_recent_root_sessions_returns_ordered_roots(tmp_path):
+    db = tmp_path / "opencode.db"
+    _create_many_sessions_db(db, num_roots=25, num_children=5)
+    module = _load_opencode_sessions_module()
+    conn = _readonly_conn(db)
+    ids = module.fetch_recent_root_sessions(conn, 20)
+    conn.close()
+
+    assert len(ids) == 20
+    assert all(sid.startswith("root") for sid in ids)
+    nums = [int(sid.removeprefix("root")) for sid in ids]
+    assert nums == sorted(nums, reverse=True)
+
+
+def test_fetch_recent_root_sessions_excludes_children(tmp_path):
+    db = tmp_path / "opencode.db"
+    _create_many_sessions_db(db, num_roots=10, num_children=10)
+    module = _load_opencode_sessions_module()
+    conn = _readonly_conn(db)
+    ids = module.fetch_recent_root_sessions(conn, 20)
+    conn.close()
+
+    assert len(ids) == 10
+    assert all(sid.startswith("root") for sid in ids)
+
+
+def test_fetch_recent_root_sessions_handles_fewer_than_limit(tmp_path):
+    db = tmp_path / "opencode.db"
+    _create_many_sessions_db(db, num_roots=5, num_children=0)
+    module = _load_opencode_sessions_module()
+    conn = _readonly_conn(db)
+    ids = module.fetch_recent_root_sessions(conn, 20)
+    conn.close()
+
+    assert len(ids) == 5
+
+
+def test_fetch_recent_root_sessions_limit_zero_returns_all(tmp_path):
+    db = tmp_path / "opencode.db"
+    _create_many_sessions_db(db, num_roots=100, num_children=0)
+    module = _load_opencode_sessions_module()
+    conn = _readonly_conn(db)
+    ids = module.fetch_recent_root_sessions(conn, 0)
+    conn.close()
+
+    assert len(ids) == 100
+
+
+def test_recommend_models_no_args_auto_fetches_recent(monkeypatch, tmp_path, capsys):
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_many_sessions_db(db, num_roots=25, num_children=5)
+
+    rc = _run_main(module, ["--db", str(db)], monkeypatch, db)
+
+    assert rc == 0
+    assert "Fetching cost data from last 20 root sessions" in capsys.readouterr().err
+
+
+def test_recommend_models_explicit_sessions_ignore_recent(monkeypatch, tmp_path, capsys):
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_many_sessions_db(db, num_roots=25, num_children=5)
+
+    rc = _run_main(module, ["--db", str(db), "--recent", "999", "root0"], monkeypatch, db)
+
+    assert rc == 0
+    err = capsys.readouterr().err
+    assert "Fetching cost data" not in err
+
+
+def test_recommend_models_no_sessions_in_db_errors_helpfully(monkeypatch, tmp_path, capsys):
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_empty_sessions_db(db)
+
+    rc = _run_main(module, ["--db", str(db)], monkeypatch, db)
+
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "No root sessions found" in err
+    assert "Run a few opencode commands" in err
 
 
 def _load_select_module():
