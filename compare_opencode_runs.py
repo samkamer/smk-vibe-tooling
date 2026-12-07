@@ -98,9 +98,7 @@ def fetch_session_metrics(conn: sqlite3.Connection, root_session_ids: list[str])
         c_read = int(cache.get("read") or 0)
         c_write = int(cache.get("write") or 0)
 
-        # OpenCode's tokens.input includes tokens.cache.read; subtract to get fresh uncached input
-        fresh_input = max(0, raw_input - c_read)
-        uncached_input_tokens += fresh_input
+        uncached_input_tokens += raw_input
         cache_read_tokens += c_read
         cache_write_tokens += c_write
 

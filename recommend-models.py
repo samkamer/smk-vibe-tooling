@@ -172,7 +172,7 @@ def extract_workload(conn: sqlite3.Connection, root_ids: list[str]) -> dict:
         c_write = int(cache.get("write") or 0)
 
         target["turns"] += 1
-        target["fresh_in"] += max(0, raw_in - c_read)
+        target["fresh_in"] += raw_in
         target["cache_read"] += c_read
         target["cache_write"] += c_write
         target["out"] += int(tokens.get("output") or 0)

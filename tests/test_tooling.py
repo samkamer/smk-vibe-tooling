@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import sqlite3
@@ -147,3 +148,115 @@ def test_compare_opencode_runs_dir_filter_escapes_like_wildcards(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "match" in result.stdout
     assert "false_match" not in result.stdout
+
+
+def _create_metrics_db(path):
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, time_created INTEGER)"
+    )
+    conn.execute("CREATE TABLE message (session_id TEXT, time_created INTEGER, data TEXT)")
+    rows = [
+        (
+            "continuous",
+            None,
+            "continuous",
+            str(path.parent),
+            1000,
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "cost": 0.01,
+                    "tokens": {
+                        "input": 100,
+                        "output": 10,
+                        "reasoning": 5,
+                        "cache": {"read": 500, "write": 50},
+                    },
+                    "time": {"created": 1000, "completed": 2000},
+                }
+            ),
+        ),
+        (
+            "handoff",
+            None,
+            "handoff",
+            str(path.parent),
+            3000,
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "cost": 0.02,
+                    "tokens": {
+                        "input": 200,
+                        "output": 20,
+                        "reasoning": 10,
+                        "cache": {"read": 1000, "write": 100},
+                    },
+                    "time": {"created": 3000, "completed": 4000},
+                }
+            ),
+        ),
+    ]
+    conn.executemany("INSERT INTO session VALUES (?, ?, ?, ?, ?)", [row[:5] for row in rows])
+    conn.executemany(
+        "INSERT INTO message VALUES (?, ?, ?)",
+        [(row[0], row[4], row[5]) for row in rows],
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_compare_opencode_runs_uses_input_as_fresh_tokens(tmp_path):
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    result = subprocess.run(
+        [
+            "python3",
+            str(REPO_ROOT / "compare_opencode_runs.py"),
+            "--db",
+            str(db),
+            "--continuous",
+            "continuous",
+            "--handoff",
+            "handoff",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    fresh_line = next(line for line in lines if line.startswith("Fresh Uncached Input"))
+    assert "100" in fresh_line
+    assert "200" in fresh_line
+    total_line = next(line for line in lines if line.startswith("All Tokens Combined"))
+    assert "665" in total_line
+    assert "1,330" in total_line
+    cache_line = next(line for line in lines if line.startswith("Prompt Cache Hit Rate"))
+    assert cache_line.count("76.9%") == 2
+
+
+def test_recommend_models_workload_uses_input_as_fresh_tokens(tmp_path):
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    spec = importlib.util.spec_from_file_location(
+        "recommend_models", REPO_ROOT / "recommend-models.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    buckets = module.extract_workload(conn, ["continuous"])
+    conn.close()
+
+    assert buckets["root"] == {
+        "fresh_in": 100,
+        "cache_read": 500,
+        "cache_write": 50,
+        "out": 10,
+        "reason": 5,
+        "turns": 1,
+    }
+    rates = {"in": 1.0, "out": 10.0, "cache_read": 0.1, "cache_write": 1.0}
+    assert module.calc_bucket_cost(buckets["root"], rates) == 350.0
