@@ -3,21 +3,37 @@
 Simulate exact USD costs across candidate OpenRouter models and two-tier
 (Primary + Cheap Explore/Routine) pairings using actual token profiles from opencode.db,
 and audit configured OpenRouter slugs in opencode.jsonc for deprecations.
+
+ZDR (Zero Data Retention) filtering is on by default. Pass --no-zdr-ok to include
+models that are not on a Zero Data Retention endpoint.
+
+Without an API key, ZDR filtering uses the public /endpoints/zdr catalog; it does not
+restrict results to models available to your account. Set OPENROUTER_API_KEY or store
+credentials in ~/.local/share/opencode/auth.json to also query your account catalog.
 """
 
 import argparse
 import json
+import os
 import re
 import sqlite3
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 from opencode_sessions import connect_readonly, expand_with_subagents
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+DEFAULT_SAVE_PATH = SCRIPT_DIR / "candidate_models.json"
+
 
 CANDIDATE_MODELS = [
+    # ZDR-compliant Flash & Reasoning models
+    "deepseek/deepseek-v4.1-flash-1017",
+    "z-ai/glm-5.3-flash",
+    "openai/gpt-oss-120b",
     # Anthropic Claude 4.6 / 4.5
     "anthropic/claude-sonnet-4.6",
     "anthropic/claude-opus-4.6",
@@ -31,9 +47,7 @@ CANDIDATE_MODELS = [
     # Qwen 3 Coder & Qwen 3.5
     "qwen/qwen3-coder",
     "qwen/qwen3-coder-next",
-    "qwen/qwen3.5-plus-02-15",
     "qwen/qwen3.5-397b-a17b",
-    "qwen/qwen3.5-flash-02-23",
     # DeepSeek V3.2
     "deepseek/deepseek-v3.2",
 ]
@@ -75,7 +89,7 @@ def extract_configured_models(config_path: Path) -> list[tuple[str, str]]:
     return found
 
 
-def check_config_models(config_path: Path, pricing: dict[str, dict[str, float]]) -> int:
+def check_config_models(config_path: Path, pricing: dict[str, dict[str, float]], zdr: bool = False) -> int:
     try:
         entries = extract_configured_models(config_path)
     except (FileNotFoundError, json.JSONDecodeError) as exc:
@@ -99,11 +113,20 @@ def check_config_models(config_path: Path, pricing: dict[str, dict[str, float]])
 
         if slug in pricing:
             r = pricing[slug]
-            rates_str = f"${r['in']*1e6:.2f} / ${r['cache_read']*1e6:.3f} / ${r['out']*1e6:.2f}"
-            print(f"{key_path:<26} {slug:<36} {'OK':<10} {rates_str}")
+            if r["in"] == 0.0 and r["out"] == 0.0:
+                rates_str = "no pricing metadata (may be free/unpriced)"
+                print(f"{key_path:<26} {slug:<36} {'NO-PRICE':<10} {rates_str}")
+            else:
+                rates_str = f"${r['in']*1e6:.2f} / ${r['cache_read']*1e6:.3f} / ${r['out']*1e6:.2f}"
+                print(f"{key_path:<26} {slug:<36} {'OK':<10} {rates_str}")
         else:
             has_missing = True
-            print(f"{key_path:<26} {slug:<36} {'MISSING!':<10} Not in live OpenRouter catalog (deprecated?)")
+            reason = (
+                "Not on a Zero Data Retention endpoint (may lack ZDR, be deprecated, or unknown)"
+                if zdr
+                else "Not in live OpenRouter catalog (deprecated or unknown slug)"
+            )
+            print(f"{key_path:<26} {slug:<36} {'MISSING!':<10} {reason}")
 
     print("-" * 98)
     if has_missing:
@@ -111,6 +134,65 @@ def check_config_models(config_path: Path, pricing: dict[str, dict[str, float]])
         return 2
 
     print("All configured OpenRouter models are active and valid.")
+    return 0
+
+
+def load_models_file(path: Path) -> dict[str, str]:
+    """Return designation -> model slug pairs from a saved candidate_models.json."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("expected a JSON object mapping designations to model slugs")
+    return {
+        key: val.strip()
+        for key, val in payload.items()
+        if isinstance(val, str) and val.strip()
+    }
+
+
+def check_models_file(path: Path, pricing: dict[str, dict[str, float]], zdr: bool = False) -> int:
+    try:
+        entries = load_models_file(path)
+    except FileNotFoundError:
+        print(f"Error: models file not found: {path}", file=sys.stderr)
+        return 1
+    except (json.JSONDecodeError, ValueError, OSError) as exc:
+        print(f"Error reading models file {path}: {exc}", file=sys.stderr)
+        return 1
+
+    if not entries:
+        print(f"Error: no model slugs found in {path}.", file=sys.stderr)
+        return 1
+
+    print(f"AUDITING SAVED MODELS IN: {path}")
+    print(f"{'DESIGNATION':<26} {'MODEL SLUG':<36} {'STATUS':<10} {'IN / C.RD / OUT ($/M)'}")
+    print("=" * 98)
+
+    has_missing = False
+    for key, raw_model in entries.items():
+        slug = raw_model.removeprefix("openrouter/")
+        if slug in pricing:
+            r = pricing[slug]
+            if r["in"] == 0.0 and r["out"] == 0.0:
+                rates_str = "no pricing metadata (may be free/unpriced)"
+                print(f"{key:<26} {slug:<36} {'NO-PRICE':<10} {rates_str}")
+            else:
+                rates_str = f"${r['in']*1e6:.2f} / ${r['cache_read']*1e6:.3f} / ${r['out']*1e6:.2f}"
+                print(f"{key:<26} {slug:<36} {'OK':<10} {rates_str}")
+        else:
+            has_missing = True
+            reason = (
+                "Not on a Zero Data Retention endpoint (may lack ZDR, be deprecated, or unknown)"
+                if zdr
+                else "Not in live OpenRouter catalog (deprecated or unknown slug)"
+            )
+            print(f"{key:<26} {slug:<36} {'MISSING!':<10} {reason}")
+
+    print("-" * 98)
+    if has_missing:
+        print("WARNING: One or more saved models were not found on OpenRouter.", file=sys.stderr)
+        return 2
+
+    print("All saved OpenRouter models are active and valid.")
     return 0
 
 
@@ -155,11 +237,53 @@ def extract_workload(conn: sqlite3.Connection, root_ids: list[str]) -> dict:
     return buckets
 
 
-def fetch_openrouter_pricing() -> dict[str, dict[str, float]]:
-    url = "https://openrouter.ai/api/v1/models"
-    req = urllib.request.Request(url, headers={"User-Agent": "opencode-model-sim/1.1"})
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+def resolve_openrouter_key() -> str:
+    env_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    auth_path = Path.home() / ".local" / "share" / "opencode" / "auth.json"
+    if auth_path.exists():
+        try:
+            auth = json.loads(auth_path.read_text(encoding="utf-8"))
+            or_entry = auth.get("openrouter") or {}
+            return (or_entry.get("key") or or_entry.get("token") or "").strip()
+        except (OSError, json.JSONDecodeError):
+            pass
+    return ""
+
+
+OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
+OPENROUTER_USER_MODELS_URL = "https://openrouter.ai/api/v1/models/user"
+OPENROUTER_ZDR_URL = "https://openrouter.ai/api/v1/endpoints/zdr"
+USER_AGENT = "opencode-model-sim/1.1"
+
+
+def _fetch_json(url: str, headers: dict[str, str], timeout: int = 15) -> dict:
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_zdr_model_ids() -> set[str]:
+    """Return model IDs that have at least one Zero Data Retention endpoint."""
+    payload = _fetch_json(OPENROUTER_ZDR_URL, {"User-Agent": USER_AGENT})
+    ids = {
+        ep.get("model_id") or ep.get("id")
+        for ep in payload.get("data", [])
+    }
+    return {mid for mid in ids if mid}
+
+
+def fetch_openrouter_pricing(zdr: bool = True) -> dict[str, dict[str, float]]:
+    api_key = resolve_openrouter_key()
+    headers = {"User-Agent": USER_AGENT}
+    if api_key:
+        url = OPENROUTER_USER_MODELS_URL
+        headers["Authorization"] = f"Bearer {api_key}"
+    else:
+        url = OPENROUTER_MODELS_URL
+
+    payload = _fetch_json(url, headers)
 
     pricing_map: dict[str, dict[str, float]] = {}
     for item in payload.get("data", []):
@@ -177,7 +301,131 @@ def fetch_openrouter_pricing() -> dict[str, dict[str, float]]:
             "cache_read": c_read,
             "cache_write": c_write,
         }
+
+    if zdr:
+        zdr_ids = fetch_zdr_model_ids()
+        if not zdr_ids:
+            raise RuntimeError("ZDR endpoint returned no models; cannot filter catalog.")
+        pricing_map = {mid: rates for mid, rates in pricing_map.items() if mid in zdr_ids}
+
     return pricing_map
+
+
+CATALOG_CACHE_SCHEMA_VERSION = 1
+
+
+def default_catalog_cache_path() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME")
+    root = Path(base) if base else Path.home() / ".cache"
+    return root / "opencode-model-sim" / "catalog.json"
+
+
+def load_cached_catalog(
+    path: Path,
+    zdr: bool,
+    account: bool,
+    max_age_hours: float,
+) -> tuple[dict[str, dict[str, float]], float, str] | None:
+    """Return (pricing, age_hours, source) for a fresh compatible cache, else None."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+    if payload.get("schema_version") != CATALOG_CACHE_SCHEMA_VERSION:
+        print(f"Catalog cache ignored: schema mismatch at {path}", file=sys.stderr)
+        return None
+    if bool(payload.get("zdr")) != zdr:
+        print(f"Catalog cache ignored: ZDR mode mismatch at {path}", file=sys.stderr)
+        return None
+    if bool(payload.get("account")) != account:
+        print(f"Catalog cache ignored: account mode mismatch at {path}", file=sys.stderr)
+        return None
+
+    try:
+        fetched_at = float(payload["fetched_at"])
+    except (KeyError, TypeError, ValueError):
+        print(f"Catalog cache ignored: missing timestamp at {path}", file=sys.stderr)
+        return None
+
+    age_hours = max(0.0, (time.time() - fetched_at) / 3600.0)
+    if age_hours > max_age_hours:
+        print(
+            f"Catalog cache stale at {path} (age {age_hours:.1f}h > {max_age_hours:.1f}h).",
+            file=sys.stderr,
+        )
+        return None
+
+    pricing = payload.get("pricing")
+    if not isinstance(pricing, dict):
+        print(f"Catalog cache ignored: missing pricing map at {path}", file=sys.stderr)
+        return None
+
+    return pricing, age_hours, payload.get("source") or str(path)
+
+
+def write_catalog_cache(
+    path: Path,
+    pricing: dict[str, dict[str, float]],
+    zdr: bool,
+    account: bool,
+    source: str,
+) -> None:
+    payload = {
+        "schema_version": CATALOG_CACHE_SCHEMA_VERSION,
+        "fetched_at": time.time(),
+        "source": source,
+        "zdr": zdr,
+        "account": account,
+        "pricing": pricing,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def resolve_catalog_pricing(
+    zdr: bool,
+    cache_path: Path | None,
+    offline: bool,
+    max_age_hours: float,
+    refresh: bool,
+) -> dict[str, dict[str, float]]:
+    """Return pricing from a fresh cache or the live catalog, recording source and age."""
+    account = bool(resolve_openrouter_key())
+
+    if cache_path is not None and not refresh:
+        cached = load_cached_catalog(cache_path, zdr, account, max_age_hours)
+        if cached is not None:
+            pricing, age_hours, source = cached
+            print(
+                f"Catalog: cache {cache_path} (age {age_hours:.2f}h, source {source})",
+                file=sys.stderr,
+            )
+            return pricing
+        if offline:
+            raise RuntimeError(
+                f"offline mode: no fresh compatible catalog cache at {cache_path}"
+            )
+
+    if offline:
+        raise RuntimeError("offline mode requires a fresh --catalog-cache; run online once to populate it.")
+
+    pricing = fetch_openrouter_pricing(zdr=zdr)
+    source = OPENROUTER_USER_MODELS_URL if account else OPENROUTER_MODELS_URL
+    if cache_path is not None:
+        try:
+            write_catalog_cache(cache_path, pricing, zdr, account, source)
+            print(
+                f"Catalog: live {source} (cached to {cache_path})",
+                file=sys.stderr,
+            )
+        except OSError as exc:
+            print(f"Warning: could not write catalog cache {cache_path}: {exc}", file=sys.stderr)
+    else:
+        print(f"Catalog: live {source}", file=sys.stderr)
+    return pricing
 
 
 def calc_bucket_cost(b: dict, rates: dict[str, float]) -> float:
@@ -211,6 +459,12 @@ def main() -> int:
         help="Path to opencode.jsonc for --check-config (default: ~/.config/opencode/opencode.jsonc).",
     )
     parser.add_argument(
+        "--check-file",
+        type=Path,
+        metavar="PATH",
+        help="Validate model slugs saved in a candidate_models.json file against the live catalog.",
+    )
+    parser.add_argument(
         "session_ids",
         nargs="*",
         help="One or more root session IDs to use as the workload profile.",
@@ -221,20 +475,106 @@ def main() -> int:
         default=CANDIDATE_MODELS,
         help="OpenRouter model IDs (without 'openrouter/' prefix) to evaluate.",
     )
+    parser.add_argument(
+        "--no-zdr-ok",
+        action="store_true",
+        help="Include models that are not on a Zero Data Retention endpoint.",
+    )
+    parser.add_argument(
+        "--catalog-cache",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "Cache the fetched catalog at PATH and reuse it while fresh "
+            f"(offline default: {default_catalog_cache_path()})."
+        ),
+    )
+    parser.add_argument(
+        "--max-cache-age-hours",
+        type=float,
+        default=24.0,
+        metavar="H",
+        help="Reuse a catalog cache younger than H hours (default: 24).",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Use only a cached catalog; never contact OpenRouter.",
+    )
+    parser.add_argument(
+        "--refresh-catalog",
+        action="store_true",
+        help="Ignore any cached catalog and fetch live data.",
+    )
+    parser.add_argument(
+        "--complex-model",
+        type=int,
+        metavar="RANK",
+        help="Rank (1-based) of the model in the results table to designate as the complex agent.",
+    )
+    parser.add_argument(
+        "--routine-model",
+        type=int,
+        metavar="RANK",
+        help="Rank (1-based) of the model in the results table to designate as the routine agent.",
+    )
+    parser.add_argument(
+        "--explore-model",
+        type=int,
+        metavar="RANK",
+        help="Optional rank (1-based) to use for small_model and the explore sub-agent; defaults to routine.",
+    )
+    parser.add_argument(
+        "--save",
+        nargs="?",
+        const=str(DEFAULT_SAVE_PATH),
+        metavar="PATH",
+        help=(
+            f"Save designated complex/routine model IDs to a JSON file "
+            f"(default: {DEFAULT_SAVE_PATH}). Requires --complex-model and --routine-model."
+        ),
+    )
     args = parser.parse_args()
 
-    if not args.check_config and not args.session_ids:
-        parser.error("Provide one or more session_ids, or run with --check-config.")
+    if not args.check_config and not args.check_file and not args.session_ids:
+        parser.error("Provide one or more session_ids, or run with --check-config/--check-file.")
 
+    if args.save and not (args.complex_model and args.routine_model):
+        parser.error("--save requires both --complex-model and --routine-model.")
+
+    if args.max_cache_age_hours < 0:
+        parser.error("--max-cache-age-hours must be non-negative.")
+    if args.offline and args.refresh_catalog:
+        parser.error("--offline and --refresh-catalog are mutually exclusive.")
+
+    catalog_cache = args.catalog_cache
+    if catalog_cache is None and args.offline:
+        catalog_cache = default_catalog_cache_path()
+
+    zdr = not args.no_zdr_ok
     try:
-        pricing = fetch_openrouter_pricing()
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+        pricing = resolve_catalog_pricing(
+            zdr=zdr,
+            cache_path=catalog_cache,
+            offline=args.offline,
+            max_age_hours=args.max_cache_age_hours,
+            refresh=args.refresh_catalog,
+        )
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, RuntimeError) as exc:
         print(f"Error fetching OpenRouter catalog: {exc}", file=sys.stderr)
         return 1
 
     audit_status = 0
     if args.check_config:
-        audit_status = check_config_models(args.config, pricing)
+        audit_status = check_config_models(args.config, pricing, zdr=zdr)
+        if not args.session_ids and not args.check_file:
+            return audit_status
+        print()
+
+    if args.check_file:
+        file_status = check_models_file(args.check_file, pricing, zdr=zdr)
+        if audit_status == 0:
+            audit_status = file_status
         if not args.session_ids:
             return audit_status
         print()
@@ -253,26 +593,41 @@ def main() -> int:
     print(f"  Root turns:      {r['turns']:,} | Fresh In: {r['fresh_in']:,} | Cache Read: {r['cache_read']:,} | Cache Write: {r['cache_write']:,} | Out+Reason: {r['out'] + r['reason']:,}")
     print(f"  Sub-agent turns: {s['turns']:,} | Fresh In: {s['fresh_in']:,} | Cache Read: {s['cache_read']:,} | Cache Write: {s['cache_write']:,} | Out+Reason: {s['out'] + s['reason']:,}\n")
 
+    scope = "ZDR-compliant " if zdr else ""
     results = []
     for mid in args.models:
         if mid not in pricing:
-            print(f"Warning: '{mid}' not found in live OpenRouter catalog; skipping.", file=sys.stderr)
+            if zdr:
+                reason = (
+                    f"not in ZDR-filtered catalog "
+                    f"(slug may lack a ZDR endpoint, be deprecated, or be unknown)"
+                )
+            else:
+                reason = "not in live OpenRouter catalog (deprecated or unknown slug)"
+            print(f"Warning: '{mid}' — {reason}; skipping.", file=sys.stderr)
             continue
         rates = pricing[mid]
+        if rates["in"] == 0.0 and rates["out"] == 0.0:
+            print(
+                f"Warning: '{mid}' has no pricing metadata (in=$0/M, out=$0/M); "
+                f"cost simulation will show $0.00 — model may be free or unpriced.",
+                file=sys.stderr,
+            )
         root_usd = calc_bucket_cost(r, rates)
         sub_usd = calc_bucket_cost(s, rates)
         results.append((root_usd + sub_usd, root_usd, sub_usd, mid, rates))
 
     if not results:
-        print("Error: none of the requested models were found in the OpenRouter catalog.", file=sys.stderr)
+        print(f"Error: none of the requested models were found in the {scope}OpenRouter catalog.", file=sys.stderr)
         return 1 if audit_status == 0 else audit_status
 
     results.sort(key=lambda x: x[0])
 
-    print(f"{'MODEL ID':<34} {'IN $/M':>8} {'C.RD $/M':>9} {'OUT $/M':>8} {'ROOT $':>9} {'SUBS $':>9} {'TOTAL $':>10}")
-    print("=" * 93)
-    for total_usd, root_usd, sub_usd, mid, rates in results:
+    print(f"{'#':>3}  {'MODEL ID':<34} {'IN $/M':>8} {'C.RD $/M':>9} {'OUT $/M':>8} {'ROOT $':>9} {'SUBS $':>9} {'TOTAL $':>10}")
+    print("=" * 97)
+    for rank, (total_usd, root_usd, sub_usd, mid, rates) in enumerate(results, start=1):
         print(
+            f"{rank:>3}.  "
             f"{mid:<34} "
             f"${rates['in']*1e6:>6.2f} "
             f"${rates['cache_read']*1e6:>7.3f} "
@@ -284,7 +639,7 @@ def main() -> int:
 
     if len(results) >= 2:
         cheapest = results[0]
-        print("\nHYBRID / HANDOFF ROUTING EXAMPLES:")
+        print("\nHYBRID / HANDOFF ROUTING EXAMPLES (hypothetical 60/40 split — not observed routing):")
         for _, root_usd, _, primary_mid, _ in results:
             if primary_mid == cheapest[3]:
                 continue
@@ -295,7 +650,46 @@ def main() -> int:
                 f"Tiered Subs=${hybrid_sub:.2f} | 60/40 Handoff Split=${hybrid_handoff:.2f}"
             )
 
-    return 0
+    if args.complex_model or args.routine_model or args.explore_model:
+        print()
+        designation_ok = True
+        complex_id = None
+        routine_id = None
+        explore_id = None
+
+        if args.complex_model:
+            if 1 <= args.complex_model <= len(results):
+                complex_id = results[args.complex_model - 1][3]
+                print(f"  complex  (rank {args.complex_model}): {complex_id}")
+            else:
+                print(f"Error: --complex-model rank {args.complex_model} out of range (1–{len(results)}).", file=sys.stderr)
+                designation_ok = False
+
+        if args.routine_model:
+            if 1 <= args.routine_model <= len(results):
+                routine_id = results[args.routine_model - 1][3]
+                print(f"  routine  (rank {args.routine_model}): {routine_id}")
+            else:
+                print(f"Error: --routine-model rank {args.routine_model} out of range (1–{len(results)}).", file=sys.stderr)
+                designation_ok = False
+
+        if args.explore_model:
+            if 1 <= args.explore_model <= len(results):
+                explore_id = results[args.explore_model - 1][3]
+                print(f"  explore  (rank {args.explore_model}): {explore_id}")
+            else:
+                print(f"Error: --explore-model rank {args.explore_model} out of range (1–{len(results)}).", file=sys.stderr)
+                designation_ok = False
+
+        if args.save and designation_ok and complex_id and routine_id:
+            save_path = Path(args.save)
+            payload = {"complex": complex_id, "routine": routine_id}
+            if explore_id:
+                payload["explore"] = explore_id
+            save_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            print(f"\nSaved to {save_path}")
+
+    return 0 if audit_status == 0 else audit_status
 
 
 if __name__ == "__main__":

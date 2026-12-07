@@ -15,4 +15,4 @@ Resume the active task from `.handoff.md` in the repository root, calibrating re
 
 ### Session Guardrails
 - Execute edits directly in this main session—never spawn `@general` sub-agents for edits or reviews (each sub-agent resets cache context and triggers independent `auto-router` calls).
-- Complete **one milestone or discrete fix** per session. Once it passes tests (or if this session reaches **~40 assistant turns**), stop and remind the user to run `/handoff-auto` before starting the next feature.
+- Complete **up to two milestones or discrete fixes** per session. Once both pass tests (or if this session reaches **~40 assistant turns**), stop and remind the user to run `/handoff-auto` before starting the next pair of features.

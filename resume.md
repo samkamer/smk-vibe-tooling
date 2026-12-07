@@ -13,4 +13,4 @@ Resume the active task from `.handoff.md` in the repository root with minimal to
 
 ### Session Guardrails
 - Execute edits directly in this main session to preserve prompt cache warmth—do not delegate edits or reviews to `@general` sub-agents.
-- Complete **one milestone or discrete fix** per session. Once it passes tests (or if this session reaches **~40 assistant turns**), stop and remind the user to run `/handoff` before starting the next feature.
+- Complete **up to two milestones or discrete fixes** per session. Once both pass tests (or if this session reaches **~40 assistant turns**), stop and remind the user to run `/handoff` before starting the next pair of features.

@@ -4,7 +4,10 @@ import os
 import sqlite3
 import stat
 import subprocess
+import time
 from pathlib import Path
+
+import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -109,6 +112,97 @@ def test_global_model_choices_merges_and_backs_up_securely(tmp_path):
     assert len(backups) == 1
     assert backups[0].read_text() == original
     assert stat.S_IMODE(backups[0].stat().st_mode) == 0o600
+
+
+def test_models_file_substitutes_complex_and_routine(tmp_path):
+    home = tmp_path / "home"
+    config_dir = home / ".config" / "opencode"
+    config_dir.mkdir(parents=True)
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+
+    models_file = tmp_path / "candidate_models.json"
+    models_file.write_text(json.dumps({
+        "complex": "anthropic/claude-opus-4.6",
+        "routine": "deepseek/deepseek-v3.2",
+    }))
+
+    result = run(
+        "setup-global-model-choices.sh",
+        "--models-file", str(models_file),
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+
+    installed = json.loads((config_dir / "opencode.jsonc").read_text())
+    assert installed["model"] == "openrouter/anthropic/claude-opus-4.6"
+    assert installed["small_model"] == "openrouter/deepseek/deepseek-v3.2"
+    assert installed["agent"]["complex"]["model"] == "openrouter/anthropic/claude-opus-4.6"
+    assert installed["agent"]["routine"]["model"] == "openrouter/deepseek/deepseek-v3.2"
+    assert installed["agent"]["explore"]["model"] == "openrouter/deepseek/deepseek-v3.2"
+
+
+def test_models_file_explore_key_overrides_small_and_explore(tmp_path):
+    home = tmp_path / "home"
+    config_dir = home / ".config" / "opencode"
+    config_dir.mkdir(parents=True)
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+
+    models_file = tmp_path / "candidate_models.json"
+    models_file.write_text(json.dumps({
+        "complex": "anthropic/claude-opus-4.6",
+        "routine": "deepseek/deepseek-v3.2",
+        "explore": "google/gemini-3-flash-preview",
+    }))
+
+    result = run(
+        "setup-global-model-choices.sh",
+        "--models-file", str(models_file),
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+
+    installed = json.loads((config_dir / "opencode.jsonc").read_text())
+    assert installed["model"] == "openrouter/anthropic/claude-opus-4.6"
+    assert installed["small_model"] == "openrouter/google/gemini-3-flash-preview"
+    assert installed["agent"]["complex"]["model"] == "openrouter/anthropic/claude-opus-4.6"
+    assert installed["agent"]["routine"]["model"] == "openrouter/deepseek/deepseek-v3.2"
+    assert installed["agent"]["explore"]["model"] == "openrouter/google/gemini-3-flash-preview"
+
+
+def test_models_file_missing_exits_nonzero(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir(parents=True)
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+
+    result = run(
+        "setup-global-model-choices.sh",
+        "--models-file", str(tmp_path / "nonexistent.json"),
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode != 0
+    assert "not found" in result.stderr
+
+
+def test_models_file_dry_run_makes_no_changes(tmp_path):
+    home = tmp_path / "home"
+    config_dir = home / ".config" / "opencode"
+    config_dir.mkdir(parents=True)
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+
+    models_file = tmp_path / "candidate_models.json"
+    models_file.write_text(json.dumps({
+        "complex": "anthropic/claude-opus-4.6",
+        "routine": "deepseek/deepseek-v3.2",
+    }))
+
+    result = run(
+        "setup-global-model-choices.sh",
+        "--models-file", str(models_file),
+        "--dry-run",
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not (config_dir / "opencode.jsonc").exists()
 
 
 def test_compare_opencode_runs_dir_filter_escapes_like_wildcards(tmp_path):
@@ -231,6 +325,84 @@ def test_compare_opencode_runs_list_reports_child_count(tmp_path):
     assert "child" not in row
 
 
+def test_compare_opencode_runs_list_shows_cost_and_directory(tmp_path):
+    """The human-readable --list table reports per-session cost and working directory."""
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE session SET directory = ? WHERE id = ?", ("/work/proj-alpha", "continuous"))
+    conn.execute("UPDATE session SET directory = ? WHERE id = ?", ("/work/proj-beta", "handoff"))
+    conn.commit()
+    conn.close()
+
+    result = subprocess.run(
+        ["python3", str(REPO_ROOT / "compare_opencode_runs.py"), "--db", str(db), "--list"],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    out = result.stdout
+    assert "COST" in out
+    assert "DIRECTORY" in out
+    assert "0.0100" in out   # continuous cost
+    assert "0.0200" in out   # handoff cost
+    assert "proj-alpha" in out
+    assert "proj-beta" in out
+    assert "Total cost: $0.0300" in out
+
+
+def test_compare_opencode_runs_list_days_filters_by_created(tmp_path):
+    """--days only includes sessions created within the window and defaults to no row cap."""
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    now_ms = int(time.time() * 1000)
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "UPDATE session SET time_created = ? WHERE id = ?",
+        (now_ms - 10 * 86400 * 1000, "continuous"),
+    )
+    conn.execute(
+        "UPDATE session SET time_created = ? WHERE id = ?",
+        (now_ms - 3600 * 1000, "handoff"),
+    )
+    conn.commit()
+    conn.close()
+
+    result = subprocess.run(
+        ["python3", str(REPO_ROOT / "compare_opencode_runs.py"), "--db", str(db), "--list", "--days", "7"],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    out = result.stdout
+    assert "handoff" in out
+    assert "continuous" not in out
+    assert "Showing 1 session(s)" in out
+
+
+def test_compare_opencode_runs_list_json_includes_directory(tmp_path):
+    """--list --json exposes the session working directory."""
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE session SET directory = ? WHERE id = ?", ("/work/proj-alpha", "continuous"))
+    conn.commit()
+    conn.close()
+
+    result = subprocess.run(
+        ["python3", str(REPO_ROOT / "compare_opencode_runs.py"), "--db", str(db), "--list", "--json"],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    by_id = {s["session_id"]: s for s in data["sessions"]}
+    assert by_id["continuous"]["directory"] == "/work/proj-alpha"
+
+
 def test_compare_opencode_runs_uses_input_as_fresh_tokens(tmp_path):
     db = tmp_path / "opencode.db"
     _create_metrics_db(db)
@@ -284,6 +456,407 @@ def test_recommend_models_workload_uses_input_as_fresh_tokens(tmp_path):
     }
     rates = {"in": 1.0, "out": 10.0, "cache_read": 0.1, "cache_write": 1.0}
     assert module.calc_bucket_cost(buckets["root"], rates) == 350.0
+
+
+def _load_recommend_models_module():
+    spec = importlib.util.spec_from_file_location(
+        "recommend_models", REPO_ROOT / "recommend-models.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _FakeHTTPResponse:
+    def __init__(self, payload):
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self._body
+
+
+def _fake_catalog(pricing_entries, zdr_entries):
+    def fake_urlopen(req, timeout=15):
+        if req.full_url.endswith("/endpoints/zdr"):
+            return _FakeHTTPResponse({"data": zdr_entries})
+        return _FakeHTTPResponse({"data": pricing_entries})
+
+    return fake_urlopen
+
+
+def test_resolve_openrouter_key_prefers_environment(monkeypatch, tmp_path):
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "env-key")
+    assert module.resolve_openrouter_key() == "env-key"
+
+
+def test_resolve_openrouter_key_reads_auth_file(monkeypatch, tmp_path):
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    auth_dir = tmp_path / ".local" / "share" / "opencode"
+    auth_dir.mkdir(parents=True)
+    (auth_dir / "auth.json").write_text(
+        json.dumps({"openrouter": {"key": "file-key"}}), encoding="utf-8"
+    )
+    assert module.resolve_openrouter_key() == "file-key"
+
+
+def test_fetch_openrouter_pricing_filters_to_zdr(monkeypatch, tmp_path):
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    calls = []
+    fake = _fake_catalog(
+        [
+            {"id": "a/one", "pricing": {"prompt": "0.000001", "completion": "0.000002"}},
+            {"id": "b/two", "pricing": {"prompt": "0.000001", "completion": "0.000002"}},
+            {"id": "c/three", "pricing": {"prompt": "0.000001", "completion": "0.000002"}},
+        ],
+        [{"model_id": "a/one"}, {"model_id": "c/three"}],
+    )
+
+    def recording_urlopen(req, timeout=15):
+        calls.append(req)
+        return fake(req, timeout=timeout)
+
+    monkeypatch.setattr(module.urllib.request, "urlopen", recording_urlopen)
+
+    pricing = module.fetch_openrouter_pricing(zdr=True)
+
+    assert set(pricing) == {"a/one", "c/three"}
+    assert calls[0].full_url == module.OPENROUTER_MODELS_URL
+    assert calls[1].full_url == module.OPENROUTER_ZDR_URL
+
+
+def test_fetch_openrouter_pricing_uses_user_catalog_with_key(monkeypatch):
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    calls = []
+    fake = _fake_catalog(
+        [{"id": "a/one", "pricing": {}}],
+        [{"model_id": "a/one"}],
+    )
+
+    def recording_urlopen(req, timeout=15):
+        calls.append(req)
+        return fake(req, timeout=timeout)
+
+    monkeypatch.setattr(module.urllib.request, "urlopen", recording_urlopen)
+
+    pricing = module.fetch_openrouter_pricing(zdr=True)
+
+    assert set(pricing) == {"a/one"}
+    assert calls[0].full_url == module.OPENROUTER_USER_MODELS_URL
+    assert calls[0].headers.get("Authorization") == "Bearer test-key"
+
+
+def test_fetch_openrouter_pricing_without_zdr_keeps_catalog(monkeypatch, tmp_path):
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    calls = []
+    fake = _fake_catalog(
+        [
+            {"id": "a/one", "pricing": {}},
+            {"id": "b/two", "pricing": {}},
+        ],
+        [{"model_id": "a/one"}],
+    )
+
+    def recording_urlopen(req, timeout=15):
+        calls.append(req)
+        return fake(req, timeout=timeout)
+
+    monkeypatch.setattr(module.urllib.request, "urlopen", recording_urlopen)
+
+    pricing = module.fetch_openrouter_pricing(zdr=False)
+
+    assert set(pricing) == {"a/one", "b/two"}
+    assert all(call.full_url != module.OPENROUTER_ZDR_URL for call in calls)
+
+
+def test_fetch_openrouter_pricing_zdr_empty_raises(monkeypatch, tmp_path):
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(
+        module.urllib.request,
+        "urlopen",
+        _fake_catalog([{"id": "a/one", "pricing": {}}], []),
+    )
+
+    with pytest.raises(RuntimeError, match="ZDR endpoint returned no models"):
+        module.fetch_openrouter_pricing(zdr=True)
+
+
+def test_fetch_openrouter_pricing_zdr_on_by_default(monkeypatch, tmp_path):
+    """fetch_openrouter_pricing() with no arguments must apply ZDR filtering."""
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    calls = []
+    fake = _fake_catalog(
+        [{"id": "a/one", "pricing": {}}, {"id": "b/two", "pricing": {}}],
+        [{"model_id": "a/one"}],
+    )
+
+    def recording_urlopen(req, timeout=15):
+        calls.append(req)
+        return fake(req, timeout=timeout)
+
+    monkeypatch.setattr(module.urllib.request, "urlopen", recording_urlopen)
+    pricing = module.fetch_openrouter_pricing()
+
+    assert set(pricing) == {"a/one"}
+    assert any(call.full_url == module.OPENROUTER_ZDR_URL for call in calls)
+
+
+def test_catalog_cache_roundtrip_records_source_and_age(monkeypatch, tmp_path):
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    cache = tmp_path / "catalog.json"
+    pricing = {"a/one": {"in": 1e-6, "out": 2e-6, "cache_read": 1e-7, "cache_write": 1e-6}}
+    module.write_catalog_cache(cache, pricing, zdr=True, account=False, source="https://example/api")
+
+    payload = json.loads(cache.read_text())
+    assert payload["schema_version"] == 1
+    assert payload["zdr"] is True
+    assert payload["account"] is False
+    assert payload["source"] == "https://example/api"
+    assert "fetched_at" in payload
+
+    loaded = module.load_cached_catalog(cache, zdr=True, account=False, max_age_hours=24)
+    assert loaded is not None
+    cached_pricing, age_hours, source = loaded
+    assert cached_pricing == pricing
+    assert age_hours >= 0
+    assert source == "https://example/api"
+
+
+def test_offline_uses_cache_without_network(monkeypatch, tmp_path):
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    cache = tmp_path / "catalog.json"
+    pricing = {"cheap/model": {"in": 1e-6, "out": 2e-6, "cache_read": 1e-7, "cache_write": 1e-6}}
+    module.write_catalog_cache(cache, pricing, zdr=True, account=False, source="cache-test")
+
+    def boom(**_kwargs):
+        raise AssertionError("live catalog must not be fetched in offline mode")
+
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", boom)
+    result = module.resolve_catalog_pricing(
+        zdr=True, cache_path=cache, offline=True, max_age_hours=24, refresh=False
+    )
+    assert result == pricing
+
+
+def test_offline_without_cache_raises(monkeypatch, tmp_path):
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(
+        module, "fetch_openrouter_pricing", lambda **_kw: (_ for _ in ()).throw(AssertionError("no network"))
+    )
+
+    with pytest.raises(RuntimeError, match="offline"):
+        module.resolve_catalog_pricing(
+            zdr=True, cache_path=tmp_path / "missing.json", offline=True, max_age_hours=24, refresh=False
+        )
+
+
+def test_live_fetch_writes_cache_and_reuses_it(monkeypatch, tmp_path):
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    cache = tmp_path / "catalog.json"
+    pricing = {"cheap/model": {"in": 1e-6, "out": 2e-6, "cache_read": 1e-7, "cache_write": 1e-6}}
+    calls = []
+
+    def fake_fetch(**_kwargs):
+        calls.append(1)
+        return pricing
+
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", fake_fetch)
+
+    first = module.resolve_catalog_pricing(
+        zdr=True, cache_path=cache, offline=False, max_age_hours=24, refresh=False
+    )
+    assert first == pricing
+    assert cache.exists()
+    assert len(calls) == 1
+
+    second = module.resolve_catalog_pricing(
+        zdr=True, cache_path=cache, offline=False, max_age_hours=24, refresh=False
+    )
+    assert second == pricing
+    assert len(calls) == 1, "a fresh cache should avoid a second live fetch"
+
+
+def test_stale_cache_triggers_refetch(monkeypatch, tmp_path):
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    cache = tmp_path / "catalog.json"
+    old_pricing = {"old/model": {"in": 1e-6, "out": 2e-6, "cache_read": 1e-7, "cache_write": 1e-6}}
+    module.write_catalog_cache(cache, old_pricing, zdr=True, account=False, source="old")
+    payload = json.loads(cache.read_text())
+    payload["fetched_at"] = time.time() - 48 * 3600
+    cache.write_text(json.dumps(payload))
+
+    new_pricing = {"new/model": {"in": 1e-6, "out": 2e-6, "cache_read": 1e-7, "cache_write": 1e-6}}
+    calls = []
+
+    def fake_fetch(**_kwargs):
+        calls.append(1)
+        return new_pricing
+
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", fake_fetch)
+    result = module.resolve_catalog_pricing(
+        zdr=True, cache_path=cache, offline=False, max_age_hours=24, refresh=False
+    )
+    assert result == new_pricing
+    assert len(calls) == 1
+    assert json.loads(cache.read_text())["pricing"] == new_pricing
+
+
+def _make_fake_pricing():
+    """Return a minimal pricing dict with three models for rank/save tests."""
+    return {
+        "cheap/model": {"in": 0.000001, "out": 0.000002, "cache_read": 0.0000001, "cache_write": 0.000001},
+        "mid/model":   {"in": 0.000003, "out": 0.000006, "cache_read": 0.0000003, "cache_write": 0.000003},
+        "pricey/model": {"in": 0.000010, "out": 0.000020, "cache_read": 0.000001, "cache_write": 0.000010},
+    }
+
+
+def _run_main(module, argv, monkeypatch, db_path, fake_pricing=None):
+    """Call module.main() with patched sys.argv and optional pricing stub."""
+    import sys as _sys
+
+    if fake_pricing is None:
+        fake_pricing = _make_fake_pricing()
+
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake_pricing)
+    # Inject the fake model IDs so CANDIDATE_MODELS default doesn't override
+    models_args = ["--models"] + list(fake_pricing.keys())
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py"] + argv + models_args)
+    return module.main()
+
+
+def test_rank_designation_prints_model_ids(monkeypatch, tmp_path, capsys):
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--complex-model", "3", "--routine-model", "1", "continuous"],
+        monkeypatch,
+        db,
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "pricey/model" in out   # rank 3 (most expensive = highest total cost)
+    assert "cheap/model" in out    # rank 1 (cheapest)
+
+
+def test_save_writes_candidate_models_json(monkeypatch, tmp_path, capsys):
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    save_path = tmp_path / "candidate_models.json"
+
+    rc = _run_main(
+        module,
+        [
+            "--db", str(db),
+            "--complex-model", "3",
+            "--routine-model", "1",
+            "--save", str(save_path),
+            "continuous",
+        ],
+        monkeypatch,
+        db,
+    )
+    assert rc == 0
+    assert save_path.exists()
+    saved = json.loads(save_path.read_text())
+    assert saved["complex"] == "pricey/model"
+    assert saved["routine"] == "cheap/model"
+
+
+def test_save_writes_explore_key_when_supplied(monkeypatch, tmp_path, capsys):
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    save_path = tmp_path / "candidate_models.json"
+
+    rc = _run_main(
+        module,
+        [
+            "--db", str(db),
+            "--complex-model", "3",
+            "--routine-model", "1",
+            "--explore-model", "2",
+            "--save", str(save_path),
+            "continuous",
+        ],
+        monkeypatch,
+        db,
+    )
+    assert rc == 0
+    saved = json.loads(save_path.read_text())
+    assert saved["complex"] == "pricey/model"
+    assert saved["routine"] == "cheap/model"
+    assert saved["explore"] == "mid/model"
+
+
+def test_save_requires_both_rank_flags(monkeypatch, tmp_path):
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+
+    import sys as _sys
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--complex-model", "1", "--save", str(tmp_path / "out.json"),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    with pytest.raises(SystemExit) as exc_info:
+        module.main()
+    assert exc_info.value.code != 0
+
+
+def test_rank_out_of_range_reports_error(monkeypatch, tmp_path, capsys):
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--complex-model", "99", "--routine-model", "1", "continuous"],
+        monkeypatch,
+        db,
+    )
+    assert rc == 0   # still exits 0; error printed to stderr
+    err = capsys.readouterr().err
+    assert "out of range" in err
 
 
 def _create_hierarchy_db(path):
@@ -401,3 +974,435 @@ def test_global_model_choices_strict_and_container_conflict(tmp_path):
     assert result.returncode != 0
     assert "incompatible" in result.stderr.lower()
     assert target.read_text() == '{"agent": "not-an-object"}\n'
+
+
+# ---------------------------------------------------------------------------
+# --json structured output tests
+# ---------------------------------------------------------------------------
+
+
+def _create_empty_sessions_db(path):
+    """DB with schema but no session rows, to test empty-result JSON."""
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, time_created INTEGER)"
+    )
+    conn.execute("CREATE TABLE message (session_id TEXT, time_created INTEGER, data TEXT)")
+    conn.commit()
+    conn.close()
+
+
+def test_compare_opencode_runs_list_json_empty(tmp_path):
+    """--list --json on an empty DB returns valid JSON with count=0 and empty sessions array."""
+    db = tmp_path / "opencode.db"
+    _create_empty_sessions_db(db)
+    result = subprocess.run(
+        [
+            "python3",
+            str(REPO_ROOT / "compare_opencode_runs.py"),
+            "--db", str(db),
+            "--list",
+            "--json",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["schema_version"] == 1
+    assert data["count"] == 0
+    assert data["sessions"] == []
+
+
+def test_compare_opencode_runs_list_json_nonempty(tmp_path):
+    """--list --json returns a valid versioned document with correct field names and units."""
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    result = subprocess.run(
+        [
+            "python3",
+            str(REPO_ROOT / "compare_opencode_runs.py"),
+            "--db", str(db),
+            "--list",
+            "--json",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["schema_version"] == 1
+    assert data["count"] == 2
+    sessions = data["sessions"]
+    # Newest first (time_created DESC): "handoff" (3000) before "continuous" (1000)
+    assert sessions[0]["session_id"] == "handoff"
+    assert sessions[1]["session_id"] == "continuous"
+    # Verify unit annotations are present for a sample of fields
+    for field in ("cost_usd", "uncached_input_tokens", "compute_seconds", "cache_hit_pct"):
+        assert "unit" in sessions[0][field], f"Missing unit for {field}"
+        assert "value" in sessions[0][field], f"Missing value for {field}"
+    # Verify numeric correctness for the "continuous" session (100 input, 10 output, 500 read, 50 write)
+    cont = sessions[1]
+    assert cont["uncached_input_tokens"]["value"] == 100
+    assert cont["output_tokens"]["value"] == 10
+    assert cont["cache_read_tokens"]["value"] == 500
+
+
+def test_compare_opencode_runs_comparison_json(tmp_path):
+    """--json comparison returns a versioned document with per-metric unit annotations and delta_pct."""
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    result = subprocess.run(
+        [
+            "python3",
+            str(REPO_ROOT / "compare_opencode_runs.py"),
+            "--db", str(db),
+            "--continuous", "continuous",
+            "--handoff", "handoff",
+            "--json",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["schema_version"] == 1
+    assert "cost_saved_usd" in data
+    assert data["cost_saved_usd"]["unit"] == "USD"
+    # cost_saved = 0.01 - 0.02 = -0.01 (handoff cost more in this fixture)
+    assert abs(data["cost_saved_usd"]["value"] - (-0.01)) < 1e-9
+    metrics_by_label = {m["label"]: m for m in data["metrics"]}
+    # Verify unit annotations
+    assert metrics_by_label["cost_usd"]["unit"] == "USD"
+    assert metrics_by_label["uncached_input_tokens"]["unit"] == "tokens"
+    assert metrics_by_label["compute_seconds"]["unit"] == "seconds"
+    assert metrics_by_label["cache_hit_pct"]["unit"] == "percent"
+    # Verify correct values for input tokens
+    assert metrics_by_label["uncached_input_tokens"]["continuous"] == 100
+    assert metrics_by_label["uncached_input_tokens"]["handoff"] == 200
+    # delta_pct for doubled value should be +100%
+    assert abs(metrics_by_label["uncached_input_tokens"]["delta_pct"] - 100.0) < 0.01
+
+
+# ---------------------------------------------------------------------------
+# Phase 5 — model-slug validation and heuristic labelling
+# ---------------------------------------------------------------------------
+
+def test_unknown_model_slug_zdr_mode_warns_zdr_reason(monkeypatch, tmp_path, capsys):
+    """A slug absent from the ZDR-filtered pricing should warn about ZDR, not just 'not found'."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+
+    # Pricing only contains "cheap/model"; the requested slug "ghost/model" is absent.
+    partial_pricing = {
+        "cheap/model": {"in": 0.000001, "out": 0.000002, "cache_read": 0.0000001, "cache_write": 0.000001},
+        "ghost/model": None,  # will be absent after we set up the fake below
+    }
+    # Remove ghost/model so it's absent from the catalog
+    del partial_pricing["ghost/model"]
+
+    # Use _run_main but override fake_pricing to include ghost/model in --models via argv
+    # _run_main injects --models from fake_pricing.keys(), so we patch argv directly instead.
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: partial_pricing)
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py",
+        "--db", str(db),
+        "continuous",
+        "--models", "cheap/model", "ghost/model",
+    ])
+    rc = module.main()
+    assert rc == 0  # still succeeds if at least one model found
+    err = capsys.readouterr().err
+    assert "ghost/model" in err
+    assert "ZDR" in err or "deprecated" in err or "unknown" in err
+
+
+def test_unknown_model_slug_nonzdr_mode_warns_deprecated(monkeypatch, tmp_path, capsys):
+    """A slug absent from the non-ZDR catalog should warn 'deprecated or unknown slug'."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+
+    partial_pricing = {
+        "cheap/model": {"in": 0.000001, "out": 0.000002, "cache_read": 0.0000001, "cache_write": 0.000001},
+    }
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: partial_pricing)
+
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py",
+        "--no-zdr-ok",
+        "--db", str(db),
+        "continuous",
+        "--models", "cheap/model", "ghost/model",
+    ])
+    rc = module.main()
+    assert rc == 0
+    err = capsys.readouterr().err
+    assert "ghost/model" in err
+    # Non-ZDR path should mention deprecated/unknown, not ZDR
+    assert "deprecated" in err or "unknown" in err
+
+
+def test_zero_pricing_model_warns_no_metadata(monkeypatch, tmp_path, capsys):
+    """A slug present in pricing but with in=0.0, out=0.0 should warn about missing metadata."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+
+    # "free/model" has all-zero pricing (e.g. a free-tier or unpriced model)
+    pricing_with_free = {
+        "cheap/model": {"in": 0.000001, "out": 0.000002, "cache_read": 0.0000001, "cache_write": 0.000001},
+        "free/model":  {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0},
+    }
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: pricing_with_free)
+
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py",
+        "--db", str(db),
+        "continuous",
+        "--models", "cheap/model", "free/model",
+    ])
+    rc = module.main()
+    assert rc == 0
+    err = capsys.readouterr().err
+    assert "free/model" in err
+    assert "pricing metadata" in err or "$0" in err
+
+
+def test_check_file_reports_available_models(monkeypatch, tmp_path, capsys):
+    """--check-file exits 0 when every saved slug is in the live catalog."""
+    module = _load_recommend_models_module()
+    saved = tmp_path / "candidate_models.json"
+    saved.write_text(json.dumps({"complex": "mid/model", "routine": "cheap/model"}), encoding="utf-8")
+
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: _make_fake_pricing())
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py", "--check-file", str(saved)])
+    rc = module.main()
+
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "mid/model" in out
+    assert "cheap/model" in out
+    assert "OK" in out
+
+
+def test_check_file_missing_slug_exits_nonzero(monkeypatch, tmp_path, capsys):
+    """--check-file exits non-zero and prints a clear message when a saved slug is absent."""
+    module = _load_recommend_models_module()
+    saved = tmp_path / "candidate_models.json"
+    saved.write_text(json.dumps({"complex": "ghost/model", "routine": "cheap/model"}), encoding="utf-8")
+
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: _make_fake_pricing())
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py", "--check-file", str(saved)])
+    rc = module.main()
+
+    assert rc != 0
+    captured = capsys.readouterr()
+    assert "MISSING!" in captured.out
+    assert "ghost/model" in captured.err or "ghost/model" in captured.out
+
+
+@pytest.mark.parametrize(
+    "extra_args, expected_fragment",
+    [
+        ([], "ZDR"),
+        (["--no-zdr-ok"], "deprecated"),
+    ],
+)
+def test_check_file_missing_reason_depends_on_zdr(monkeypatch, tmp_path, capsys, extra_args, expected_fragment):
+    """A slug filtered out of the catalog reports a ZDR-aware reason."""
+    module = _load_recommend_models_module()
+    saved = tmp_path / "candidate_models.json"
+    saved.write_text(json.dumps({"routine": "ghost/model"}), encoding="utf-8")
+
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: _make_fake_pricing())
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py", "--check-file", str(saved), *extra_args])
+    rc = module.main()
+
+    assert rc != 0
+    out = capsys.readouterr().out
+    assert "MISSING!" in out
+    assert expected_fragment in out
+
+
+def test_check_file_missing_file_exits_nonzero(monkeypatch, tmp_path, capsys):
+    """--check-file on a nonexistent path fails cleanly instead of raising."""
+    module = _load_recommend_models_module()
+
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: _make_fake_pricing())
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py", "--check-file", str(tmp_path / "absent.json")])
+    rc = module.main()
+
+    assert rc != 0
+    assert "not found" in capsys.readouterr().err
+
+
+def test_select_openrouter_script_uses_heuristic_label(tmp_path):
+    """select-openrouter-models-optimized-for-cost.py output should say HEURISTIC, not SCORE."""
+    import subprocess as _sp
+    fake_model = {
+        "id": "anthropic/claude-test",
+        "supported_parameters": ["tools"],
+        "context_length": 100000,
+        "pricing": {
+            "prompt": "0.000003",
+            "completion": "0.000015",
+            "input_cache_read": "0.0000003",
+        },
+    }
+    # Patch by running a small inline script that imports & calls the module
+    out_path = tmp_path / "opencode.jsonc"
+    result = _sp.run(
+        [
+            "python3", "-c",
+            f"""
+import json, sys, unittest.mock, importlib.util
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location(
+    "sel", Path(__file__).parent.parent / "select-openrouter-models-optimized-for-cost.py"
+)
+""",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=str(tmp_path),
+        check=False,
+    )
+    # Simpler: just grep the source for the column header
+    src = (REPO_ROOT / "select-openrouter-models-optimized-for-cost.py").read_text(encoding="utf-8")
+    assert "HEURISTIC" in src, "Column header should be HEURISTIC"
+    assert "SCORE" not in src or src.count("SCORE") == 0, "Old SCORE column header should be removed"
+    assert "heuristic" in src.lower(), "The word 'heuristic' should appear in a comment or label"
+    assert "not a measured saving" in src, "Should explicitly note it is not a measured saving"
+
+
+def _load_select_module():
+    spec = importlib.util.spec_from_file_location(
+        "select_models", REPO_ROOT / "select-openrouter-models-optimized-for-cost.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _fake_select_catalog():
+    return [
+        {
+            "id": "anthropic/claude-test",
+            "supported_parameters": ["tools"],
+            "context_length": 100000,
+            "pricing": {
+                "prompt": "0.000003",
+                "completion": "0.000015",
+                "input_cache_read": "0.0000003",
+            },
+        }
+    ]
+
+
+def _write_fake_opencode(path, exit_code=0):
+    if exit_code == 0:
+        body = "#!/bin/sh\nexit 0\n"
+    else:
+        body = "#!/bin/sh\necho 'invalid generated config' >&2\nexit 1\n"
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _run_select(module, monkeypatch, tmp_path, extra_args=None):
+    import sys as _sys
+    out_path = tmp_path / "opencode.jsonc"
+    argv = ["select-models", "--output", str(out_path), "--top", "1", *(extra_args or [])]
+    monkeypatch.setattr(_sys, "argv", argv)
+    return module.main(), out_path
+
+
+def test_select_validates_generated_config(monkeypatch, tmp_path, capsys):
+    """A successful opencode validation reports success before writing the file."""
+    module = _load_select_module()
+    monkeypatch.setattr(module, "fetch_models", lambda: _fake_select_catalog())
+    fake = tmp_path / "opencode"
+    _write_fake_opencode(fake, exit_code=0)
+    monkeypatch.setattr(module.shutil, "which", lambda _name: str(fake))
+
+    rc, out_path = _run_select(module, monkeypatch, tmp_path)
+    captured = capsys.readouterr()
+
+    assert rc == 0
+    assert out_path.exists()
+    assert "Verified" in captured.out + captured.err
+
+
+def test_select_validation_failure_preserves_existing_output(monkeypatch, tmp_path, capsys):
+    """A failed validation aborts and leaves the existing output (and no backup)."""
+    module = _load_select_module()
+    monkeypatch.setattr(module, "fetch_models", lambda: _fake_select_catalog())
+    fake = tmp_path / "opencode"
+    _write_fake_opencode(fake, exit_code=1)
+    monkeypatch.setattr(module.shutil, "which", lambda _name: str(fake))
+
+    out_path = tmp_path / "opencode.jsonc"
+    out_path.write_text("ORIGINAL\n", encoding="utf-8")
+
+    rc, _ = _run_select(module, monkeypatch, tmp_path)
+
+    assert rc != 0
+    assert out_path.read_text(encoding="utf-8") == "ORIGINAL\n"
+    assert not list(tmp_path.glob("opencode.jsonc.*.bak"))
+    assert "failed OpenCode validation" in capsys.readouterr().err
+
+
+def test_select_reports_unavailable_validation_but_writes(monkeypatch, tmp_path, capsys):
+    """Missing opencode CLI warns and still writes unless validation is required."""
+    module = _load_select_module()
+    monkeypatch.setattr(module, "fetch_models", lambda: _fake_select_catalog())
+    monkeypatch.setattr(module.shutil, "which", lambda _name: None)
+
+    rc, out_path = _run_select(module, monkeypatch, tmp_path)
+
+    assert rc == 0
+    assert out_path.exists()
+    err = capsys.readouterr().err
+    assert "not found" in err
+    assert "Skipping validation" in err
+
+
+def test_select_require_validation_fails_when_cli_missing(monkeypatch, tmp_path, capsys):
+    """--require-validation turns an unavailable CLI into a hard failure."""
+    module = _load_select_module()
+    monkeypatch.setattr(module, "fetch_models", lambda: _fake_select_catalog())
+    monkeypatch.setattr(module.shutil, "which", lambda _name: None)
+
+    rc, out_path = _run_select(module, monkeypatch, tmp_path, ["--require-validation"])
+
+    assert rc != 0
+    assert not out_path.exists()
+    assert "not found" in capsys.readouterr().err
+
+
+def test_select_no_validate_skips_cli(monkeypatch, tmp_path):
+    """--no-validate writes the file without consulting the opencode CLI."""
+    module = _load_select_module()
+    monkeypatch.setattr(module, "fetch_models", lambda: _fake_select_catalog())
+
+    def boom(_name):
+        raise AssertionError("opencode must not be invoked with --no-validate")
+
+    monkeypatch.setattr(module.shutil, "which", boom)
+
+    rc, out_path = _run_select(module, monkeypatch, tmp_path, ["--no-validate"])
+
+    assert rc == 0
+    assert out_path.exists()

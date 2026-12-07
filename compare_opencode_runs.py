@@ -9,6 +9,7 @@ import argparse
 import json
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 from opencode_sessions import connect_readonly, expand_with_subagents
@@ -160,11 +161,48 @@ def fetch_session_metrics(conn: sqlite3.Connection, root_session_ids: list[str])
     return fetch_session_metrics_groups(conn, {"group": root_session_ids})["group"]
 
 
+_SCHEMA_VERSION = 1
+
+_UNITS = {
+    "cost_usd": "USD",
+    "uncached_input_tokens": "tokens",
+    "cache_read_tokens": "tokens",
+    "cache_write_tokens": "tokens",
+    "output_tokens": "tokens",
+    "reasoning_tokens": "tokens",
+    "total_tokens": "tokens",
+    "cache_hit_pct": "percent",
+    "avg_tokens_per_turn": "tokens/turn",
+    "avg_uncached_per_turn": "tokens/turn",
+    "avg_output_per_turn": "tokens/turn",
+    "compute_seconds": "seconds",
+    "avg_sec_per_root_turn": "seconds/turn",
+}
+
+
+def _metrics_with_units(m: dict) -> dict:
+    """Return a copy of a finalized metrics dict with explicit unit annotations."""
+    out: dict = {}
+    for key, value in m.items():
+        out[key] = {"value": value, "unit": _UNITS[key]} if key in _UNITS else value
+    return out
+
+
+def _shorten_path(path: str | None, width: int = 34) -> str:
+    """Abbreviate a long directory path, keeping the most specific trailing parts."""
+    if not path:
+        return "-"
+    if len(path) <= width:
+        return path
+    return "..." + path[-(width - 3):]
+
+
 def list_recent_sessions(
     conn: sqlite3.Connection,
     limit: int = 50,
     directory: str | None = None,
     all_rows: bool = False,
+    since_ms: int | None = None,
 ) -> None:
     cols = {row[1] for row in conn.execute("PRAGMA table_info(session)").fetchall()}
     has_dir = "directory" in cols
@@ -181,15 +219,21 @@ def list_recent_sessions(
     elif directory and not has_dir:
         print("Warning: 'directory' column not found in session table; showing all directories.", file=sys.stderr)
 
+    if since_ms is not None:
+        where_clauses.append("s.time_created >= ?")
+        params.append(since_ms)
+
     where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
     parent_select = "s.parent_id" if has_parent else "NULL"
+    dir_select = "s.directory" if has_dir else "NULL"
 
     query = f"""
         SELECT
             s.id,
             {parent_select} AS parent_id,
             s.title,
-            datetime(s.time_created / 1000, 'unixepoch', 'localtime') AS created
+            datetime(s.time_created / 1000, 'unixepoch', 'localtime') AS created,
+            {dir_select} AS directory
         FROM session s
         {where_sql}
         ORDER BY s.time_created DESC
@@ -197,29 +241,134 @@ def list_recent_sessions(
     rows = conn.execute(query, params).fetchall()
 
     visible = []
-    for sid, parent_id, title, created in rows:
+    for sid, parent_id, title, created, session_dir in rows:
         if not all_rows and parent_id:
             continue
-        visible.append((sid, parent_id, title, created))
+        visible.append((sid, parent_id, title, created, session_dir))
         if limit > 0 and len(visible) >= limit:
             break
 
     metrics_by_session = fetch_session_metrics_groups(
         conn,
-        {sid: [sid] for sid, _, _, _ in visible},
+        {sid: [sid] for sid, _, _, _, _ in visible},
     )
 
-    print(f"{'SESSION ID':<28} {'PARENT':<14} {'CREATED':<20} {'SUBS':>4} {'TURNS':>6} {'COMPUTE':>10}  TITLE")
-    print("-" * 118)
-    for sid, parent_id, title, created in visible:
+    print(
+        f"{'SESSION ID':<28} {'CREATED':<19} {'SUBS':>4} {'TURNS':>6} "
+        f"{'COST':>9} {'COMPUTE':>10}  {'DIRECTORY':<34}  TITLE"
+    )
+    print("-" * 140)
+    total_cost = 0.0
+    total_turns = 0
+    for sid, parent_id, title, created, session_dir in visible:
         metrics = metrics_by_session[sid]
-        parent_short = (parent_id[:12] + "..") if parent_id else "-"
+        total_cost += metrics["cost_usd"]
+        total_turns += metrics["turns"]
         clean_title = (title or "(untitled)").replace("\n", " ")[:36]
         print(
-            f"{sid:<28} {parent_short:<14} {created:<20} {metrics['child_sessions']:>4} "
-            f"{metrics['turns']:>6} {format_duration(metrics['compute_seconds']):>10}  {clean_title}"
+            f"{sid:<28} {created:<19} {metrics['child_sessions']:>4} {metrics['turns']:>6} "
+            f"${metrics['cost_usd']:>7.4f} {format_duration(metrics['compute_seconds']):>10}  "
+            f"{_shorten_path(session_dir):<34}  {clean_title}"
         )
-    print(f"\nShowing {len(visible)} session(s).")
+    print(
+        f"\nShowing {len(visible)} session(s). "
+        f"Total cost: ${total_cost:.4f} | Total turns: {total_turns:,}"
+    )
+
+
+def list_recent_sessions_json(
+    conn: sqlite3.Connection,
+    limit: int = 50,
+    directory: str | None = None,
+    all_rows: bool = False,
+    since_ms: int | None = None,
+) -> None:
+    """Print a stable versioned JSON listing of recent sessions to stdout.
+
+    Diagnostic warnings are still emitted on stderr so stdout remains
+    machine-parseable.
+    """
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(session)").fetchall()}
+    has_dir = "directory" in cols
+    has_parent = "parent_id" in cols
+
+    where_clauses = []
+    params: list = []
+
+    if directory and has_dir:
+        resolved = str(Path(directory).expanduser().resolve())
+        escaped = resolved.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where_clauses.append("(s.directory = ? OR s.directory LIKE ? ESCAPE '\\')")
+        params.extend([resolved, f"{escaped}/%"])
+    elif directory and not has_dir:
+        print(
+            "Warning: 'directory' column not found in session table; showing all directories.",
+            file=sys.stderr,
+        )
+
+    if since_ms is not None:
+        where_clauses.append("s.time_created >= ?")
+        params.append(since_ms)
+
+    where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+    parent_select = "s.parent_id" if has_parent else "NULL"
+    dir_select = "s.directory" if has_dir else "NULL"
+
+    query = f"""
+        SELECT
+            s.id,
+            {parent_select} AS parent_id,
+            s.title,
+            datetime(s.time_created / 1000, 'unixepoch', 'localtime') AS created,
+            {dir_select} AS directory
+        FROM session s
+        {where_sql}
+        ORDER BY s.time_created DESC
+    """
+    rows = conn.execute(query, params).fetchall()
+
+    visible = []
+    for sid, parent_id, title, created, session_dir in rows:
+        if not all_rows and parent_id:
+            continue
+        visible.append((sid, parent_id, title, created, session_dir))
+        if limit > 0 and len(visible) >= limit:
+            break
+
+    metrics_by_session = fetch_session_metrics_groups(
+        conn,
+        {sid: [sid] for sid, _, _, _, _ in visible},
+    )
+
+    sessions_out = []
+    for sid, parent_id, title, created, session_dir in visible:
+        m = metrics_by_session[sid]
+        sessions_out.append({
+            "session_id": sid,
+            "parent_id": parent_id,
+            "title": title or "",
+            "created": created,
+            "directory": session_dir or "",
+            "child_sessions": m["child_sessions"],
+            "root_turns": m["root_turns"],
+            "turns": m["turns"],
+            "cost_usd": {"value": round(m["cost_usd"], 6), "unit": "USD"},
+            "uncached_input_tokens": {"value": m["uncached_input_tokens"], "unit": "tokens"},
+            "cache_read_tokens": {"value": m["cache_read_tokens"], "unit": "tokens"},
+            "cache_write_tokens": {"value": m["cache_write_tokens"], "unit": "tokens"},
+            "output_tokens": {"value": m["output_tokens"], "unit": "tokens"},
+            "reasoning_tokens": {"value": m["reasoning_tokens"], "unit": "tokens"},
+            "total_tokens": {"value": m["total_tokens"], "unit": "tokens"},
+            "cache_hit_pct": {"value": round(m["cache_hit_pct"], 4), "unit": "percent"},
+            "compute_seconds": {"value": round(m["compute_seconds"], 3), "unit": "seconds"},
+        })
+
+    output = {
+        "schema_version": _SCHEMA_VERSION,
+        "count": len(sessions_out),
+        "sessions": sessions_out,
+    }
+    print(json.dumps(output, indent=2))
 
 
 def format_duration(seconds: float) -> str:
@@ -272,6 +421,51 @@ def print_comparison(cont: dict, handoff: dict) -> None:
         print(f"Net Extra Cost with Handoff: ${abs(saved):.4f} ({pct_delta(cont['cost_usd'], handoff['cost_usd'])})")
 
 
+def comparison_to_json(cont: dict, handoff: dict) -> None:
+    """Print a stable versioned JSON comparison of two sessions to stdout.
+
+    Warnings and diagnostics are emitted on stderr.
+    """
+
+    def _metric_entry(label: str, cont_val, handoff_val, unit: str) -> dict:
+        entry: dict = {"label": label, "unit": unit, "continuous": cont_val, "handoff": handoff_val}
+        if isinstance(cont_val, (int, float)) and isinstance(handoff_val, (int, float)):
+            if cont_val != 0:
+                delta_pct = ((handoff_val - cont_val) / cont_val) * 100.0
+                entry["delta_pct"] = round(delta_pct, 2)
+            else:
+                entry["delta_pct"] = None
+        return entry
+
+    metrics = [
+        _metric_entry("root_sessions", cont["root_sessions"], handoff["root_sessions"], "sessions"),
+        _metric_entry("child_sessions", cont["child_sessions"], handoff["child_sessions"], "sessions"),
+        _metric_entry("root_turns", cont["root_turns"], handoff["root_turns"], "turns"),
+        _metric_entry("turns", cont["turns"], handoff["turns"], "turns"),
+        _metric_entry("cost_usd", round(cont["cost_usd"], 6), round(handoff["cost_usd"], 6), "USD"),
+        _metric_entry("uncached_input_tokens", cont["uncached_input_tokens"], handoff["uncached_input_tokens"], "tokens"),
+        _metric_entry("cache_read_tokens", cont["cache_read_tokens"], handoff["cache_read_tokens"], "tokens"),
+        _metric_entry("cache_write_tokens", cont["cache_write_tokens"], handoff["cache_write_tokens"], "tokens"),
+        _metric_entry("output_tokens", cont["output_tokens"], handoff["output_tokens"], "tokens"),
+        _metric_entry("reasoning_tokens", cont["reasoning_tokens"], handoff["reasoning_tokens"], "tokens"),
+        _metric_entry("total_tokens", cont["total_tokens"], handoff["total_tokens"], "tokens"),
+        _metric_entry("cache_hit_pct", round(cont["cache_hit_pct"], 4), round(handoff["cache_hit_pct"], 4), "percent"),
+        _metric_entry("avg_tokens_per_turn", round(cont["avg_tokens_per_turn"], 2), round(handoff["avg_tokens_per_turn"], 2), "tokens/turn"),
+        _metric_entry("avg_uncached_per_turn", round(cont["avg_uncached_per_turn"], 2), round(handoff["avg_uncached_per_turn"], 2), "tokens/turn"),
+        _metric_entry("avg_output_per_turn", round(cont["avg_output_per_turn"], 2), round(handoff["avg_output_per_turn"], 2), "tokens/turn"),
+        _metric_entry("compute_seconds", round(cont["compute_seconds"], 3), round(handoff["compute_seconds"], 3), "seconds"),
+        _metric_entry("avg_sec_per_root_turn", round(cont["avg_sec_per_root_turn"], 3), round(handoff["avg_sec_per_root_turn"], 3), "seconds/turn"),
+    ]
+
+    cost_saved = round(cont["cost_usd"] - handoff["cost_usd"], 6)
+    output = {
+        "schema_version": _SCHEMA_VERSION,
+        "cost_saved_usd": {"value": cost_saved, "unit": "USD"},
+        "metrics": metrics,
+    }
+    print(json.dumps(output, indent=2))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Compare OpenCode continuous session vs. handoff sessions from opencode.db."
@@ -295,8 +489,17 @@ def main() -> int:
     parser.add_argument(
         "--limit",
         type=int,
-        default=50,
-        help="Maximum sessions to show with --list (default: 50; pass 0 for all).",
+        default=None,
+        help=(
+            "Maximum sessions to show with --list (default: 50, or all sessions "
+            "when --days is set). Pass 0 for all."
+        ),
+    )
+    parser.add_argument(
+        "--days",
+        type=int,
+        metavar="N",
+        help="Only include sessions created within the last N days (with --list).",
     )
     parser.add_argument(
         "--dir",
@@ -313,7 +516,20 @@ def main() -> int:
         nargs="+",
         help="One or more handoff session IDs (space-separated).",
     )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON (schema_version=1) instead of a human-readable table.",
+    )
     args = parser.parse_args()
+
+    since_ms = None
+    if args.days is not None:
+        if args.days <= 0:
+            parser.error("--days must be a positive integer.")
+        since_ms = int(time.time() * 1000) - args.days * 86400 * 1000
+
+    limit = args.limit if args.limit is not None else (0 if args.days is not None else 50)
 
     try:
         conn = connect_readonly(args.db)
@@ -323,7 +539,14 @@ def main() -> int:
 
     with conn:
         if args.list:
-            list_recent_sessions(conn, limit=args.limit, directory=args.dir, all_rows=args.all_rows)
+            if args.json:
+                list_recent_sessions_json(
+                    conn, limit=limit, directory=args.dir, all_rows=args.all_rows, since_ms=since_ms
+                )
+            else:
+                list_recent_sessions(
+                    conn, limit=limit, directory=args.dir, all_rows=args.all_rows, since_ms=since_ms
+                )
             return 0
 
         if not args.continuous or not args.handoff:
@@ -331,7 +554,10 @@ def main() -> int:
 
         cont_metrics = fetch_session_metrics(conn, [args.continuous])
         handoff_metrics = fetch_session_metrics(conn, args.handoff)
-        print_comparison(cont_metrics, handoff_metrics)
+        if args.json:
+            comparison_to_json(cont_metrics, handoff_metrics)
+        else:
+            print_comparison(cont_metrics, handoff_metrics)
 
     return 0
 

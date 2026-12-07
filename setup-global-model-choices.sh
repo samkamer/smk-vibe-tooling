@@ -4,6 +4,7 @@ set -euo pipefail
 DRY_RUN=0
 OVERWRITE=0
 STRICT_MERGE=0
+MODELS_FILE=""
 
 usage() {
   cat <<'EOF'
@@ -12,10 +13,13 @@ Usage: setup-global-model-choices.sh [OPTIONS]
 Install or merge global OpenCode model choices into ~/.config/opencode/opencode.jsonc.
 
 Options:
-  -n, --dry-run   Validate and show planned changes without modifying files
-  --overwrite     Replace existing opencode.jsonc instead of merging
-  --strict        Fail if template values would override different existing values
-  -h, --help      Show this help message
+  -n, --dry-run            Validate and show planned changes without modifying files
+  --overwrite              Replace existing opencode.jsonc instead of merging
+  --strict                 Fail if template values would override different existing values
+  --models-file <path>     JSON file with "complex" and "routine" model IDs to substitute
+                           into the template (e.g. candidate_models.json from recommend-models.py).
+                           Optional "explore" key overrides small_model and the explore sub-agent.
+  -h, --help               Show this help message
 EOF
 }
 
@@ -29,6 +33,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --strict)
       STRICT_MERGE=1
+      ;;
+    --models-file)
+      shift
+      MODELS_FILE="$1"
       ;;
     -h|--help)
       usage
@@ -53,12 +61,25 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 TEMPLATE_FILE="$WORK_DIR/template.jsonc"
 CANDIDATE_FILE="$WORK_DIR/candidate.jsonc"
+PATCHED_TEMPLATE="$WORK_DIR/patched_template.jsonc"
+
+# Validate --models-file early so we fail before touching anything
+if [ -n "$MODELS_FILE" ]; then
+  if [ ! -f "$MODELS_FILE" ]; then
+    echo "Error: --models-file '$MODELS_FILE' not found." >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "Error: python3 is required to apply --models-file." >&2
+    exit 1
+  fi
+fi
 
 cat <<'EOF' > "$TEMPLATE_FILE"
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "openrouter/anthropic/claude-sonnet-4.6",
-  "small_model": "openrouter/qwen/qwen3.5-flash-02-23",
+  "small_model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
   "agent": {
     "complex": {
       "mode": "primary",
@@ -77,7 +98,7 @@ cat <<'EOF' > "$TEMPLATE_FILE"
     "routine": {
       "mode": "primary",
       "description": "Fast, low-cost model for single-file edits, tests, and routine tasks",
-      "model": "openrouter/qwen/qwen3.5-flash-02-23",
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
       "color": "success",
       "permission": {
         "edit": "allow",
@@ -90,7 +111,7 @@ cat <<'EOF' > "$TEMPLATE_FILE"
     },
     "explore": {
       "mode": "subagent",
-      "model": "openrouter/qwen/qwen3.5-flash-02-23"
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017"
     },
     "build": {
       "disable": true
@@ -111,6 +132,49 @@ cat <<'EOF' > "$TEMPLATE_FILE"
   }
 }
 EOF
+
+# Apply --models-file substitutions to the template before merging
+if [ -n "$MODELS_FILE" ]; then
+  python3 - "$TEMPLATE_FILE" "$MODELS_FILE" "$PATCHED_TEMPLATE" <<'PYEOF'
+import json
+import sys
+from pathlib import Path
+
+template_path = Path(sys.argv[1])
+models_path = Path(sys.argv[2])
+out_path = Path(sys.argv[3])
+
+try:
+    models = json.loads(models_path.read_text(encoding="utf-8"))
+except (OSError, json.JSONDecodeError) as exc:
+    print(f"Error reading --models-file: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+complex_id = models.get("complex", "").strip()
+routine_id = models.get("routine", "").strip()
+explore_id = models.get("explore", "").strip() or routine_id
+
+if not complex_id or not routine_id:
+    print("Error: --models-file must contain non-empty 'complex' and 'routine' keys.", file=sys.stderr)
+    sys.exit(1)
+
+complex_or = f"openrouter/{complex_id}"
+routine_or = f"openrouter/{routine_id}"
+explore_or = f"openrouter/{explore_id}"
+
+cfg = json.loads(template_path.read_text(encoding="utf-8"))
+cfg["model"] = complex_or
+cfg["small_model"] = explore_or
+cfg.setdefault("agent", {})
+cfg["agent"].setdefault("complex", {})["model"] = complex_or
+cfg["agent"].setdefault("routine", {})["model"] = routine_or
+cfg["agent"].setdefault("explore", {})["model"] = explore_or
+
+out_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+print(f"Models applied: complex={complex_or}  routine={routine_or}  explore={explore_or}")
+PYEOF
+  TEMPLATE_FILE="$PATCHED_TEMPLATE"
+fi
 
 EXISTING_SOURCE=""
 if [ -f "$TARGET_FILE" ]; then
