@@ -3,6 +3,7 @@ set -euo pipefail
 
 DRY_RUN=0
 OVERWRITE=0
+STRICT_MERGE=0
 
 usage() {
   cat <<'EOF'
@@ -13,6 +14,7 @@ Install or merge global OpenCode model choices into ~/.config/opencode/opencode.
 Options:
   -n, --dry-run   Validate and show planned changes without modifying files
   --overwrite     Replace existing opencode.jsonc instead of merging
+  --strict        Fail if template values would override different existing values
   -h, --help      Show this help message
 EOF
 }
@@ -24,6 +26,9 @@ while [ "$#" -gt 0 ]; do
       ;;
     --overwrite)
       OVERWRITE=1
+      ;;
+    --strict)
+      STRICT_MERGE=1
       ;;
     -h|--help)
       usage
@@ -119,7 +124,7 @@ if [ "$OVERWRITE" -eq 0 ] && [ -n "$EXISTING_SOURCE" ]; then
     echo "Error: python3 is required to merge existing config ($EXISTING_SOURCE). Use --overwrite to replace." >&2
     exit 1
   fi
-  python3 - "$EXISTING_SOURCE" "$TEMPLATE_FILE" "$CANDIDATE_FILE" <<'PYEOF'
+  python3 - "$EXISTING_SOURCE" "$TEMPLATE_FILE" "$CANDIDATE_FILE" "$STRICT_MERGE" <<'PYEOF'
 import json
 import re
 import sys
@@ -130,20 +135,43 @@ def strip_jsonc(text: str) -> str:
     no_comments = pattern.sub(lambda m: m.group(1) if m.group(1) else "", text)
     return re.sub(r",(\s*[}\]])", r"\1", no_comments)
 
-def deep_merge(base, overlay):
-    if isinstance(base, dict) and isinstance(overlay, dict):
-        merged = dict(base)
-        for k, v in overlay.items():
-            if k in merged and isinstance(merged[k], dict) and isinstance(v, dict):
-                merged[k] = deep_merge(merged[k], v)
-            else:
-                merged[k] = v
-        return merged
-    return overlay
+def deep_merge(base, overlay, path="$"):
+    conflicts = []
+    overrides = []
+
+    def merge(base_value, overlay_value, path):
+        if isinstance(base_value, dict) and isinstance(overlay_value, dict):
+            merged = dict(base_value)
+            for key, value in overlay_value.items():
+                child_path = f"{path}.{key}" if path != "$" else f"$.{key}"
+                if key in merged:
+                    merged[key] = merge(merged[key], value, child_path)[0]
+                else:
+                    merged[key] = value
+            return merged, conflicts, overrides
+
+        if isinstance(base_value, list) and isinstance(overlay_value, list):
+            if base_value != overlay_value:
+                overrides.append(path)
+            return overlay_value, conflicts, overrides
+
+        if isinstance(base_value, dict) != isinstance(overlay_value, dict) or (
+            isinstance(base_value, list) != isinstance(overlay_value, list)
+        ):
+            conflicts.append(path)
+            return base_value, conflicts, overrides
+
+        if base_value != overlay_value:
+            overrides.append(path)
+        return overlay_value, conflicts, overrides
+
+    merged, conflicts, overrides = merge(base, overlay, path)
+    return merged, conflicts, overrides
 
 existing_path = Path(sys.argv[1])
 template_path = Path(sys.argv[2])
 out_path = Path(sys.argv[3])
+strict_merge = sys.argv[4] == "1"
 
 try:
     base_cfg = json.loads(strip_jsonc(existing_path.read_text(encoding="utf-8")))
@@ -156,7 +184,15 @@ if not isinstance(base_cfg, dict):
     sys.exit(1)
 
 overlay_cfg = json.loads(strip_jsonc(template_path.read_text(encoding="utf-8")))
-merged_cfg = deep_merge(base_cfg, overlay_cfg)
+merged_cfg, conflicts, overrides = deep_merge(base_cfg, overlay_cfg)
+if conflicts:
+    print("Error: cannot merge incompatible values at: " + ", ".join(conflicts), file=sys.stderr)
+    sys.exit(1)
+if strict_merge and overrides:
+    print("Error: template differs from existing values at: " + ", ".join(overrides), file=sys.stderr)
+    sys.exit(1)
+if overrides:
+    print("Template will override existing values at: " + ", ".join(overrides))
 out_path.write_text(json.dumps(merged_cfg, indent=2) + "\n", encoding="utf-8")
 PYEOF
   MODE_DESC="merge from $EXISTING_SOURCE"

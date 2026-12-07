@@ -207,6 +207,30 @@ def _create_metrics_db(path):
     conn.close()
 
 
+def test_compare_opencode_runs_list_reports_child_count(tmp_path):
+    db = tmp_path / "opencode.db"
+    _create_hierarchy_db(db)
+    result = subprocess.run(
+        [
+            "python3",
+            str(REPO_ROOT / "compare_opencode_runs.py"),
+            "--db",
+            str(db),
+            "--list",
+            "--dir",
+            str(tmp_path),
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    row = next(line for line in result.stdout.splitlines() if line.startswith("root"))
+    assert f"{2:>4}" in row
+    assert "ordinary title" in row
+    assert "child" not in row
+
+
 def test_compare_opencode_runs_uses_input_as_fresh_tokens(tmp_path):
     db = tmp_path / "opencode.db"
     _create_metrics_db(db)
@@ -336,3 +360,44 @@ def test_child_sessions_are_included_by_parent_id(tmp_path):
     assert buckets["root"]["turns"] == 1
     assert buckets["sub"]["turns"] == 2
     assert buckets["sub"]["fresh_in"] == 20
+
+
+def test_global_model_choices_reports_template_override(tmp_path):
+    home = tmp_path / "home"
+    config_dir = home / ".config" / "opencode"
+    config_dir.mkdir(parents=True)
+    target = config_dir / "opencode.jsonc"
+    target.write_text('{"custom_key": "keep_me", "model": "old/model"}\n')
+    env = {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+    }
+
+    result = run("setup-global-model-choices.sh", cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+    assert f"model" in result.stdout
+    assert "override" in result.stdout.lower()
+
+
+def test_global_model_choices_strict_and_container_conflict(tmp_path):
+    home = tmp_path / "home"
+    config_dir = home / ".config" / "opencode"
+    config_dir.mkdir(parents=True)
+    target = config_dir / "opencode.jsonc"
+    original = '{"model": "old/model"}\n'
+    target.write_text(original)
+    env = {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+    }
+
+    result = run("setup-global-model-choices.sh", "--strict", cwd=tmp_path, env=env)
+    assert result.returncode != 0
+    assert "template differs" in result.stderr.lower()
+    assert target.read_text() == original
+
+    target.write_text('{"agent": "not-an-object"}\n')
+    result = run("setup-global-model-choices.sh", cwd=tmp_path, env=env)
+    assert result.returncode != 0
+    assert "incompatible" in result.stderr.lower()
+    assert target.read_text() == '{"agent": "not-an-object"}\n'

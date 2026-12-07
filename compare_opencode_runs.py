@@ -14,108 +14,150 @@ from pathlib import Path
 from opencode_sessions import connect_readonly, expand_with_subagents
 
 
-def fetch_session_metrics(conn: sqlite3.Connection, root_session_ids: list[str]) -> dict:
-    root_set = set(root_session_ids)
-    all_session_ids = expand_with_subagents(conn, root_session_ids)
-    placeholders = ",".join("?" for _ in all_session_ids)
-    query = f"""
-        SELECT
-            session_id,
-            time_created,
-            data
-        FROM message
-        WHERE session_id IN ({placeholders})
-        ORDER BY time_created ASC
-    """
-    rows = conn.execute(query, all_session_ids).fetchall()
+def _new_metrics_accumulator(root_session_ids: list[str]) -> dict:
+    return {
+        "root_ids": list(dict.fromkeys(root_session_ids)),
+        "root_set": set(root_session_ids),
+        "found_sessions": set(),
+        "root_turns": 0,
+        "turns": 0,
+        "cost_usd": 0.0,
+        "uncached_input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "root_compute_ms": 0,
+    }
 
-    found_sessions: set[str] = set()
-    root_turns = 0
-    total_turns = 0
-    total_cost = 0.0
-    uncached_input_tokens = 0
-    cache_read_tokens = 0
-    cache_write_tokens = 0
-    output_tokens = 0
-    reasoning_tokens = 0
-    root_compute_ms = 0
 
-    for session_id, row_created, raw_data in rows:
-        found_sessions.add(session_id)
+def _accumulate_message(acc: dict, session_id: str, row_created, data: dict) -> None:
+    if data.get("role") != "assistant":
+        return
+
+    acc["turns"] += 1
+    acc["cost_usd"] += float(data.get("cost") or 0.0)
+
+    tokens = data.get("tokens") or {}
+    raw_input = int(tokens.get("input") or 0)
+    acc["output_tokens"] += int(tokens.get("output") or 0)
+    acc["reasoning_tokens"] += int(tokens.get("reasoning") or 0)
+
+    cache = tokens.get("cache") or {}
+    acc["uncached_input_tokens"] += raw_input
+    acc["cache_read_tokens"] += int(cache.get("read") or 0)
+    acc["cache_write_tokens"] += int(cache.get("write") or 0)
+
+    if session_id in acc["root_set"]:
+        acc["root_turns"] += 1
+        time_info = data.get("time") or {}
         try:
-            data = json.loads(raw_data)
-        except (TypeError, json.JSONDecodeError):
-            continue
-
-        if data.get("role") != "assistant":
-            continue
-
-        total_turns += 1
-        total_cost += float(data.get("cost") or 0.0)
-
-        tokens = data.get("tokens") or {}
-        raw_input = int(tokens.get("input") or 0)
-        output_tokens += int(tokens.get("output") or 0)
-        reasoning_tokens += int(tokens.get("reasoning") or 0)
-
-        cache = tokens.get("cache") or {}
-        c_read = int(cache.get("read") or 0)
-        c_write = int(cache.get("write") or 0)
-
-        uncached_input_tokens += raw_input
-        cache_read_tokens += c_read
-        cache_write_tokens += c_write
-
-        # Sum active LLM turn duration only on root sessions so parallel sub-agents
-        # are not double-counted on top of the parent turn waiting for them.
-        if session_id in root_set:
-            root_turns += 1
-            time_info = data.get("time") or {}
             start_ms = int(time_info.get("created") or row_created or 0)
             end_ms = int(time_info.get("completed") or 0)
-            if end_ms > start_ms > 0:
-                root_compute_ms += end_ms - start_ms
+        except (TypeError, ValueError):
+            return
+        if end_ms > start_ms > 0:
+            acc["root_compute_ms"] += end_ms - start_ms
 
-    missing = [sid for sid in root_session_ids if sid not in found_sessions]
-    if missing:
-        print(f"Warning: Session IDs not found in DB: {', '.join(missing)}", file=sys.stderr)
 
-    found_roots = [s for s in root_session_ids if s in found_sessions]
-    child_count = max(0, len(found_sessions) - len(found_roots))
-
+def _finalize_metrics(acc: dict) -> dict:
+    root_session_ids = acc["root_ids"]
+    root_set = acc["root_set"]
+    found_sessions = acc["found_sessions"]
     total_tokens = (
-        uncached_input_tokens
-        + cache_read_tokens
-        + cache_write_tokens
-        + output_tokens
-        + reasoning_tokens
+        acc["uncached_input_tokens"]
+        + acc["cache_read_tokens"]
+        + acc["cache_write_tokens"]
+        + acc["output_tokens"]
+        + acc["reasoning_tokens"]
     )
-    total_prompt_tokens = uncached_input_tokens + cache_read_tokens + cache_write_tokens
-    cache_hit_pct = (cache_read_tokens / total_prompt_tokens * 100.0) if total_prompt_tokens > 0 else 0.0
+    total_prompt_tokens = acc["uncached_input_tokens"] + acc["cache_read_tokens"] + acc["cache_write_tokens"]
+    cache_hit_pct = (
+        acc["cache_read_tokens"] / total_prompt_tokens * 100.0
+        if total_prompt_tokens > 0
+        else 0.0
+    )
+    total_turns = acc["turns"]
+    root_turns = acc["root_turns"]
     avg_tokens_per_turn = (total_tokens / total_turns) if total_turns > 0 else 0.0
-    avg_uncached_per_turn = (uncached_input_tokens / total_turns) if total_turns > 0 else 0.0
-    avg_output_per_turn = (output_tokens / total_turns) if total_turns > 0 else 0.0
-    avg_sec_per_root_turn = ((root_compute_ms / 1000.0) / root_turns) if root_turns > 0 else 0.0
+    avg_uncached_per_turn = (acc["uncached_input_tokens"] / total_turns) if total_turns > 0 else 0.0
+    avg_output_per_turn = (acc["output_tokens"] / total_turns) if total_turns > 0 else 0.0
+    avg_sec_per_root_turn = ((acc["root_compute_ms"] / 1000.0) / root_turns) if root_turns > 0 else 0.0
+    found_roots = [sid for sid in root_session_ids if sid in found_sessions]
 
     return {
         "root_sessions": len(found_roots),
-        "child_sessions": child_count,
+        "child_sessions": max(0, len(found_sessions) - len(found_roots)),
         "root_turns": root_turns,
         "turns": total_turns,
-        "cost_usd": total_cost,
-        "uncached_input_tokens": uncached_input_tokens,
-        "cache_read_tokens": cache_read_tokens,
-        "cache_write_tokens": cache_write_tokens,
-        "output_tokens": output_tokens,
-        "reasoning_tokens": reasoning_tokens,
+        "cost_usd": acc["cost_usd"],
+        "uncached_input_tokens": acc["uncached_input_tokens"],
+        "cache_read_tokens": acc["cache_read_tokens"],
+        "cache_write_tokens": acc["cache_write_tokens"],
+        "output_tokens": acc["output_tokens"],
+        "reasoning_tokens": acc["reasoning_tokens"],
         "total_tokens": total_tokens,
         "cache_hit_pct": cache_hit_pct,
         "avg_tokens_per_turn": avg_tokens_per_turn,
         "avg_uncached_per_turn": avg_uncached_per_turn,
         "avg_output_per_turn": avg_output_per_turn,
-        "compute_seconds": root_compute_ms / 1000.0,
+        "compute_seconds": acc["root_compute_ms"] / 1000.0,
         "avg_sec_per_root_turn": avg_sec_per_root_turn,
     }
+
+
+def _note_missing_roots(root_session_ids: list[str], found_sessions: set[str]) -> None:
+    missing = [sid for sid in root_session_ids if sid not in found_sessions]
+    if missing:
+        print(f"Warning: Session IDs not found in DB: {', '.join(missing)}", file=sys.stderr)
+
+
+def fetch_session_metrics_groups(
+    conn: sqlite3.Connection,
+    groups: dict[str, list[str]],
+) -> dict[str, dict]:
+    expanded = {key: expand_with_subagents(conn, root_ids) for key, root_ids in groups.items()}
+    all_session_ids = list(dict.fromkeys(sid for ids in expanded.values() for sid in ids))
+    if not all_session_ids:
+        return {key: _finalize_metrics(_new_metrics_accumulator(groups[key])) for key in groups}
+
+    accumulators = {key: _new_metrics_accumulator(root_ids) for key, root_ids in groups.items()}
+    session_to_groups: dict[str, list[str]] = {}
+    for key, ids in expanded.items():
+        for session_id in ids:
+            session_to_groups.setdefault(session_id, []).append(key)
+
+    placeholders = ",".join("?" for _ in all_session_ids)
+    rows = conn.execute(
+        f"""
+        SELECT session_id, time_created, data
+        FROM message
+        WHERE session_id IN ({placeholders})
+        ORDER BY time_created ASC
+        """,
+        all_session_ids,
+    ).fetchall()
+
+    for session_id, row_created, raw_data in rows:
+        try:
+            data = json.loads(raw_data)
+        except (TypeError, json.JSONDecodeError):
+            data = None
+
+        for key in session_to_groups.get(session_id, []):
+            acc = accumulators[key]
+            acc["found_sessions"].add(session_id)
+            if data is not None:
+                _accumulate_message(acc, session_id, row_created, data)
+
+    for key, acc in accumulators.items():
+        _note_missing_roots(groups[key], acc["found_sessions"])
+
+    return {key: _finalize_metrics(acc) for key, acc in accumulators.items()}
+
+
+def fetch_session_metrics(conn: sqlite3.Connection, root_session_ids: list[str]) -> dict:
+    return fetch_session_metrics_groups(conn, {"group": root_session_ids})["group"]
 
 
 def list_recent_sessions(
@@ -162,10 +204,15 @@ def list_recent_sessions(
         if limit > 0 and len(visible) >= limit:
             break
 
+    metrics_by_session = fetch_session_metrics_groups(
+        conn,
+        {sid: [sid] for sid, _, _, _ in visible},
+    )
+
     print(f"{'SESSION ID':<28} {'PARENT':<14} {'CREATED':<20} {'SUBS':>4} {'TURNS':>6} {'COMPUTE':>10}  TITLE")
     print("-" * 118)
     for sid, parent_id, title, created in visible:
-        metrics = fetch_session_metrics(conn, [sid])
+        metrics = metrics_by_session[sid]
         parent_short = (parent_id[:12] + "..") if parent_id else "-"
         clean_title = (title or "(untitled)").replace("\n", " ")[:36]
         print(
