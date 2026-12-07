@@ -260,3 +260,79 @@ def test_recommend_models_workload_uses_input_as_fresh_tokens(tmp_path):
     }
     rates = {"in": 1.0, "out": 10.0, "cache_read": 0.1, "cache_write": 1.0}
     assert module.calc_bucket_cost(buckets["root"], rates) == 350.0
+
+
+def _create_hierarchy_db(path):
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, time_created INTEGER)"
+    )
+    conn.execute("CREATE TABLE message (session_id TEXT, time_created INTEGER, data TEXT)")
+    sessions = [
+        ("root", None, "ordinary title", str(path.parent), 1000),
+        ("child", "root", "ordinary child title", str(path.parent), 2000),
+        ("grandchild", "child", "ordinary grandchild title", str(path.parent), 3000),
+    ]
+    messages = {
+        "root": (1000, 5000),
+        "child": (2000, 3000),
+        "grandchild": (4000, 6000),
+    }
+    for sid, parent_id, title, directory, created in sessions:
+        conn.execute(
+            "INSERT INTO session VALUES (?, ?, ?, ?, ?)",
+            (sid, parent_id, title, directory, created),
+        )
+        start, end = messages[sid]
+        payload = {
+            "role": "assistant",
+            "cost": 0.01,
+            "tokens": {
+                "input": 10,
+                "output": 2,
+                "reasoning": 1,
+                "cache": {"read": 100, "write": 20},
+            },
+            "time": {"created": start, "completed": end},
+        }
+        conn.execute(
+            "INSERT INTO message VALUES (?, ?, ?)",
+            (sid, start, json.dumps(payload)),
+        )
+    conn.commit()
+    conn.close()
+
+
+def test_active_compute_time_supports_nonoverlapping_and_summed_modes(tmp_path):
+    db = tmp_path / "opencode.db"
+    _create_hierarchy_db(db)
+
+    common = ["python3", str(REPO_ROOT / "active_compute_time.py"), "--db", str(db), "root"]
+    union = subprocess.run(common, text=True, capture_output=True, check=False)
+    summed = subprocess.run([*common[:-1], "--mode", "sum", common[-1]], text=True, capture_output=True, check=False)
+    root_only = subprocess.run([*common[:-1], "--no-subs", common[-1]], text=True, capture_output=True, check=False)
+
+    assert union.returncode == 0, union.stderr
+    assert summed.returncode == 0, summed.stderr
+    assert root_only.returncode == 0, root_only.stderr
+    assert "0m 05s" in union.stdout
+    assert "0m 07s" in summed.stdout
+    assert "0m 04s" in root_only.stdout
+
+
+def test_child_sessions_are_included_by_parent_id(tmp_path):
+    db = tmp_path / "opencode.db"
+    _create_hierarchy_db(db)
+
+    spec = importlib.util.spec_from_file_location(
+        "recommend_models", REPO_ROOT / "recommend-models.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    buckets = module.extract_workload(conn, ["root"])
+    conn.close()
+
+    assert buckets["root"]["turns"] == 1
+    assert buckets["sub"]["turns"] == 2
+    assert buckets["sub"]["fresh_in"] == 20

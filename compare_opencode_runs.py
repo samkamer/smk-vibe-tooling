@@ -10,44 +10,8 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
-from urllib.parse import quote
 
-
-def connect_readonly(db_path: Path) -> sqlite3.Connection:
-    if not db_path.exists():
-        raise FileNotFoundError(f"OpenCode database not found at: {db_path}")
-    uri = f"file:{quote(str(db_path.resolve()))}?mode=ro"
-    return sqlite3.connect(uri, uri=True)
-
-
-def is_subagent_session(title: str | None, parent_id: str | None) -> bool:
-    if not parent_id:
-        return False
-    t = (title or "").lower()
-    return "subagent)" in t or t.startswith("@")
-
-
-def expand_with_subagents(conn: sqlite3.Connection, root_ids: list[str]) -> list[str]:
-    """Collect root_ids plus child sessions that are genuine sub-agents."""
-    cols = {row[1] for row in conn.execute("PRAGMA table_info(session)").fetchall()}
-    if "parent_id" not in cols:
-        return list(dict.fromkeys(root_ids))
-
-    all_ids: list[str] = list(dict.fromkeys(root_ids))
-    frontier = list(all_ids)
-    while frontier:
-        placeholders = ",".join("?" for _ in frontier)
-        rows = conn.execute(
-            f"SELECT id, title, parent_id FROM session WHERE parent_id IN ({placeholders})",
-            frontier,
-        ).fetchall()
-        next_frontier = []
-        for child_id, title, parent_id in rows:
-            if child_id not in all_ids and is_subagent_session(title, parent_id):
-                all_ids.append(child_id)
-                next_frontier.append(child_id)
-        frontier = next_frontier
-    return all_ids
+from opencode_sessions import connect_readonly, expand_with_subagents
 
 
 def fetch_session_metrics(conn: sqlite3.Connection, root_session_ids: list[str]) -> dict:
@@ -192,7 +156,7 @@ def list_recent_sessions(
 
     visible = []
     for sid, parent_id, title, created in rows:
-        if not all_rows and is_subagent_session(title, parent_id):
+        if not all_rows and parent_id:
             continue
         visible.append((sid, parent_id, title, created))
         if limit > 0 and len(visible) >= limit:

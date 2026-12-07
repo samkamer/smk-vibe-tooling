@@ -13,7 +13,8 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import quote
+
+from opencode_sessions import connect_readonly, expand_with_subagents
 
 
 CANDIDATE_MODELS = [
@@ -36,13 +37,6 @@ CANDIDATE_MODELS = [
     # DeepSeek V3.2
     "deepseek/deepseek-v3.2",
 ]
-
-
-def connect_readonly(db_path: Path) -> sqlite3.Connection:
-    if not db_path.exists():
-        raise FileNotFoundError(f"OpenCode database not found at: {db_path}")
-    uri = f"file:{quote(str(db_path.resolve()))}?mode=ro"
-    return sqlite3.connect(uri, uri=True)
 
 
 def strip_jsonc(text: str) -> str:
@@ -120,30 +114,10 @@ def check_config_models(config_path: Path, pricing: dict[str, dict[str, float]])
     return 0
 
 
-def expand_with_subagents(conn: sqlite3.Connection, root_ids: list[str]) -> tuple[set[str], set[str]]:
-    root_set = set(root_ids)
-    all_ids = list(dict.fromkeys(root_ids))
-    frontier = list(all_ids)
-    while frontier:
-        placeholders = ",".join("?" for _ in frontier)
-        rows = conn.execute(
-            f"SELECT id, title, parent_id FROM session WHERE parent_id IN ({placeholders})",
-            frontier,
-        ).fetchall()
-        next_frontier = []
-        for cid, title, pid in rows:
-            t = (title or "").lower()
-            if cid not in all_ids and pid and ("subagent)" in t or t.startswith("@")):
-                all_ids.append(cid)
-                next_frontier.append(cid)
-        frontier = next_frontier
-    sub_set = set(all_ids) - root_set
-    return root_set, sub_set
-
-
 def extract_workload(conn: sqlite3.Connection, root_ids: list[str]) -> dict:
-    root_set, sub_set = expand_with_subagents(conn, root_ids)
-    all_ids = list(root_set | sub_set)
+    root_set = set(root_ids)
+    all_ids = expand_with_subagents(conn, root_ids)
+    sub_set = set(all_ids) - root_set
     placeholders = ",".join("?" for _ in all_ids)
     rows = conn.execute(
         f"SELECT session_id, data FROM message WHERE session_id IN ({placeholders})",
