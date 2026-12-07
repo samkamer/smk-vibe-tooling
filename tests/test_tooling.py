@@ -1426,6 +1426,111 @@ def test_recommend_models_no_sessions_in_db_errors_helpfully(monkeypatch, tmp_pa
     assert "Run a few opencode commands" in err
 
 
+def _load_compare_module():
+    spec = importlib.util.spec_from_file_location(
+        "compare_runs", REPO_ROOT / "compare_opencode_runs.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _create_auto_session_db(path):
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, time_created INTEGER)"
+    )
+    conn.execute("CREATE TABLE message (session_id TEXT, time_created INTEGER, data TEXT)")
+    payload = {
+        "role": "assistant",
+        "cost": 0,
+        "modelID": "openrouter/auto",
+        "tokens": {
+            "input": 100,
+            "output": 10,
+            "reasoning": 5,
+            "cache": {"read": 500, "write": 50},
+        },
+        "time": {"created": 1000, "completed": 2000},
+    }
+    conn.execute(
+        "INSERT INTO session VALUES (?, ?, ?, ?, ?)",
+        ("auto", None, "auto session", str(path.parent), 1000),
+    )
+    conn.execute(
+        "INSERT INTO message VALUES (?, ?, ?)",
+        ("auto", 1000, json.dumps(payload)),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _run_compare(module, monkeypatch, argv):
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", ["compare_opencode_runs.py", *argv])
+    return module.main()
+
+
+def test_list_estimates_auto_cost(monkeypatch, tmp_path, capsys):
+    module = _load_compare_module()
+    db = tmp_path / "opencode.db"
+    _create_auto_session_db(db)
+    rates = {"in": 1e-6, "out": 2e-6, "cache_read": 1e-7, "cache_write": 1e-6}
+    monkeypatch.setattr(
+        module, "load_estimate_rates", lambda *_a, **_k: ("priced/model", rates)
+    )
+
+    rc = _run_compare(
+        module,
+        monkeypatch,
+        ["--db", str(db), "--list", "--estimate-auto-cost", "priced/model"],
+    )
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert "EST" in out
+    # 100*1e-6 + 500*1e-7 + 50*1e-6 + (10+5)*2e-6 = 0.00023
+    assert "0.0002" in out
+    assert "Estimated auto cost: $0.0002" in out
+    assert "priced/model" in out
+
+
+def test_list_json_exposes_estimated_auto_cost(monkeypatch, tmp_path, capsys):
+    module = _load_compare_module()
+    db = tmp_path / "opencode.db"
+    _create_auto_session_db(db)
+    rates = {"in": 1e-6, "out": 2e-6, "cache_read": 1e-7, "cache_write": 1e-6}
+    monkeypatch.setattr(
+        module, "load_estimate_rates", lambda *_a, **_k: ("priced/model", rates)
+    )
+
+    rc = _run_compare(
+        module,
+        monkeypatch,
+        ["--db", str(db), "--list", "--json", "--estimate-auto-cost", "priced/model"],
+    )
+    data = json.loads(capsys.readouterr().out)
+
+    assert rc == 0
+    session = data["sessions"][0]
+    assert abs(session["estimated_cost_usd"]["value"] - 0.00023) < 1e-9
+    assert session["auto_turns"] == 1
+    assert session["estimate_model"] == "priced/model"
+
+
+def test_list_without_flag_does_not_estimate(monkeypatch, tmp_path, capsys):
+    module = _load_compare_module()
+    db = tmp_path / "opencode.db"
+    _create_auto_session_db(db)
+
+    rc = _run_compare(module, monkeypatch, ["--db", str(db), "--list"])
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert "Estimated auto cost" not in out
+    assert "0.0002" not in out
+
+
 def _load_select_module():
     spec = importlib.util.spec_from_file_location(
         "select_models", REPO_ROOT / "select-openrouter-models-optimized-for-cost.py"

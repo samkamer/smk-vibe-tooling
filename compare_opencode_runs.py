@@ -6,6 +6,7 @@ and a list of handoff sessions.
 """
 
 import argparse
+import importlib.util
 import json
 import sqlite3
 import sys
@@ -29,25 +30,48 @@ def _new_metrics_accumulator(root_session_ids: list[str]) -> dict:
         "output_tokens": 0,
         "reasoning_tokens": 0,
         "root_compute_ms": 0,
+        "auto_turns": 0,
+        "estimated_cost_usd": 0.0,
     }
 
 
-def _accumulate_message(acc: dict, session_id: str, row_created, data: dict) -> None:
+def _accumulate_message(
+    acc: dict,
+    session_id: str,
+    row_created,
+    data: dict,
+    estimate_rates: dict[str, float] | None = None,
+) -> None:
     if data.get("role") != "assistant":
         return
 
+    recorded_cost = float(data.get("cost") or 0.0)
     acc["turns"] += 1
-    acc["cost_usd"] += float(data.get("cost") or 0.0)
+    acc["cost_usd"] += recorded_cost
 
     tokens = data.get("tokens") or {}
     raw_input = int(tokens.get("input") or 0)
-    acc["output_tokens"] += int(tokens.get("output") or 0)
-    acc["reasoning_tokens"] += int(tokens.get("reasoning") or 0)
+    output = int(tokens.get("output") or 0)
+    reasoning = int(tokens.get("reasoning") or 0)
+    acc["output_tokens"] += output
+    acc["reasoning_tokens"] += reasoning
 
     cache = tokens.get("cache") or {}
+    cache_read = int(cache.get("read") or 0)
+    cache_write = int(cache.get("write") or 0)
     acc["uncached_input_tokens"] += raw_input
-    acc["cache_read_tokens"] += int(cache.get("read") or 0)
-    acc["cache_write_tokens"] += int(cache.get("write") or 0)
+    acc["cache_read_tokens"] += cache_read
+    acc["cache_write_tokens"] += cache_write
+
+    model_id = str(data.get("modelID") or "")
+    if estimate_rates is not None and recorded_cost == 0.0 and model_id.startswith("openrouter/auto"):
+        acc["auto_turns"] += 1
+        acc["estimated_cost_usd"] += (
+            raw_input * estimate_rates["in"]
+            + cache_read * estimate_rates["cache_read"]
+            + cache_write * estimate_rates["cache_write"]
+            + (output + reasoning) * estimate_rates["out"]
+        )
 
     if session_id in acc["root_set"]:
         acc["root_turns"] += 1
@@ -104,6 +128,8 @@ def _finalize_metrics(acc: dict) -> dict:
         "avg_output_per_turn": avg_output_per_turn,
         "compute_seconds": acc["root_compute_ms"] / 1000.0,
         "avg_sec_per_root_turn": avg_sec_per_root_turn,
+        "auto_turns": acc["auto_turns"],
+        "estimated_cost_usd": acc["estimated_cost_usd"],
     }
 
 
@@ -116,6 +142,7 @@ def _note_missing_roots(root_session_ids: list[str], found_sessions: set[str]) -
 def fetch_session_metrics_groups(
     conn: sqlite3.Connection,
     groups: dict[str, list[str]],
+    estimate_rates: dict[str, float] | None = None,
 ) -> dict[str, dict]:
     expanded = {key: expand_with_subagents(conn, root_ids) for key, root_ids in groups.items()}
     all_session_ids = list(dict.fromkeys(sid for ids in expanded.values() for sid in ids))
@@ -149,7 +176,7 @@ def fetch_session_metrics_groups(
             acc = accumulators[key]
             acc["found_sessions"].add(session_id)
             if data is not None:
-                _accumulate_message(acc, session_id, row_created, data)
+                _accumulate_message(acc, session_id, row_created, data, estimate_rates)
 
     for key, acc in accumulators.items():
         _note_missing_roots(groups[key], acc["found_sessions"])
@@ -157,8 +184,14 @@ def fetch_session_metrics_groups(
     return {key: _finalize_metrics(acc) for key, acc in accumulators.items()}
 
 
-def fetch_session_metrics(conn: sqlite3.Connection, root_session_ids: list[str]) -> dict:
-    return fetch_session_metrics_groups(conn, {"group": root_session_ids})["group"]
+def fetch_session_metrics(
+    conn: sqlite3.Connection,
+    root_session_ids: list[str],
+    estimate_rates: dict[str, float] | None = None,
+) -> dict:
+    return fetch_session_metrics_groups(
+        conn, {"group": root_session_ids}, estimate_rates=estimate_rates
+    )["group"]
 
 
 _SCHEMA_VERSION = 1
@@ -177,6 +210,7 @@ _UNITS = {
     "avg_output_per_turn": "tokens/turn",
     "compute_seconds": "seconds",
     "avg_sec_per_root_turn": "seconds/turn",
+    "estimated_cost_usd": "USD",
 }
 
 
@@ -203,6 +237,8 @@ def list_recent_sessions(
     directory: str | None = None,
     all_rows: bool = False,
     since_ms: int | None = None,
+    estimate_rates: dict[str, float] | None = None,
+    estimate_model: str | None = None,
 ) -> None:
     cols = {row[1] for row in conn.execute("PRAGMA table_info(session)").fetchall()}
     has_dir = "directory" in cols
@@ -251,29 +287,47 @@ def list_recent_sessions(
     metrics_by_session = fetch_session_metrics_groups(
         conn,
         {sid: [sid] for sid, _, _, _, _ in visible},
+        estimate_rates=estimate_rates,
     )
 
-    print(
-        f"{'SESSION ID':<28} {'CREATED':<19} {'SUBS':>4} {'TURNS':>6} "
-        f"{'COST':>9} {'COMPUTE':>10}  {'DIRECTORY':<34}  TITLE"
-    )
-    print("-" * 140)
+    if estimate_rates:
+        print(
+            f"{'SESSION ID':<28} {'CREATED':<19} {'SUBS':>4} {'TURNS':>6} "
+            f"{'COST':>9} {'EST':>9} {'COMPUTE':>10}  {'DIRECTORY':<34}  TITLE"
+        )
+        print("-" * 150)
+    else:
+        print(
+            f"{'SESSION ID':<28} {'CREATED':<19} {'SUBS':>4} {'TURNS':>6} "
+            f"{'COST':>9} {'COMPUTE':>10}  {'DIRECTORY':<34}  TITLE"
+        )
+        print("-" * 140)
     total_cost = 0.0
+    total_estimate = 0.0
     total_turns = 0
     for sid, parent_id, title, created, session_dir in visible:
         metrics = metrics_by_session[sid]
         total_cost += metrics["cost_usd"]
+        total_estimate += metrics["estimated_cost_usd"]
         total_turns += metrics["turns"]
         clean_title = (title or "(untitled)").replace("\n", " ")[:36]
+        est_col = (
+            f" ${metrics['estimated_cost_usd']:>7.4f}" if estimate_rates else ""
+        )
         print(
             f"{sid:<28} {created:<19} {metrics['child_sessions']:>4} {metrics['turns']:>6} "
-            f"${metrics['cost_usd']:>7.4f} {format_duration(metrics['compute_seconds']):>10}  "
+            f"${metrics['cost_usd']:>7.4f}{est_col} {format_duration(metrics['compute_seconds']):>10}  "
             f"{_shorten_path(session_dir):<34}  {clean_title}"
         )
-    print(
+    footer = (
         f"\nShowing {len(visible)} session(s). "
         f"Total cost: ${total_cost:.4f} | Total turns: {total_turns:,}"
     )
+    if estimate_rates:
+        footer += (
+            f" | Estimated auto cost: ${total_estimate:.4f} (priced as {estimate_model})"
+        )
+    print(footer)
 
 
 def list_recent_sessions_json(
@@ -282,6 +336,8 @@ def list_recent_sessions_json(
     directory: str | None = None,
     all_rows: bool = False,
     since_ms: int | None = None,
+    estimate_rates: dict[str, float] | None = None,
+    estimate_model: str | None = None,
 ) -> None:
     """Print a stable versioned JSON listing of recent sessions to stdout.
 
@@ -338,6 +394,7 @@ def list_recent_sessions_json(
     metrics_by_session = fetch_session_metrics_groups(
         conn,
         {sid: [sid] for sid, _, _, _, _ in visible},
+        estimate_rates=estimate_rates,
     )
 
     sessions_out = []
@@ -353,6 +410,9 @@ def list_recent_sessions_json(
             "root_turns": m["root_turns"],
             "turns": m["turns"],
             "cost_usd": {"value": round(m["cost_usd"], 6), "unit": "USD"},
+            "estimated_cost_usd": {"value": round(m["estimated_cost_usd"], 6), "unit": "USD"},
+            "auto_turns": m["auto_turns"],
+            "estimate_model": estimate_model,
             "uncached_input_tokens": {"value": m["uncached_input_tokens"], "unit": "tokens"},
             "cache_read_tokens": {"value": m["cache_read_tokens"], "unit": "tokens"},
             "cache_write_tokens": {"value": m["cache_write_tokens"], "unit": "tokens"},
@@ -466,6 +526,33 @@ def comparison_to_json(cont: dict, handoff: dict) -> None:
     print(json.dumps(output, indent=2))
 
 
+def load_estimate_rates(
+    model_slug: str,
+    cache_path: Path | None = None,
+    offline: bool = False,
+) -> tuple[str, dict[str, float]]:
+    """Load catalog pricing for a model, reusing recommend-models' cache logic."""
+    spec = importlib.util.spec_from_file_location(
+        "recommend_models", Path(__file__).with_name("recommend-models.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    if offline and cache_path is None:
+        cache_path = module.default_catalog_cache_path()
+    pricing = module.resolve_catalog_pricing(
+        zdr=False,
+        cache_path=cache_path,
+        offline=offline,
+        max_age_hours=24.0,
+        refresh=False,
+    )
+    slug = model_slug.removeprefix("openrouter/")
+    if slug not in pricing:
+        raise KeyError(f"model '{slug}' not found in the OpenRouter catalog")
+    return slug, pricing[slug]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Compare OpenCode continuous session vs. handoff sessions from opencode.db."
@@ -506,6 +593,25 @@ def main() -> int:
         help="Filter --list to sessions launched from this project directory or its subdirectories.",
     )
     parser.add_argument(
+        "--estimate-auto-cost",
+        metavar="SLUG",
+        help=(
+            "With --list, estimate cost for zero-cost openrouter/auto messages using "
+            "the catalog price of SLUG (e.g. deepseek/deepseek-v4.1-flash-1017)."
+        ),
+    )
+    parser.add_argument(
+        "--catalog-cache",
+        type=Path,
+        metavar="PATH",
+        help="Catalog cache path used by --estimate-auto-cost (shared with recommend-models.py).",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Use only a cached catalog for --estimate-auto-cost; never contact OpenRouter.",
+    )
+    parser.add_argument(
         "-c",
         "--continuous",
         help="Single continuous session ID.",
@@ -531,6 +637,25 @@ def main() -> int:
 
     limit = args.limit if args.limit is not None else (0 if args.days is not None else 50)
 
+    estimate_rates = None
+    estimate_model = None
+    if args.estimate_auto_cost:
+        if not args.list:
+            parser.error("--estimate-auto-cost requires --list.")
+        try:
+            estimate_model, estimate_rates = load_estimate_rates(
+                args.estimate_auto_cost,
+                cache_path=args.catalog_cache,
+                offline=args.offline,
+            )
+        except Exception as exc:
+            print(f"Error loading catalog pricing: {exc}", file=sys.stderr)
+            return 1
+        print(
+            f"Estimating zero-cost openrouter/auto messages as {estimate_model}.",
+            file=sys.stderr,
+        )
+
     try:
         conn = connect_readonly(args.db)
     except FileNotFoundError as exc:
@@ -541,11 +666,23 @@ def main() -> int:
         if args.list:
             if args.json:
                 list_recent_sessions_json(
-                    conn, limit=limit, directory=args.dir, all_rows=args.all_rows, since_ms=since_ms
+                    conn,
+                    limit=limit,
+                    directory=args.dir,
+                    all_rows=args.all_rows,
+                    since_ms=since_ms,
+                    estimate_rates=estimate_rates,
+                    estimate_model=estimate_model,
                 )
             else:
                 list_recent_sessions(
-                    conn, limit=limit, directory=args.dir, all_rows=args.all_rows, since_ms=since_ms
+                    conn,
+                    limit=limit,
+                    directory=args.dir,
+                    all_rows=args.all_rows,
+                    since_ms=since_ms,
+                    estimate_rates=estimate_rates,
+                    estimate_model=estimate_model,
                 )
             return 0
 

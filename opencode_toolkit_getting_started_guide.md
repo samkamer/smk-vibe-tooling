@@ -99,7 +99,7 @@ Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/
 | `handoff-auto.md` & `resume-auto.md` | Slash Commands | Variants that add a `## Routing Hint` (`ROUTINE` vs. `COMPLEX`) for sessions using `openrouter/auto` or `openrouter/auto-code`. |
 | `opencode_sessions.py` | Shared Library | Read-only SQLite helper module used by the three analytics scripts to expand child sessions and compute assistant-message intervals. |
 | `recommend-models.py` | Telemetry & Audit | Audits configured slugs against OpenRouter's live catalog and simulates costs across candidate models using recorded token buckets. ZDR filtering is on by default; pass `--no-zdr-ok` to include non-ZDR models. Use `--complex-model <rank> --routine-model <rank>` (optionally `--explore-model <rank>`) with `--save` to write a `candidate_models.json` sidecar for the installer, then `--check-file candidate_models.json` to re-validate it against the live catalog before installing. `--catalog-cache <path>` caches the catalog and `--offline` reuses it without network access. Simulations are estimates, not actual charges. |
-| `compare_opencode_runs.py` | Telemetry | Lists recent sessions (`--list`) with recorded cost, working directory, and a total-cost footer, optionally filtered by `--days N` or `--dir`; also compares recorded token/cost fields, cache-rate estimates, and root-assistant interval sums between a continuous session and handoff sessions. |
+| `compare_opencode_runs.py` | Telemetry | Lists recent sessions (`--list`) with recorded cost, working directory, and a total-cost footer, optionally filtered by `--days N` or `--dir`; `--estimate-auto-cost SLUG` estimates the missing cost of zero-cost `openrouter/auto` messages. Also compares recorded token/cost fields, cache-rate estimates, and root-assistant interval sums between a continuous session and handoff sessions. |
 | `active_compute_time.py` | Telemetry | Reports overlapping (`union`) versus raw (`sum`) assistant-message wall-clock intervals. These are observational durations, not guaranteed LLM execution time. |
 | `zdrcompliant-model-search.sh` | Utility | Quick read-only search for the cheapest tool-capable models with Zero Data Retention endpoints. Pass `--all` to include models without tool support. Requires network access; no files are modified. |
 | `select-openrouter-models-optimized-for-cost.py` | Legacy / Optional | Generates an `openrouter/auto-code` config; **do not run this** if using the pinned `complex` / `routine` setup, as `auto-code` can fail when OpenRouter's routing pool rejects restricted slugs. The generated config is schema-validated with the installed `opencode` CLI before writing; use `--no-validate` to skip or `--require-validation` to fail when the CLI is unavailable. |
@@ -190,6 +190,15 @@ Run these commands from your toolkit directory to inspect session costs and keep
   ```
 
   Each row reports the session's recorded cost, turns, compute time, and working directory, with a total-cost footer. `--days N` restricts the list to sessions created in the last `N` days and (unless `--limit` is also given) shows all of them; `--limit N` still caps the row count. `--json` prints `{schema_version, count, sessions:[…]}` to stdout, with each numeric field as a `{value, unit}` object and a full `directory` string. Warnings go to stderr, so stdout stays machine-parseable. Cost is the sum of recorded per-message `cost`; older sessions that predate that field can show `$0.0000`.
+
+- **Estimate missing cost for `openrouter/auto` sessions:**
+
+  ```bash
+  ./compare_opencode_runs.py --list --days 2 \
+      --estimate-auto-cost deepseek/deepseek-v4.1-flash-1017
+  ```
+
+  OpenCode records `cost: 0` when the router model is `openrouter/auto` because the resolved model is not stored locally. `--estimate-auto-cost SLUG` prices those zero-cost auto messages from their token buckets using the catalog price of `SLUG`, adds an `EST` column, and reports an estimated total. This is an estimate, not an invoice: auto-router may have selected a different model, and exact per-request cost cannot be recovered without stored generation IDs. Use `--catalog-cache`/`--offline` to reuse a cached catalog.
 
 - **Compare a continuous run against a series of handoff sessions:**
 
