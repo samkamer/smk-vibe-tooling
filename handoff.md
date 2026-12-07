@@ -1,0 +1,35 @@
+---
+description: Write a high-density, state-aware .handoff.md with an explicit Active File Map and exit cleanly
+---
+Generate a concise, high-density handoff file at `.handoff.md` in the repository root so a fresh session can resume immediately without re-exploring the codebase.
+
+### Strict Rules
+1. **Budget:** Keep `.handoff.md` under **350 words** (≤ 450 tokens). No prose fluff, no greetings, no pasted source code blocks.
+2. **Introspect First:** Run `git status -s` and `git diff --stat` (plus the last test command output if applicable) to verify exact modified files and test status before writing.
+3. **Reference by Path, Never Inline:** Refer to existing project docs (such as `SPEC.md` or `AGENTS.md`, only if present) and code files by exact path and line ranges—never copy their contents into `.handoff.md`.
+4. **Explicit Active File Map:** List every file modified in this session and every file needed for the immediate next step with `path:start-end` line numbers and key function/class names so the next session reads them directly without spawning `@explore`.
+
+### Required `.handoff.md` Structure
+Write `.handoff.md` using these exact Markdown sections:
+
+    # Session Handoff
+
+    ## Goal & Current Milestone
+    - Active goal/milestone: <feature/task name, plus SPEC.md section path only if SPEC.md exists>
+    - Status: <PASSING | FAILING | IN_PROGRESS> (`<exact test or verification command, or "none">`)
+
+    ## Completed in This Session
+    - <bullet list of concrete changes + commit hash if committed>
+
+    ## Active File Map (Read Directly on Resume)
+    - `path/to/file.ext:10-85` — <key functions/classes & role>
+    - `tests/test_file.ext:1-60` — <test coverage or next-step target>
+
+    ## Decisions, Constraints & Gotchas
+    - <non-obvious edge cases, environment constraints, or failed approaches not to repeat>
+
+    ## Immediate Next Step
+    1. <single concrete action to execute first>
+    2. <verification command to run>
+
+After writing `.handoff.md`, confirm it is untracked (`git status -s`), output a 2-line confirmation with the path `.handoff.md`, and stop—do not start new implementation work.
