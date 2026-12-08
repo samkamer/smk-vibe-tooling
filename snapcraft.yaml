@@ -1,0 +1,80 @@
+name: vibe-toolkit
+version: '1.0.0'
+summary: OpenCode cost & context optimization toolkit
+description: |
+  One-command setup for the OpenCode AI coding toolkit with automatic 
+  model selection, guardrails, and slash commands.
+  
+  Features:
+  - Greenfield project setup with setup-vibe.sh
+  - Automatic model tier assignment (frontier/cheap)
+  - Cost analysis and benchmarking
+  - Project guardrails and sandboxing
+  - Slash commands for session checkpointing
+  - Works offline with graceful fallback
+
+grade: stable
+confinement: strict
+
+apps:
+  setup-vibe:
+    command: bin/setup-vibe.sh
+    plugs:
+      - home
+      - network
+      - system-files
+    system-files:
+      read:
+        - /usr/bin
+        - /bin
+  
+  recommend-models:
+    command: bin/recommend-models.py
+    plugs:
+      - home
+      - network
+  
+  guard-project:
+    command: bin/guard-project.py
+    plugs:
+      - home
+      - network
+  
+  compare-opencode-runs:
+    command: bin/compare_opencode_runs.py
+    plugs:
+      - home
+      - network
+  
+  active-compute-time:
+    command: bin/active_compute_time.py
+    plugs:
+      - home
+  
+  zdrcompliant-model-search:
+    command: bin/zdrcompliant-model-search.sh
+    plugs:
+      - home
+      - network
+
+parts:
+  toolkit:
+    plugin: dump
+    source: .
+    source-type: local
+    organize:
+      "*.sh": bin/
+      "*.py": bin/
+      "*.md": share/doc/
+      "docs/*.md": share/doc/
+      "tests": share/tests/
+    stage-packages:
+      - python3
+      - git
+      - curl
+    build-packages:
+      - python3-dev
+    override-build: |
+      snapcraftctl build
+      chmod +x $SNAPCRAFT_PART_INSTALL/bin/*.sh || true
+      chmod +x $SNAPCRAFT_PART_INSTALL/bin/*.py || true
