@@ -28,6 +28,46 @@ Options:
 EOF
 }
 
+detect_cli_version() {
+    # Detect if CLI supports V2 "permissions" or only V1 "permission"
+    # Returns "v2" or "v1"
+    if ! command -v opencode &>/dev/null; then
+        echo "v1"
+        return
+    fi
+    
+    # Try to validate a V2 config probe in isolated environment
+    local tmpdir=$(mktemp -d)
+    local home_dir="$tmpdir/home"
+    mkdir -p "$home_dir/.config/opencode"
+    
+    cat > "$home_dir/.config/opencode/opencode.jsonc" <<'PROBE'
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    {"action": "external_directory", "resource": "*", "effect": "ask"}
+  ]
+}
+PROBE
+    
+    # Test with isolated HOME
+    local output
+    output=$(HOME="$home_dir" XDG_CONFIG_HOME="$home_dir/.config" opencode debug config --pure 2>&1 || true)
+    rm -rf "$tmpdir"
+    
+    # Check if error message mentions V2 not being supported
+    if echo "$output" | grep -q "V2 permissions are not supported"; then
+        echo "v1"
+    elif [ -z "$output" ] || ! echo "$output" | grep -q "Error"; then
+        # No error or empty output = V2 is supported
+        echo "v2"
+    else
+        # Some other error; default to v1
+        echo "v1"
+    fi
+}
+
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -n|--dry-run)
@@ -91,7 +131,57 @@ if [ -n "$MODELS_FILE" ]; then
   fi
 fi
 
-cat <<'EOF' > "$TEMPLATE_FILE"
+# Detect CLI version and emit appropriate template
+CLI_VERSION=$(detect_cli_version)
+
+if [ "$CLI_VERSION" = "v2" ]; then
+    # V2 template with "permissions" array
+    cat <<'EOF' > "$TEMPLATE_FILE"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "openrouter/anthropic/claude-sonnet-4.6",
+  "small_model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+  "agent": {
+    "complex": {
+      "mode": "primary",
+      "description": "Frontier model for multi-file refactors, architecture, and complex debugging",
+      "model": "openrouter/anthropic/claude-sonnet-4.6",
+      "color": "warning"
+    },
+    "routine": {
+      "mode": "primary",
+      "description": "Fast, low-cost model for single-file edits, tests, and routine tasks",
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+      "color": "success"
+    },
+    "explore": {
+      "mode": "subagent",
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    },
+    "build": {
+      "disable": true
+    }
+  },
+  "permissions": [
+    {"action": "external_directory", "resource": "*", "effect": "ask"},
+    {"action": "read", "resource": "$HOME/.ssh/*", "effect": "deny"},
+    {"action": "read", "resource": "$HOME/.aws/*", "effect": "deny"},
+    {"action": "read", "resource": "$HOME/.gnupg/*", "effect": "deny"},
+    {"action": "shell", "resource": "sudo *", "effect": "deny"},
+    {"action": "subagent", "resource": "*", "effect": "ask"},
+    {"action": "subagent", "resource": "explore", "effect": "allow"},
+    {"action": "subagent", "resource": "general", "effect": "deny"}
+  ],
+  "compaction": {
+    "auto": true,
+    "keep": { "tokens": 15000 },
+    "buffer": "20%"
+  }
+}
+EOF
+else
+    # V1 template with "permission" object
+    cat <<'EOF' > "$TEMPLATE_FILE"
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "openrouter/anthropic/claude-sonnet-4.6",
@@ -157,6 +247,7 @@ cat <<'EOF' > "$TEMPLATE_FILE"
   }
 }
 EOF
+fi
 
 # Apply --models-file substitutions to the template before merging
 if [ -n "$MODELS_FILE" ]; then
