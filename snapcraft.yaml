@@ -1,5 +1,6 @@
 name: vibe-toolkit
 version: '1.0.0'
+base: core22
 summary: OpenCode cost & context optimization toolkit
 description: |
   One-command setup for the OpenCode AI coding toolkit with automatic 
