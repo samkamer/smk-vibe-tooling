@@ -23,68 +23,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from opencode_config import CANDIDATE_MODELS, MODEL_TIERS, strip_jsonc
 from opencode_sessions import connect_readonly, expand_with_subagents, fetch_recent_root_sessions
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_SAVE_PATH = SCRIPT_DIR / "candidate_models.json"
-
-
-CANDIDATE_MODELS = [
-    # ZDR-compliant Flash & Reasoning models
-    "deepseek/deepseek-v4.1-flash-1017",
-    "z-ai/glm-5.3-flash",
-    "openai/gpt-oss-120b",
-    # Anthropic Claude 4.6 / 4.5
-    "anthropic/claude-sonnet-4.6",
-    "anthropic/claude-opus-4.6",
-    "anthropic/claude-haiku-4.5",
-    # OpenAI GPT-5.4
-    "openai/gpt-5.4",
-    "openai/gpt-5.4-mini",
-    # Google Gemini 3 / 3.1
-    "google/gemini-3.1-pro-preview",
-    "google/gemini-3-flash-preview",
-    # Qwen 3 Coder & Qwen 3.5
-    "qwen/qwen3-coder",
-    "qwen/qwen3-coder-next",
-    "qwen/qwen3.5-397b-a17b",
-    # DeepSeek V3.2
-    "deepseek/deepseek-v3.2",
-]
-
-# Capability tiers for auto-selection: partition candidates by cost/capability.
-# Used by --auto-select to pick complex (frontier) vs routine/explore (cheap).
-MODEL_TIERS = {
-    "frontier": [
-        "anthropic/claude-sonnet-4.6",
-        "anthropic/claude-opus-4.6",
-        "openai/gpt-5.4",
-        "google/gemini-3.1-pro-preview",
-        "qwen/qwen3.5-397b-a17b",
-        "deepseek/deepseek-v3.2",
-    ],
-    "cheap": [
-        "deepseek/deepseek-v4.1-flash-1017",
-        "z-ai/glm-5.3-flash",
-        "openai/gpt-oss-120b",
-        "anthropic/claude-haiku-4.5",
-        "openai/gpt-5.4-mini",
-        "google/gemini-3-flash-preview",
-        "qwen/qwen3-coder",
-        "qwen/qwen3-coder-next",
-    ],
-}
-
-
-def strip_jsonc(text: str) -> str:
-    """Remove // line comments, /* block comments */, and trailing commas from JSONC."""
-    pattern = re.compile(
-        r'("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*[\s\S]*?\*/',
-        re.MULTILINE,
-    )
-    no_comments = pattern.sub(lambda m: m.group(1) if m.group(1) else "", text)
-    no_trailing_commas = re.sub(r",(\s*[}\]])", r"\1", no_comments)
-    return no_trailing_commas
 
 
 def extract_configured_models(config_path: Path) -> list[tuple[str, str]]:

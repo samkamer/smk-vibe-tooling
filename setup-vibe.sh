@@ -135,7 +135,7 @@ if [ "$VERBOSE" -eq 1 ]; then
     if [ "$EXIT_CODE" -eq 3 ]; then
       echo "" >&2
       echo "⚠ Could not reach OpenRouter catalog; using built-in defaults." >&2
-      echo "{\"complex\": \"anthropic/claude-sonnet-4.6\", \"routine\": \"deepseek/deepseek-v4.1-flash-1017\", \"explore\": \"deepseek/deepseek-v4.1-flash-1017\"}" > "$CANDIDATE_TEMP"
+      python3 -c "import sys, json; sys.path.insert(0, '$TOOLKIT_DIR'); from opencode_config import MODEL_TIERS; d = {'complex': MODEL_TIERS['frontier'][0], 'routine': MODEL_TIERS['cheap'][0], 'explore': MODEL_TIERS['cheap'][0]}; print(json.dumps(d))" > "$CANDIDATE_TEMP"
     else
       exit "$EXIT_CODE"
     fi
@@ -145,7 +145,7 @@ else
     EXIT_CODE=$?
     if [ "$EXIT_CODE" -eq 3 ]; then
       echo "⚠ Could not reach OpenRouter catalog; using built-in defaults." >&2
-      echo "{\"complex\": \"anthropic/claude-sonnet-4.6\", \"routine\": \"deepseek/deepseek-v4.1-flash-1017\", \"explore\": \"deepseek/deepseek-v4.1-flash-1017\"}" > "$CANDIDATE_TEMP"
+      python3 -c "import sys, json; sys.path.insert(0, '$TOOLKIT_DIR'); from opencode_config import MODEL_TIERS; d = {'complex': MODEL_TIERS['frontier'][0], 'routine': MODEL_TIERS['cheap'][0], 'explore': MODEL_TIERS['cheap'][0]}; print(json.dumps(d))" > "$CANDIDATE_TEMP"
     else
       exit "$EXIT_CODE"
     fi
