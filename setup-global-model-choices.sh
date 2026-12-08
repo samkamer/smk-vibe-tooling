@@ -5,16 +5,21 @@ DRY_RUN=0
 OVERWRITE=0
 STRICT_MERGE=0
 MODELS_FILE=""
+CONFIG_PATH=""
 
 usage() {
   cat <<'EOF'
 Usage: setup-global-model-choices.sh [OPTIONS]
 
-Install or merge global OpenCode model choices into ~/.config/opencode/opencode.jsonc.
+Install or merge OpenCode model choices into a configuration file.
+Default target: ~/.config/opencode/opencode.jsonc (global).
+With --config, target a project-local or custom path.
 
 Options:
   -n, --dry-run            Validate and show planned changes without modifying files
-  --overwrite              Replace existing opencode.jsonc instead of merging
+  --config <path>          Target configuration file (default: ~/.config/opencode/opencode.jsonc).
+                           Useful for project-local setup: --config ./opencode.jsonc
+  --overwrite              Replace existing config instead of merging
   --strict                 Fail if template values would override different existing values
   --models-file <path>     JSON file with "complex" and "routine" model IDs to substitute
                            into the template (e.g. candidate_models.json from recommend-models.py).
@@ -34,6 +39,10 @@ while [ "$#" -gt 0 ]; do
     --strict)
       STRICT_MERGE=1
       ;;
+    --config)
+      shift
+      CONFIG_PATH="$1"
+      ;;
     --models-file)
       shift
       MODELS_FILE="$1"
@@ -51,9 +60,16 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+# Determine config paths: use --config if provided, else default to global
+if [ -n "$CONFIG_PATH" ]; then
+  TARGET_FILE="$(cd "$(dirname "$CONFIG_PATH")" && pwd)/$(basename "$CONFIG_PATH")"
+  CONFIG_DIR="$(dirname "$TARGET_FILE")"
+else
+  CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+  TARGET_FILE="$CONFIG_DIR/opencode.jsonc"
+fi
+
 BACKUP_DIR="$CONFIG_DIR/backups"
-TARGET_FILE="$CONFIG_DIR/opencode.jsonc"
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 
 WORK_DIR="$(mktemp -d)"

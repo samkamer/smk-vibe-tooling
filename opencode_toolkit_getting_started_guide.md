@@ -56,7 +56,7 @@ Validate the saved choices against the live catalog:
 ./recommend-models.py --check-file candidate_models.json
 ```
 
-If OpenCode has no sessions yet, run a few commands first; otherwise skip this step to use the built-in defaults. Model pricing requires network access (or a cache; see §4).
+If OpenCode has no sessions yet, run a few commands first; otherwise skip this step to use the built-in defaults. Model pricing requires network access (or a cache; see §5).
 
 Preview the profile change, then install it:
 
@@ -191,9 +191,262 @@ Before launching OpenCode in a repository, check for a project `./opencode.jsonc
 
 4. **Checkpoint and exit:** Run `/handoff` or `/handoff-auto`, matching the resume command you intend to use. Confirm the updated file map and verification command, then exit OpenCode before starting the next milestone.
 
-   The auto checkpoint's routing hint is advisory metadata for the assistant and auto-router workflow. It does not prove which model served a request or how many reasoning tokens were used.
+    The auto checkpoint's routing hint is advisory metadata for the assistant and auto-router workflow. It does not prove which model served a request or how many reasoning tokens were used.
 
-## 4. Telemetry, Benchmarking & Quarterly Maintenance
+## 4. Workflows by Scenario
+
+Choose the workflow that matches your starting context, then follow the tool sequence to initialize guardrails, audit models, install profiles, and set up commands.
+
+### Scenario A: Greenfield Idea (No Repo Yet)
+
+**Goal:** Create a new project from scratch with the toolkit configured from day one.
+
+**Tool sequence:**
+
+1. **Create the project directory:**
+   ```bash
+   mkdir -p my-project
+   cd my-project
+   git init
+   ```
+
+2. **Initialize guardrails** (creates `.scratch/`, merges permissions, writes policy):
+   ```bash
+   python3 /path/to/toolkit/guard-project.py --dry-run
+   python3 /path/to/toolkit/guard-project.py --install-commands
+   ```
+   This installs handoff/resume commands locally in `.opencode/commands/`.
+
+3. **Choose models** (optional; uses built-in defaults if no sessions yet):
+   ```bash
+   # Only if OpenCode has prior sessions to analyze:
+   /path/to/toolkit/recommend-models.py
+   /path/to/toolkit/recommend-models.py --complex-model <rank> --routine-model <rank> --save candidate_models.json
+   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json --dry-run
+   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
+   ```
+
+4. **Begin work:**
+   ```bash
+   opencode
+   # (press Tab to pick `complex` or `routine`, then start your first prompt)
+   ```
+
+---
+
+### Scenario B: Prepared Repo (New Setup, No Existing Commands)
+
+**Goal:** Add toolkit initialization to an existing repository with no OpenCode commands yet.
+
+**Tool sequence:**
+
+1. **Initialize guardrails:**
+   ```bash
+   cd /path/to/repo
+   python3 /path/to/toolkit/guard-project.py --dry-run
+   python3 /path/to/toolkit/guard-project.py
+   ```
+   
+   Optionally, install local commands at the same time:
+   ```bash
+   python3 /path/to/toolkit/guard-project.py --install-commands
+   ```
+
+2. **Audit and choose models** (global configuration):
+   ```bash
+   /path/to/toolkit/recommend-models.py --recent 5
+   # Review the ranked table, then save your choices:
+   /path/to/toolkit/recommend-models.py --recent 5 \
+       --complex-model 2 --routine-model 1 --explore-model 3 \
+       --save candidate_models.json
+   /path/to/toolkit/recommend-models.py --check-file candidate_models.json
+   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json --dry-run
+   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
+   ```
+
+3. **Install global commands** (makes all repos):
+   ```bash
+   /path/to/toolkit/global-handoff-setup.sh --dry-run
+   /path/to/toolkit/global-handoff-setup.sh
+   ```
+   
+   Or, keep commands local to this repo (do this inside the repo root):
+   ```bash
+   # (Already done if you used --install-commands in step 1)
+   ```
+
+4. **Start development:**
+   ```bash
+   cd /path/to/repo
+   opencode
+   # (pick your tier, then work)
+   ```
+
+---
+
+### Scenario C: Existing Repo with Outdated or Missing Commands
+
+**Goal:** Refresh or add missing command templates to a repository that already has `.opencode/commands/` or global commands.
+
+**Tool sequence:**
+
+1. **Inspect the current state:**
+   ```bash
+   cd /path/to/repo
+   ls .opencode/commands/ 2>/dev/null || echo "No local commands; checking global scope..."
+   # or check ~/.config/opencode/commands/ for global scope
+   ```
+
+2. **Re-run the guard** (safe to re-run; re-merges permissions):
+   ```bash
+   python3 /path/to/toolkit/guard-project.py --dry-run
+   python3 /path/to/toolkit/guard-project.py --install-commands
+   ```
+   
+   This updates `.opencode/commands/` with the latest templates.
+
+3. **Optionally refresh model choices** (if prices have drifted):
+   ```bash
+   /path/to/toolkit/recommend-models.py --recent 10 --no-zdr-ok
+   /path/to/toolkit/recommend-models.py --recent 10 \
+       --complex-model <rank> --routine-model <rank> --save candidate_models.json
+   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json --dry-run
+   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
+   ```
+
+4. **Resume work:**
+   ```bash
+   cd /path/to/repo
+   opencode
+   # (The `/resume` or `/resume-auto` commands should now be available)
+   ```
+
+---
+
+### Scenario D: Multi-Repo or Team Environment
+
+**Goal:** Set up the toolkit across multiple repositories or for a team, with shared guardrails and model choices.
+
+**Tool sequence:**
+
+1. **Install globally once** (from toolkit directory):
+   ```bash
+   /path/to/toolkit/global-handoff-setup.sh --dry-run
+   /path/to/toolkit/global-handoff-setup.sh
+   ```
+   
+   This installs handoff/resume commands to `~/.config/opencode/commands/` for all repositories.
+
+2. **Choose models once** (for all projects):
+   ```bash
+   /path/to/toolkit/recommend-models.py --recent 20
+   /path/to/toolkit/recommend-models.py --recent 20 \
+       --complex-model 1 --routine-model 2 --explore-model 3 \
+       --save candidate_models.json
+   /path/to/toolkit/recommend-models.py --check-file candidate_models.json
+   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json --dry-run
+   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
+   ```
+   
+   These settings apply globally; all OpenCode sessions will use the selected models.
+
+3. **Initialize each project's guardrails individually:**
+   ```bash
+   cd /path/to/repo1
+   python3 /path/to/toolkit/guard-project.py --dry-run
+   python3 /path/to/toolkit/guard-project.py
+   
+   cd /path/to/repo2
+   python3 /path/to/toolkit/guard-project.py --dry-run
+   python3 /path/to/toolkit/guard-project.py
+   # ... repeat for each repo
+   ```
+   
+   Each project gets its own `.scratch/`, `.gitignore`, and `docs/agent-policy.md`, but all share the global model profile.
+
+4. **Document shared practices** (optional):
+   - Create a team wiki or document describing when to use `complex` vs `routine` tiers.
+   - Share a `.handoff.md` template via your shared repository or documentation.
+   - Use the printed backups (from installers) to establish known-good configurations.
+
+5. **In each project, start work:**
+   ```bash
+   cd /path/to/repo
+   opencode
+   # (pick your tier)
+   /resume  # (if resuming from a prior handoff)
+   ```
+
+---
+
+### Scenario E: CI/CD or Air-Gapped Environments
+
+**Goal:** Use the toolkit in environments with no network access or restricted connectivity, or as part of a CI pipeline.
+
+**Tool sequence:**
+
+1. **Prepare the catalog on a machine with network access:**
+   ```bash
+   /path/to/toolkit/recommend-models.py --recent 20 \
+       --catalog-cache ~/.cache/opencode-model-sim/catalog.json
+   ```
+   
+   This fetches and caches the OpenRouter model catalog locally.
+
+2. **Copy the cache to your air-gapped environment:**
+   ```bash
+   # From your connected workstation:
+   rsync -av ~/.cache/opencode-model-sim/ remote:/home/user/.cache/opencode-model-sim/
+   # Or via USB/manual transfer for fully isolated networks.
+   ```
+
+3. **In the air-gapped environment, audit with the cached catalog:**
+   ```bash
+   /path/to/toolkit/recommend-models.py --check-file candidate_models.json \
+       --catalog-cache ~/.cache/opencode-model-sim/catalog.json \
+       --offline
+   ```
+   
+   This validates your model choices without contacting OpenRouter.
+
+4. **For CI pipelines, run offline tests only:**
+   ```bash
+   cd /path/to/toolkit
+   python3 -m pytest -q
+   # (All tests are offline by default and require no credentials.)
+   ```
+
+5. **Validate syntax and configuration offline:**
+   ```bash
+   cd /path/to/toolkit
+   bash -n ./*.sh
+   python3 -m py_compile ./*.py
+   
+   # Optionally, inject a local or cached catalog into the config:
+   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
+   ```
+
+6. **In restricted or batch environments:**
+   - Handoff and resume work is still possible without network access; only model audits require the catalog.
+   - Use pre-generated `.handoff.md` files from your workstation to coordinate work.
+   - Telemetry scripts (`compare_opencode_runs.py`, `active_compute_time.py`) read the local OpenCode database and require no network.
+
+---
+
+### Choosing Between Project-Local and Global Commands
+
+| Aspect | Project-Local (`.opencode/commands/`) | Global (`~/.config/opencode/commands/`) |
+| ------ | ------ | ------ |
+| **Scope** | This repository only. | All repositories. |
+| **Setup time** | Per-project; `--install-commands`. | Once; `global-handoff-setup.sh`. |
+| **Customization** | Yes; can override global commands or add project-specific ones. | Shared by all projects. |
+| **Team use** | Each team member installs independently or commits templates to the repo. | Shared workstation or team config sync. |
+| **Priority** | OpenCode prefers local over global if both exist. | Fallback when no local commands. |
+| **Removal** | Delete `.opencode/commands/` to disable. | Use `global-handoff-setup.sh` to uninstall or manage backups. |
+
+---
+
+## 5. Telemetry, Benchmarking & Quarterly Maintenance
 
 Run these commands from your toolkit directory to inspect session costs and keep model slugs up to date:
 
@@ -292,7 +545,7 @@ Run these commands from your toolkit directory to inspect session costs and keep
 
   Lists tool-capable models with Zero Data Retention endpoints, cheapest first. It uses `OPENROUTER_API_KEY` or the local OpenCode auth file when present to also show models available to your account; `--all` includes models without tool support. This helper only reads catalogs and requires network access.
 
-## 5. Metric and Cost Assumptions
+## 6. Metric and Cost Assumptions
 
 Telemetry is observational and depends on the OpenCode version that produced the database:
 
@@ -305,7 +558,7 @@ Telemetry is observational and depends on the OpenCode version that produced the
 
 Worked example: `./compare_opencode_runs.py --list --days 14 --json` emits one entry per root session. `cost_usd.value` is the sum of recorded per-message `cost` (root plus its sub-agents), `turns` counts assistant messages, `compute_seconds` is the sum of root-assistant message durations, and `cache_hit_pct` is derived from token buckets. A session created before the cutoff is excluded even if it kept running afterward, because `--days` filters on `session.time_created`.
 
-## 6. Backup and Recovery
+## 7. Backup and Recovery
 
 The installers print each backup path before installing. Keep those paths; backups are created only for files that already existed, so a first-time installation has no earlier version to restore.
 
@@ -334,7 +587,7 @@ cp -p "$BACKUP" "$COMMAND_DIR/resume.md"
 
 For a first-time installation, rollback means removing only the newly installed files you intentionally added. For TUI state, exit OpenCode and move the selected `model.json.TIMESTAMP.bak` back to `model.json`.
 
-## 7. Offline Validation
+## 8. Offline Validation
 
 Run all development validation from the toolkit directory. The tests use temporary fixtures and do not require OpenRouter credentials, network access, a real OpenCode database, or changes to your real configuration.
 
@@ -377,7 +630,7 @@ fi
 
 The model-profile installer also validates its candidate configuration when `opencode` is installed and emits a warning instead of silently passing when the CLI is unavailable.
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 - **Database not found:** Pass `--db /path/to/opencode.db`. Do not point development tests at your real database.
 - **Commands are unavailable:** Confirm which scope you installed, check the relevant `commands/` directory, and restart OpenCode. Project-local commands apply only to that project.
@@ -387,7 +640,7 @@ The model-profile installer also validates its candidate configuration when `ope
 - **`--models-file` error or missing keys:** Confirm the file contains both `"complex"` and `"routine"` keys with non-empty model IDs (no `openrouter/` prefix). Re-run `recommend-models.py --complex-model <rank> --routine-model <rank> --save` to regenerate it. If the keys are present but a slug is stale, `./recommend-models.py --check-file candidate_models.json` reports the missing model and exits non-zero.
 - **`.handoff.md` still appears in Git:** It may already be tracked. Ignore rules affect only untracked files.
 
-## 9. Compatibility & Migration
+## 10. Compatibility & Migration
 
 Verified on 2026-12-07 against Python 3.14.4, GNU bash 5.3.9, and OpenCode CLI 1.19.6 — the versions used for the config-schema validation described above. Other OpenCode releases may alter SQLite columns or token semantics.
 
@@ -405,4 +658,4 @@ Migrating from an older setup:
 3. Apply and re-validate: run the installer without `--dry-run`, then `opencode debug config --pure`.
 4. To use the decoupled explore model, add an `"explore"` key (or regenerate with `--explore-model <rank>`); without it, `small_model` and `agent.explore.model` keep following `routine`.
 
-Rollback: follow the backup and restore steps in §6. For a first-time install, remove only the files you added; for an upgrade, restore the printed `.bak` and re-run `opencode debug config --pure`.
+Rollback: follow the backup and restore steps in §7. For a first-time install, remove only the files you added; for an upgrade, restore the printed `.bak` and re-run `opencode debug config --pure`.

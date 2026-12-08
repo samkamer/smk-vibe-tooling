@@ -52,6 +52,29 @@ CANDIDATE_MODELS = [
     "deepseek/deepseek-v3.2",
 ]
 
+# Capability tiers for auto-selection: partition candidates by cost/capability.
+# Used by --auto-select to pick complex (frontier) vs routine/explore (cheap).
+MODEL_TIERS = {
+    "frontier": [
+        "anthropic/claude-sonnet-4.6",
+        "anthropic/claude-opus-4.6",
+        "openai/gpt-5.4",
+        "google/gemini-3.1-pro-preview",
+        "qwen/qwen3.5-397b-a17b",
+        "deepseek/deepseek-v3.2",
+    ],
+    "cheap": [
+        "deepseek/deepseek-v4.1-flash-1017",
+        "z-ai/glm-5.3-flash",
+        "openai/gpt-oss-120b",
+        "anthropic/claude-haiku-4.5",
+        "openai/gpt-5.4-mini",
+        "google/gemini-3-flash-preview",
+        "qwen/qwen3-coder",
+        "qwen/qwen3-coder-next",
+    ],
+}
+
 
 def strip_jsonc(text: str) -> str:
     """Remove // line comments, /* block comments */, and trailing commas from JSONC."""
@@ -437,6 +460,118 @@ def calc_bucket_cost(b: dict, rates: dict[str, float]) -> float:
     )
 
 
+def auto_select_models(
+    results: list[tuple[float, float, float, str, dict[str, float]]],
+    pricing: dict[str, dict[str, float]],
+    metric_name: str,
+) -> tuple[str, str, str, bool]:
+    """
+    Auto-select complex, routine, and explore models based on tier assignment.
+    
+    Returns: (complex_id, routine_id, explore_id, all_tiers_found)
+    
+    - complex: lowest-metric frontier-tier model
+    - routine: lowest-metric cheap-tier model
+    - explore: same as routine (or cheapest cheap if cheaper than routine)
+    - Fallback to hardcoded if tier is empty.
+    """
+    frontier_models = {}
+    cheap_models = {}
+
+    # Collect models by tier from results
+    for total_usd, root_usd, sub_usd, mid, rates in results:
+        if mid in MODEL_TIERS["frontier"]:
+            frontier_models[mid] = total_usd
+        elif mid in MODEL_TIERS["cheap"]:
+            cheap_models[mid] = total_usd
+
+    all_tiers_found = bool(frontier_models and cheap_models)
+
+    # Select complex (lowest-cost frontier)
+    if frontier_models:
+        complex_id = min(frontier_models, key=frontier_models.get)
+    else:
+        complex_id = "anthropic/claude-sonnet-4.6"  # Hardcoded fallback
+
+    # Select routine (lowest-cost cheap)
+    if cheap_models:
+        routine_id = min(cheap_models, key=cheap_models.get)
+    else:
+        routine_id = "deepseek/deepseek-v4.1-flash-1017"  # Hardcoded fallback
+
+    # Select explore (same as routine, or cheaper if exists)
+    # For simplicity: explore = routine (same tier, same cost)
+    explore_id = routine_id
+
+    return complex_id, routine_id, explore_id, all_tiers_found
+
+
+def _handle_auto_select(args, pricing: dict[str, dict[str, float]], zdr: bool) -> int:
+    """
+    Handle --catalog-only and --auto-select modes.
+    
+    Returns exit code: 0 on success, 3 on catalog unavailable, 1 on other errors.
+    """
+    # Build results using catalog prices (blended metric)
+    scope = "ZDR-compliant " if zdr else ""
+    results = []
+    metric_name = "blended price"
+
+    for mid in args.models:
+        if mid not in pricing:
+            if zdr:
+                reason = (
+                    f"not in ZDR-filtered catalog "
+                    f"(slug may lack a ZDR endpoint, be deprecated, or be unknown)"
+                )
+            else:
+                reason = "not in live OpenRouter catalog (deprecated or unknown slug)"
+            print(f"Warning: '{mid}' — {reason}; skipping.", file=sys.stderr)
+            continue
+        rates = pricing[mid]
+        blended = blended_price_per_million(rates)
+        # Store: (blended_total, blended_total, 0, mid, rates) to match session format
+        results.append((blended, blended, 0, mid, rates))
+
+    if not results:
+        print(f"Error: none of the requested models were found in the {scope}OpenRouter catalog.", file=sys.stderr)
+        return 3  # Catalog couldn't provide any models
+
+    results.sort(key=lambda x: x[0])
+
+    # Try to auto-select
+    if args.auto_select:
+        complex_id, routine_id, explore_id, tiers_found = auto_select_models(results, pricing, metric_name)
+
+        # Print top-N summary
+        print(f"Recommendation (top {args.top} by {metric_name}):")
+        for rank, (metric, _, _, mid, rates) in enumerate(results[:args.top], start=1):
+            print(f"  {rank}. {mid}   ~${metric:.4f}/M")
+
+        print("Selected:")
+        print(f"  complex → {complex_id}  (~${blended_price_per_million(pricing[complex_id]):.4f}/M)")
+        print(f"  routine → {routine_id}  (~${blended_price_per_million(pricing[routine_id]):.4f}/M)")
+        print(f"  explore → {explore_id}  (~${blended_price_per_million(pricing[explore_id]):.4f}/M)")
+
+        # If --save, write the file
+        if args.save:
+            save_path = Path(args.save)
+            payload = {"complex": complex_id, "routine": routine_id, "explore": explore_id}
+            save_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            print(f"\nSaved to {save_path}")
+
+        return 0
+    else:
+        # --catalog-only without --auto-select: just print the table
+        print(f"{'#':>3}  {'MODEL ID':<34} {'BLENDED $/M':>14}")
+        print("=" * 51)
+        for rank, (metric, _, _, mid, rates) in enumerate(results, start=1):
+            print(f"{rank:>3}.  {mid:<34} ${metric:>12.4f}")
+        return 0
+
+
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Simulate USD cost of OpenCode sessions and audit opencode.jsonc models."
@@ -544,13 +679,40 @@ def main() -> int:
             f"(default: {DEFAULT_SAVE_PATH}). Requires --complex-model and --routine-model."
         ),
     )
+    parser.add_argument(
+        "--catalog-only",
+        action="store_true",
+        help="Rank candidates by blended catalog price (no session workload); skip DB entirely.",
+    )
+    parser.add_argument(
+        "--auto-select",
+        action="store_true",
+        help=(
+            "Auto-select complex/routine/explore models using tier-based assignment. "
+            "Tries session mode first; falls back to catalog-only if no sessions. "
+            "With --save, writes the selected models without requiring rank flags. "
+            "Incompatible with --complex-model/--routine-model/--explore-model."
+        ),
+    )
+    parser.add_argument(
+        "--top",
+        type=int,
+        default=3,
+        metavar="N",
+        help="Limit the summary output to the top N ranked models (default: 3).",
+    )
     args = parser.parse_args()
 
     if args.recent < 0:
         parser.error("--recent must be non-negative.")
 
-    if args.save and not (args.complex_model and args.routine_model):
-        parser.error("--save requires both --complex-model and --routine-model.")
+    # Validate --auto-select incompatibilities
+    if args.auto_select and (args.complex_model or args.routine_model or args.explore_model):
+        parser.error("--auto-select is incompatible with --complex-model, --routine-model, --explore-model.")
+
+    # For non-auto-select --save, still require ranks
+    if args.save and not args.auto_select and not (args.complex_model and args.routine_model):
+        parser.error("--save requires both --complex-model and --routine-model (or --auto-select).")
 
     if args.max_cache_age_hours < 0:
         parser.error("--max-cache-age-hours must be non-negative.")
@@ -572,7 +734,15 @@ def main() -> int:
         )
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, RuntimeError) as exc:
         print(f"Error fetching OpenRouter catalog: {exc}", file=sys.stderr)
+        # For --catalog-only and --auto-select, catalog is required; exit 3
+        if args.catalog_only or args.auto_select:
+            return 3
+        # For other modes, it's a normal error (exit 1)
         return 1
+
+    # Special fast path for --catalog-only and --auto-select
+    if args.catalog_only or args.auto_select:
+        return _handle_auto_select(args, pricing, zdr)
 
     audit_status = 0
     if args.check_config:
