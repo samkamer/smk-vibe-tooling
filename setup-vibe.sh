@@ -227,7 +227,7 @@ if [ "$VERBOSE" -eq 1 ]; then
     $([ "$GLOBAL_COMMANDS" -eq 0 ] && echo "--install-commands" || echo "") 2>&1
 else
   python3 "$TOOLKIT_DIR/guard-project.py" --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/opencode.jsonc" \
-    $([ "$GLOBAL_COMMANDS" -eq 0 ] && echo "--install-commands" || echo "") >/dev/null 2>&1
+    $([ "$GLOBAL_COMMANDS" -eq 0 ] && echo "--install-commands" || echo "") >/dev/null
 fi
 
 # 3. Apply models
@@ -235,13 +235,13 @@ if [ "$GLOBAL_MODELS" -eq 1 ]; then
   if [ "$VERBOSE" -eq 1 ]; then
     "$TOOLKIT_DIR/setup-global-model-choices.sh" --models-file "$PROJECT_ROOT/candidate_models.json" 2>&1
   else
-    "$TOOLKIT_DIR/setup-global-model-choices.sh" --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null 2>&1
+    "$TOOLKIT_DIR/setup-global-model-choices.sh" --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null
   fi
 else
   if [ "$VERBOSE" -eq 1 ]; then
     "$TOOLKIT_DIR/setup-global-model-choices.sh" --config "$PROJECT_ROOT/opencode.jsonc" --models-file "$PROJECT_ROOT/candidate_models.json" 2>&1
   else
-    "$TOOLKIT_DIR/setup-global-model-choices.sh" --config "$PROJECT_ROOT/opencode.jsonc" --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null 2>&1
+    "$TOOLKIT_DIR/setup-global-model-choices.sh" --config "$PROJECT_ROOT/opencode.jsonc" --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null
   fi
 fi
 
@@ -250,7 +250,7 @@ if [ "$GLOBAL_COMMANDS" -eq 1 ]; then
   if [ "$VERBOSE" -eq 1 ]; then
     "$TOOLKIT_DIR/global-handoff-setup.sh" 2>&1
   else
-    "$TOOLKIT_DIR/global-handoff-setup.sh" >/dev/null 2>&1
+    "$TOOLKIT_DIR/global-handoff-setup.sh" >/dev/null
   fi
 fi
 
