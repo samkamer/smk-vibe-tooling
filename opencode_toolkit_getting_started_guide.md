@@ -107,14 +107,16 @@ Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/
 
 | File | Category | Purpose |
 | ----- | ----- | ----- |
-| `setup-global-model-choices.sh` | Installer | Safely deep-merges (or overwrites with `--overwrite`) the `complex` / `routine` Tab profiles, cheap `@explore` sub-agent pinning, and `@general` restrictions into `~/.config/opencode/opencode.jsonc` with schema pre-validation and backups. Pass `--models-file candidate_models.json` to substitute model slugs saved by `recommend-models.py`. |
+| `setup-vibe.sh` | Setup | One-command greenfield setup for new projects. Auto-selects models (frontier/cheap tiers), installs guardrails, installs optional commands, and validates the final config. No flags needed for first-time use; supports `--dry-run`, `--yes-apply`, `--global-models`, `--global-commands`, and other options for repeat runs. Gracefully falls back from session metrics → catalog → hardcoded defaults if network is unavailable. **Recommended for first-time users.** |
+| `setup-global-model-choices.sh` | Installer | Safely deep-merges (or overwrites with `--overwrite`) the `complex` / `routine` Tab profiles, cheap `@explore` sub-agent pinning, and `@general` restrictions into `~/.config/opencode/opencode.jsonc` with schema pre-validation and backups. Pass `--models-file candidate_models.json` to substitute model slugs saved by `recommend-models.py`. Pass `--config <path>` to target a project-local `opencode.jsonc` instead of the global config. |
 | `global-handoff-setup.sh` | Installer | Installs `handoff.md`, `resume.md`, `handoff-auto.md`, `resume-auto.md`, and `guard-project.md` into `~/.config/opencode/commands/` with `644` permissions and timestamped backups. |
 | `handoff.md` & `resume.md` | Slash Commands | Standard checkpoint pair (< 350 words) with an explicit `Active File Map` (`path:start-end`) so fresh sessions read target files directly without `@explore` scans. |
 | `handoff-auto.md` & `resume-auto.md` | Slash Commands | Variants that add a `## Routing Hint` (`ROUTINE` vs. `COMPLEX`) for sessions using `openrouter/auto` or `openrouter/auto-code`. |
+| `opencode_config.py` | Shared Library | Centralized configuration utilities: JSONC parsing (`strip_jsonc`), recursive merging (`deep_merge`), timestamped backups (`backup_file`), config validation (`validate_config_with_opencode_cli`), and candidate schema validation (`validate_candidates`). Also exports `CANDIDATE_MODELS` (14 curated models) and `MODEL_TIERS` (frontier/cheap partitions). Used by installers and `recommend-models.py`. |
 | `opencode_sessions.py` | Shared Library | Read-only SQLite helper module used by the three analytics scripts to expand child sessions and compute assistant-message intervals. |
 | `guard-project.py` | Setup | Re-runnable project guard: creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy (V1 `permission` now, V2 `permissions` when supported), and writes `docs/agent-policy.md`; `--install-commands` additionally installs command templates. |
 | `guard-project.md` | Slash Command | Asks the agent to run `guard-project.py` (preview first) to initialize or refresh guardrails in the current project. |
-| `recommend-models.py` | Telemetry & Audit | Audits configured slugs against OpenRouter's live catalog and simulates costs across candidate models using recorded token buckets. ZDR filtering is on by default; pass `--no-zdr-ok` to include non-ZDR models. Use `--complex-model <rank> --routine-model <rank>` (optionally `--explore-model <rank>`) with `--save` to write a `candidate_models.json` sidecar for the installer, then `--check-file candidate_models.json` to re-validate it against the live catalog before installing. `--catalog-cache <path>` caches the catalog and `--offline` reuses it without network access. Simulations are estimates, not actual charges. |
+| `recommend-models.py` | Telemetry & Audit | Audits configured slugs against OpenRouter's live catalog and simulates costs across candidate models using recorded token buckets. New features: `--auto-select` (tier-based auto-assignment), `--catalog-only` (price-only ranking), `--top N` (limit summary output), and automatic fallback from session metrics to catalog to hardcoded defaults. Exit code 3 signals catalog unavailability for graceful degradation. ZDR filtering is on by default; pass `--no-zdr-ok` to include non-ZDR models. Use `--complex-model <rank> --routine-model <rank>` (optionally `--explore-model <rank>`) with `--save` to write a `candidate_models.json` sidecar, then `--check-file candidate_models.json` to re-validate it. `--catalog-cache <path>` caches the catalog and `--offline` reuses it. Simulations are estimates, not actual charges. |
 | `compare_opencode_runs.py` | Telemetry | Lists recent sessions (`--list`) with recorded cost, working directory, and a total-cost footer, optionally filtered by `--days N` or `--dir`; `--estimate-auto-cost SLUG` estimates the missing cost of zero-cost `openrouter/auto` messages. Also compares recorded token/cost fields, cache-rate estimates, and root-assistant interval sums between a continuous session and handoff sessions. |
 | `active_compute_time.py` | Telemetry | Reports overlapping (`union`) versus raw (`sum`) assistant-message wall-clock intervals. These are observational durations, not guaranteed LLM execution time. |
 | `zdrcompliant-model-search.sh` | Utility | Quick read-only search for the cheapest tool-capable models with Zero Data Retention endpoints. Pass `--all` to include models without tool support. Requires network access; no files are modified. |
@@ -197,11 +199,42 @@ Before launching OpenCode in a repository, check for a project `./opencode.jsonc
 
 Choose the workflow that matches your starting context, then follow the tool sequence to initialize guardrails, audit models, install profiles, and set up commands.
 
-### Scenario A: Greenfield Idea (No Repo Yet)
+### Scenario A: Greenfield Project (Recommended: One-Command Setup)
 
 **Goal:** Create a new project from scratch with the toolkit configured from day one.
 
-**Tool sequence:**
+**Quickest path (recommended for first-time users):**
+
+1. **Create the project directory:**
+   ```bash
+   mkdir -p my-project
+   cd my-project
+   git init
+   ```
+
+2. **Run one-command setup:**
+   ```bash
+   bash /path/to/toolkit/setup-vibe.sh
+   ```
+   
+   This single command:
+   - Runs `guard-project.py` to create `.scratch/` and merge permissions ✓
+   - Auto-selects models using `recommend-models.py --auto-select` ✓
+   - Installs model choices into `opencode.jsonc` ✓
+   - Installs slash commands into `.opencode/commands/` ✓
+   - Validates the final config ✓
+   
+   It will show you a dry-run plan first. Answer `Y` to confirm.
+   
+   Network is optional: if OpenRouter is unreachable, it falls back to built-in defaults.
+
+3. **Begin work:**
+   ```bash
+   opencode
+   # (press Tab to pick `complex` or `routine`, then start your first prompt)
+   ```
+
+**Alternative: Manual setup (more control)** — if you need to customize model selection or install globally:
 
 1. **Create the project directory:**
    ```bash
