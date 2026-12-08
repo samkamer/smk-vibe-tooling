@@ -1772,3 +1772,263 @@ def test_select_no_validate_skips_cli(monkeypatch, tmp_path):
 
     assert rc == 0
     assert out_path.exists()
+
+
+# Tests for opencode_config module
+def _load_opencode_config_module():
+    spec = importlib.util.spec_from_file_location(
+        "opencode_config",
+        REPO_ROOT / "opencode_config.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_opencode_config_candidate_models():
+    """CANDIDATE_MODELS is properly exported and contains expected models."""
+    module = _load_opencode_config_module()
+    
+    assert isinstance(module.CANDIDATE_MODELS, list)
+    assert len(module.CANDIDATE_MODELS) > 0
+    assert "anthropic/claude-sonnet-4.6" in module.CANDIDATE_MODELS
+    assert "deepseek/deepseek-v4.1-flash-1017" in module.CANDIDATE_MODELS
+
+
+def test_opencode_config_model_tiers():
+    """MODEL_TIERS is properly partitioned into frontier and cheap."""
+    module = _load_opencode_config_module()
+    
+    assert "frontier" in module.MODEL_TIERS
+    assert "cheap" in module.MODEL_TIERS
+    assert isinstance(module.MODEL_TIERS["frontier"], list)
+    assert isinstance(module.MODEL_TIERS["cheap"], list)
+    assert len(module.MODEL_TIERS["frontier"]) > 0
+    assert len(module.MODEL_TIERS["cheap"]) > 0
+    assert "anthropic/claude-sonnet-4.6" in module.MODEL_TIERS["frontier"]
+    assert "deepseek/deepseek-v4.1-flash-1017" in module.MODEL_TIERS["cheap"]
+
+
+def test_strip_jsonc_removes_line_comments():
+    """strip_jsonc removes // line comments."""
+    module = _load_opencode_config_module()
+    
+    text = '{"key": "value"} // this is a comment'
+    result = module.strip_jsonc(text)
+    assert "//" not in result
+    assert "value" in result
+
+
+def test_strip_jsonc_removes_block_comments():
+    """strip_jsonc removes /* block comments */."""
+    module = _load_opencode_config_module()
+    
+    text = '{"key": /* comment */ "value"}'
+    result = module.strip_jsonc(text)
+    assert "/*" not in result
+    assert "*/" not in result
+    assert "value" in result
+
+
+def test_strip_jsonc_removes_trailing_commas():
+    """strip_jsonc removes trailing commas before } and ]."""
+    module = _load_opencode_config_module()
+    
+    text = '{"key": "value",} // comment\n["a",]'
+    result = module.strip_jsonc(text)
+    assert result.count(",}") == 0
+    assert result.count(",]") == 0
+
+
+def test_strip_jsonc_preserves_string_content():
+    """strip_jsonc preserves content inside strings, including special chars."""
+    module = _load_opencode_config_module()
+    
+    text = r'{"comment": "this // is not a comment", "url": "https://example.com"}'
+    result = module.strip_jsonc(text)
+    assert "//" in result  # The // inside string is preserved
+    assert "https://example.com" in result
+
+
+def test_deep_merge_shallow():
+    """deep_merge combines two flat dicts."""
+    module = _load_opencode_config_module()
+    
+    base = {"a": 1, "b": 2}
+    overlay = {"b": 3, "c": 4}
+    result = module.deep_merge(base, overlay)
+    
+    assert result == {"a": 1, "b": 3, "c": 4}
+    assert base == {"a": 1, "b": 2}  # Original unchanged
+
+
+def test_deep_merge_nested():
+    """deep_merge recursively merges nested dicts."""
+    module = _load_opencode_config_module()
+    
+    base = {"x": {"a": 1, "b": 2}, "y": 10}
+    overlay = {"x": {"b": 3, "c": 4}, "z": 20}
+    result = module.deep_merge(base, overlay)
+    
+    assert result == {"x": {"a": 1, "b": 3, "c": 4}, "y": 10, "z": 20}
+    assert base["x"]["b"] == 2  # Original unchanged
+
+
+def test_backup_file_creates_backup(tmp_path):
+    """backup_file creates a timestamped copy in the same directory."""
+    module = _load_opencode_config_module()
+    
+    orig_file = tmp_path / "config.json"
+    orig_file.write_text('{"key": "value"}')
+    
+    backup_path = module.backup_file(orig_file)
+    
+    assert backup_path.exists()
+    assert backup_path.name.startswith("config.")
+    assert backup_path.name.endswith(".bak")
+    assert backup_path.read_text() == '{"key": "value"}'
+
+
+def test_backup_file_raises_if_not_exists(tmp_path):
+    """backup_file raises FileNotFoundError if file does not exist."""
+    module = _load_opencode_config_module()
+    
+    missing = tmp_path / "missing.json"
+    
+    with pytest.raises(FileNotFoundError):
+        module.backup_file(missing)
+
+
+def test_validate_candidates_valid_minimal(tmp_path):
+    """validate_candidates accepts minimal valid JSON."""
+    module = _load_opencode_config_module()
+    
+    override = tmp_path / "override.json"
+    override.write_text("{}")
+    
+    is_valid, detail = module.validate_candidates(override)
+    
+    assert is_valid
+    assert "valid" in detail
+
+
+def test_validate_candidates_with_models_list(tmp_path):
+    """validate_candidates accepts models list."""
+    module = _load_opencode_config_module()
+    
+    override = tmp_path / "override.json"
+    override.write_text('{"models": ["openai/gpt-4", "anthropic/claude-3"]}')
+    
+    is_valid, detail = module.validate_candidates(override)
+    
+    assert is_valid
+    assert "valid" in detail
+
+
+def test_validate_candidates_with_jsonc(tmp_path):
+    """validate_candidates strips comments before parsing."""
+    module = _load_opencode_config_module()
+    
+    override = tmp_path / "override.jsonc"
+    override.write_text('''
+    {
+        // frontier models
+        "models": ["openai/gpt-4"],
+        /* exclude cheap */ "exclude": []
+    }
+    ''')
+    
+    is_valid, detail = module.validate_candidates(override)
+    
+    assert is_valid
+
+
+def test_validate_candidates_missing_file(tmp_path):
+    """validate_candidates rejects missing file."""
+    module = _load_opencode_config_module()
+    
+    missing = tmp_path / "missing.json"
+    
+    is_valid, detail = module.validate_candidates(missing)
+    
+    assert not is_valid
+    assert "not found" in detail
+
+
+def test_validate_candidates_invalid_json(tmp_path):
+    """validate_candidates rejects invalid JSON."""
+    module = _load_opencode_config_module()
+    
+    override = tmp_path / "override.json"
+    override.write_text("{invalid json")
+    
+    is_valid, detail = module.validate_candidates(override)
+    
+    assert not is_valid
+    assert "parse error" in detail.lower()
+
+
+def test_validate_candidates_non_dict_root(tmp_path):
+    """validate_candidates rejects non-dict root."""
+    module = _load_opencode_config_module()
+    
+    override = tmp_path / "override.json"
+    override.write_text('["list", "not", "dict"]')
+    
+    is_valid, detail = module.validate_candidates(override)
+    
+    assert not is_valid
+    assert "object" in detail
+
+
+def test_validate_candidates_models_not_list(tmp_path):
+    """validate_candidates rejects if models is not a list."""
+    module = _load_opencode_config_module()
+    
+    override = tmp_path / "override.json"
+    override.write_text('{"models": "openai/gpt-4"}')
+    
+    is_valid, detail = module.validate_candidates(override)
+    
+    assert not is_valid
+    assert "list" in detail
+
+
+def test_validate_candidates_models_non_string_item(tmp_path):
+    """validate_candidates rejects non-string items in models list."""
+    module = _load_opencode_config_module()
+    
+    override = tmp_path / "override.json"
+    override.write_text('{"models": ["openai/gpt-4", 123]}')
+    
+    is_valid, detail = module.validate_candidates(override)
+    
+    assert not is_valid
+    assert "string" in detail
+
+
+def test_validate_config_with_opencode_cli_unavailable(monkeypatch):
+    """validate_config_with_opencode_cli returns ok=True when CLI unavailable."""
+    module = _load_opencode_config_module()
+    
+    # Mock shutil.which to simulate CLI not found
+    monkeypatch.setattr("shutil.which", lambda x: None)
+    
+    is_valid, detail = module.validate_config_with_opencode_cli('{"key": "value"}')
+    
+    assert is_valid
+    assert "unavailable" in detail
+
+
+def test_import_opencode_config_module():
+    """opencode_config.py can be imported without errors."""
+    module = _load_opencode_config_module()
+    
+    # Verify all required exports exist
+    assert hasattr(module, "CANDIDATE_MODELS")
+    assert hasattr(module, "MODEL_TIERS")
+    assert hasattr(module, "strip_jsonc")
+    assert hasattr(module, "deep_merge")
+    assert hasattr(module, "backup_file")
+    assert hasattr(module, "validate_config_with_opencode_cli")
+    assert hasattr(module, "validate_candidates")
