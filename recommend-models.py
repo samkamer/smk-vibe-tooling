@@ -451,6 +451,19 @@ def resolve_catalog_pricing(
     return pricing
 
 
+def blended_price_per_million(rates: dict[str, float]) -> float:
+    """
+    Calculate blended price per 1M tokens: 0.25·input + 0.75·output.
+    
+    Args:
+        rates: dict with keys 'in' and 'out' (prices per token).
+    
+    Returns:
+        Blended price per 1M tokens (float).
+    """
+    return (0.25 * rates["in"] + 0.75 * rates["out"]) * 1_000_000
+
+
 def calc_bucket_cost(b: dict, rates: dict[str, float]) -> float:
     return (
         b["fresh_in"] * rates["in"]
@@ -740,9 +753,24 @@ def main() -> int:
         # For other modes, it's a normal error (exit 1)
         return 1
 
-    # Special fast path for --catalog-only and --auto-select
-    if args.catalog_only or args.auto_select:
+    # Special fast path for --catalog-only
+    if args.catalog_only:
         return _handle_auto_select(args, pricing, zdr)
+
+    # For --auto-select, try session mode first
+    if args.auto_select:
+        try:
+            conn = connect_readonly(args.db)
+        except FileNotFoundError:
+            return _handle_auto_select(args, pricing, zdr)
+        with conn:
+            session_ids = args.session_ids if args.session_ids else fetch_recent_root_sessions(conn, args.recent)
+            if not session_ids:
+                return _handle_auto_select(args, pricing, zdr)
+            buckets = extract_workload(conn, session_ids)
+        _use_auto_select = True
+    else:
+        _use_auto_select = False
 
     audit_status = 0
     if args.check_config:
@@ -883,6 +911,22 @@ def main() -> int:
             payload = {"complex": complex_id, "routine": routine_id}
             if explore_id:
                 payload["explore"] = explore_id
+            save_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            print(f"\nSaved to {save_path}")
+
+    # Handle --auto-select in session mode
+    if _use_auto_select:
+        print()
+        complex_id, routine_id, explore_id, tiers_found = auto_select_models(results, pricing, "cost")
+        print("Selected (auto-selected from session workload):")
+        cost_map = {r[3]: r[0] for r in results}
+        print(f"  complex  → {complex_id}  (~${cost_map.get(complex_id, 0):.2f})")
+        print(f"  routine  → {routine_id}  (~${cost_map.get(routine_id, 0):.2f})")
+        print(f"  explore  → {explore_id}  (~${cost_map.get(explore_id, 0):.2f})")
+        
+        if args.save:
+            save_path = Path(args.save)
+            payload = {"complex": complex_id, "routine": routine_id, "explore": explore_id}
             save_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
             print(f"\nSaved to {save_path}")
 
