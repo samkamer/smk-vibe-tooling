@@ -494,3 +494,61 @@ consistent with catalog-only mode.
 **Q3. Keep `GREENFIELD_RECOMMEND_CMD` test hook or refactor to Python helper?**
 ✓ Resolved: **Keep the env override hook** (option A, renamed `VIBE_RECOMMEND_CMD`).
 Minimal, allows offline tests to stub network, keeps `setup-vibe.sh` thin.
+
+---
+
+## 22. Distribution & Release
+
+### Distribution channels
+- **Snap** (`snap install vibe-toolkit`) — primary; strict confinement.
+- **tar.gz** from GitHub Releases — for users who do not want or cannot use snap.
+
+### Distribution-specific documentation
+- Root `README.md` — distribution-agnostic choice page (snap vs tar.gz).
+- `INSTALL_SNAP.md` — snap-only instructions (repo only; NOT shipped in tar.gz).
+- `INSTALL_TARBALL.md` — tar.gz instructions (repo AND `docs/` inside tar.gz).
+- `opencode_toolkit_getting_started_guide.md` — shared by both channels; unchanged.
+
+### tar.gz layout (`vibe-toolkit-<version>/`)
+```
+README.md
+docs/
+  INSTALL_TARBALL.md
+  opencode_toolkit_getting_started_guide.md
+  guard-project.md
+  handoff.md resume.md handoff-auto.md resume-auto.md   (reference copies)
+tools/
+  <all commands .sh/.py, including opencode_config.py and opencode_sessions.py>
+  handoff.md resume.md handoff-auto.md resume-auto.md    (working templates)
+  candidate_models.example.json
+```
+- **Excluded** from tar.gz: `tests/`, `.scratch/`, `.git/`, `.github/`,
+  `snapcraft.yaml`, `SPEC.md`, `INSTALL_SNAP.md`, `enhancement.md`, `fixplan.md`.
+- All executables and working templates live in `tools/` so the existing
+  `SCRIPT_DIR`/`TOOLKIT_DIR` resolution works with **no code changes**. Tools and
+  templates must remain co-located; they are not individually relocatable.
+
+### Versioning
+- The git tag (`vX.Y.Z`) is the **single source of truth** for the version. CI
+  derives the version from the pushed tag; no version is duplicated in source.
+
+### Release automation (GitHub Actions — `.github/workflows/release.yml`)
+- Trigger: push of a tag matching `v*`.
+- Steps: checkout → run `python3 -m pytest -q` → derive version from tag →
+  stage `vibe-toolkit-<version>/{docs,tools}` → `tar czf` → SHA256 → create a
+  GitHub release with auto-generated notes and copy-paste install/PATH commands.
+- Snap publishing remains **manual** (`snapcraft push`) until store approval;
+  automation will be added afterward.
+
+### Extraction & PATH (documented in release notes and `INSTALL_TARBALL.md`)
+```bash
+mkdir -p ~/.local/opt/vibe-toolkit
+tar xzf vibe-toolkit-<version>.tar.gz -C ~/.local/opt/vibe-toolkit --strip-components=1
+echo 'export PATH="$PATH:$HOME/.local/opt/vibe-toolkit/tools"' >> ~/.bashrc
+source ~/.bashrc
+setup-vibe.sh --help
+```
+- `--strip-components=1` keeps a **stable** `~/.local/opt/vibe-toolkit/tools`
+  path across upgrades.
+- Prerequisites and deep troubleshooting remain centralized in
+  `opencode_toolkit_getting_started_guide.md`; install guides stay minimal.

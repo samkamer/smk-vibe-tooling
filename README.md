@@ -1,78 +1,53 @@
 # Vibe Toolkit for OpenCode
 
-One-command setup for the OpenCode AI coding toolkit with automatic model selection, guardrails, and slash commands.
+One-command setup for the OpenCode AI coding toolkit with automatic model
+selection, guardrails, and slash commands.
 
-## Quick Start
+## Choose Your Install
+
+| Channel | Best for | Guide |
+| ------- | -------- | ----- |
+| **Snap** | Ubuntu / snap-enabled Linux | [INSTALL_SNAP.md](INSTALL_SNAP.md) |
+| **tar.gz** | Any system, no snap, or custom location | [INSTALL_TARBALL.md](INSTALL_TARBALL.md) |
+
+Both channels provide the same commands and features. Pick one, then follow the
+detailed guide. After installing, read the full workflow guide:
+[`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md).
+
+### Snap (quick)
 
 ```bash
-# Install from Snap Store
 snap install vibe-toolkit
-
-# Run setup (dry-run first)
 vibe-toolkit.setup-vibe --dry-run
-
-# Apply changes
 vibe-toolkit.setup-vibe
 ```
 
-## Documentation
+### tar.gz (quick)
 
-### Getting Started (Read This First)
 ```bash
-# View full user guide
-cat /snap/vibe-toolkit/current/share/doc/opencode_toolkit_getting_started_guide.md
-
-# Or use command help
-vibe-toolkit.setup-vibe --help
-```
-
-### Available Documentation in Snap
-All documentation is bundled in: `/snap/vibe-toolkit/current/share/doc/`
-
-**Key files:**
-- `opencode_toolkit_getting_started_guide.md` - Complete user guide with workflows
-- `SPEC.md` - Technical specification and design decisions
-- `handoff.md` - Session checkpoint templates
-- `guard-project.md` - Project guardrails documentation
-
-### View Documentation
-```bash
-# List all docs
-ls /snap/vibe-toolkit/current/share/doc/
-
-# Read the main guide
-cat /snap/vibe-toolkit/current/share/doc/opencode_toolkit_getting_started_guide.md
-
-# Search for topics
-grep -r "dry-run" /snap/vibe-toolkit/current/share/doc/
+VERSION=1.0.1
+BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
+curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
+mkdir -p ~/.local/opt/vibe-toolkit
+tar xzf "vibe-toolkit-${VERSION}.tar.gz" -C ~/.local/opt/vibe-toolkit --strip-components=1
+echo 'export PATH="$PATH:$HOME/.local/opt/vibe-toolkit/tools"' >> ~/.bashrc
+source ~/.bashrc
+setup-vibe.sh --help
 ```
 
 ## Available Commands
 
+Snap runs commands as `vibe-toolkit.<command>`; tar.gz runs them by their plain
+name (`<command>`). Each supports `--help`.
+
 ```bash
-vibe-toolkit.setup-vibe              # Main: One-command greenfield setup
-vibe-toolkit.recommend-models        # Model selection and cost analysis
-vibe-toolkit.guard-project           # Project guardrails setup
-vibe-toolkit.compare-opencode-runs   # Compare session costs
-vibe-toolkit.active-compute-time     # Report assistant message timing
-vibe-toolkit.zdrcompliant-model-search # Search ZDR-compliant models
+setup-vibe                # One-command greenfield setup
+recommend-models          # Model selection and cost analysis
+guard-project             # Project guardrails setup
+compare-opencode-runs     # Compare session costs
+active-compute-time       # Report assistant message timing
+zdrcompliant-model-search # Search ZDR-compliant models
 ```
-
-Each command includes help:
-```bash
-vibe-toolkit.setup-vibe --help
-vibe-toolkit.recommend-models --help
-```
-
-## Requirements
-
-- **Git** - Project version control
-- **OpenCode** - Main AI coding toolkit (optional, but recommended)
-  ```bash
-  snap install opencode
-  # or install via GitHub
-  ```
-- **Ubuntu/Linux** - Snap Store support (20.04+)
 
 ## Scenarios
 
@@ -80,89 +55,78 @@ vibe-toolkit.recommend-models --help
 ```bash
 mkdir my-project && cd my-project
 git init
-vibe-toolkit.setup-vibe
+setup-vibe            # snap: vibe-toolkit.setup-vibe
 ```
 
 ### Existing Project
 ```bash
 cd existing-project
-vibe-toolkit.setup-vibe --global-models
+setup-vibe --global-models
 ```
 
 ### Dry-run (No Changes)
 ```bash
 cd my-project
-vibe-toolkit.setup-vibe --dry-run
+setup-vibe --dry-run
 # View the plan, then run without --dry-run to apply
 ```
 
 ## Configuration
 
-### Global Setup
-```bash
-vibe-toolkit.setup-vibe --global-models --global-commands
-# Installs to ~/.config/opencode/ and ~/.local/bin/
-```
+- **Local setup (default):** writes to `.opencode/` in the current project.
+- **Global setup:** `--global-models --global-commands` writes to
+  `~/.config/opencode/` and `~/.local/bin/`.
 
-### Local Setup (Default)
 ```bash
-vibe-toolkit.setup-vibe
-# Installs to .opencode/ in your project
+setup-vibe --global-models --global-commands
 ```
 
 ## Features
 
-✅ **Automatic Model Selection**
-- Analyzes recent OpenCode sessions
-- Recommends frontier/cheap model tiers
-- Provides cost estimates
+- **Automatic Model Selection** — analyzes recent OpenCode sessions and recommends
+  frontier/cheap model tiers with cost estimates.
+- **Project Guardrails** — creates `.scratch/`, configures `.opencode/` command
+  templates, and merges a safe permission policy.
+- **Slash Commands** — `handoff`, `resume`, and `guard-project` templates.
+- **Cost Analysis** — compare model costs across sessions, track active compute
+  time, and find ZDR-compliant models.
+- **Offline-friendly** — catalog caching with graceful fallback when the network
+  or OpenCode CLI is unavailable.
 
-✅ **Project Guardrails**
-- Creates `.scratch/` directory structure
-- Sets up `.opencode/` command templates
-- Configures per-project settings
+## Requirements
 
-✅ **Slash Commands**
-- `handoff` - Checkpoint session context
-- `resume` - Continue from checkpoint
-- `guard-project` - Setup guardrails
+- **Git** — project version control
+- **Bash** and **Python 3.10+**
+- **OpenCode** — optional but recommended (enables config validation)
+  ```bash
+  snap install opencode
+  # or install via GitHub
+  ```
+- **Snap** for the snap channel; otherwise use the tar.gz channel.
 
-✅ **Cost Analysis**
-- Compare model costs across sessions
-- Track active compute time
-- Find ZDR-compliant models
+## Documentation
+
+- [`INSTALL_SNAP.md`](INSTALL_SNAP.md) — snap installation
+- [`INSTALL_TARBALL.md`](INSTALL_TARBALL.md) — tar.gz installation
+- [`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md) — full workflow guide (all users)
+- [`guard-project.md`](guard-project.md) — project guardrails reference
+- [`SPEC.md`](SPEC.md) — technical specification (repo only)
 
 ## Troubleshooting
 
-### "Command not found"
-```bash
-# Wrong
-setup-vibe --help
+- **`command not found`**
+  - Snap: use the full name `vibe-toolkit.setup-vibe`.
+  - tar.gz: ensure `tools/` is on `PATH` (`echo $PATH`) and reload your shell.
+- **`opencode CLI not found`** — the toolkit works without it but skips config
+  validation. Install OpenCode to enable validation.
+- More help in each install guide and via `--help`.
 
-# Correct (use full snap name)
-vibe-toolkit.setup-vibe --help
-```
+## Links
 
-### "opencode CLI not found"
-This is OK - the toolkit gracefully handles it. Install OpenCode if you want validation:
-```bash
-snap install opencode
-```
-
-### Need More Help
-1. Check the full guide: `cat /snap/vibe-toolkit/current/share/doc/opencode_toolkit_getting_started_guide.md`
-2. Run command with `--help`: `vibe-toolkit.setup-vibe --help`
-3. Check GitHub: https://github.com/samkamer/smk-vibe-tooling
-
-## GitHub Repository
-
-Full source, issues, and latest documentation:
-https://github.com/samkamer/smk-vibe-tooling
-
-## Snap Store
-
-https://snapcraft.io/vibe-toolkit
+- GitHub: https://github.com/samkamer/smk-vibe-tooling
+- Snap Store: https://snapcraft.io/vibe-toolkit
+- Issues: https://github.com/samkamer/smk-vibe-tooling/issues
 
 ## License
 
-See GitHub repository for license details.
+See the GitHub repository for license details.

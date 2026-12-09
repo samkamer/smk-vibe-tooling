@@ -1,0 +1,115 @@
+# Installing Vibe Toolkit from the Snap Store
+
+This guide installs and sets up the toolkit as a snap. For systems where snap is
+not available, use the [tar.gz install guide](INSTALL_TARBALL.md) instead.
+
+For the full workflow guide after installation, see
+[`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md).
+
+## Requirements
+
+- Ubuntu 20.04+ (or a Linux distribution with snap installed)
+- `snapd` running
+- OpenCode CLI (optional but recommended)
+
+## Install
+
+```bash
+snap install vibe-toolkit
+```
+
+Snap namespaces every command under the snap name. Commands are run as
+`vibe-toolkit.<command>`.
+
+## Quick Start
+
+Always preview first, then apply:
+
+```bash
+# From your project directory
+cd ~/my-project
+git init            # if not already a repo
+
+vibe-toolkit.setup-vibe --dry-run
+vibe-toolkit.setup-vibe
+```
+
+## Available Commands
+
+```bash
+vibe-toolkit.setup-vibe               # One-command greenfield setup
+vibe-toolkit.recommend-models         # Model selection and cost analysis
+vibe-toolkit.guard-project            # Project guardrails setup
+vibe-toolkit.compare-opencode-runs    # Compare session costs
+vibe-toolkit.active-compute-time      # Report assistant message timing
+vibe-toolkit.zdrcompliant-model-search# Search ZDR-compliant models
+```
+
+Each command supports `--help`:
+
+```bash
+vibe-toolkit.setup-vibe --help
+```
+
+## Where the Documentation Lives
+
+Snap bundles the docs inside the snap instead of your working directory. Read them
+from:
+
+```bash
+ls /snap/vibe-toolkit/current/share/doc/
+
+cat /snap/vibe-toolkit/current/share/doc/opencode_toolkit_getting_started_guide.md
+cat /snap/vibe-toolkit/current/share/doc/guard-project.md
+```
+
+## Configuration
+
+- **Local setup (default):** writes to `.opencode/` in the current project.
+- **Global setup:** `--global-models --global-commands` writes to
+  `~/.config/opencode/` and `~/.local/bin/`.
+
+```bash
+vibe-toolkit.setup-vibe --global-models --global-commands
+```
+
+## Verify
+
+```bash
+vibe-toolkit.setup-vibe --help
+```
+
+## Upgrading
+
+```bash
+snap refresh vibe-toolkit
+```
+
+## Uninstalling
+
+```bash
+snap remove vibe-toolkit
+```
+
+Project-level configuration (`.opencode/`, `opencode.jsonc`, `.scratch/`,
+`docs/agent-policy.md`) is independent and must be removed from each project
+separately.
+
+## Troubleshooting
+
+**`command not found`**
+- Use the full snap name: `vibe-toolkit.setup-vibe`, not `setup-vibe`.
+
+**`opencode CLI not found`**
+- The toolkit works without OpenCode but skips config validation. Install it if
+  you want validation: `snap install opencode`.
+
+**Snap confinement / permission errors**
+- The snap uses strict confinement with `home`, `network`, and a read-only
+  `/usr/bin` plug. If you hit access errors on paths outside these, prefer the
+  [tar.gz install guide](INSTALL_TARBALL.md), which runs under your own user
+  permissions.
+
+**More help**
+- `vibe-toolkit.setup-vibe --help`
+- Report issues: https://github.com/samkamer/smk-vibe-tooling/issues

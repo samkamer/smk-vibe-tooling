@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Install test dependency
+        run: python3 -m pip install --upgrade pytest
+
+      - name: Run offline test suite
+        run: python3 -m pytest -q
+
+      - name: Determine version from tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build tar.gz
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          STAGE="vibe-toolkit-${VERSION}"
+
+          mkdir -p "${STAGE}/docs" "${STAGE}/tools"
+
+          # All commands + shared modules go in tools/ so SCRIPT_DIR/TOOLKIT_DIR resolve.
+          cp ./*.sh ./*.py "${STAGE}/tools/"
+          # Working copies of the command templates (installers read them from SCRIPT_DIR).
+          cp handoff.md resume.md handoff-auto.md resume-auto.md "${STAGE}/tools/"
+          # Example candidate file for reference.
+          cp candidate_models.example.json "${STAGE}/tools/"
+
+          # User-facing docs bundled in the archive.
+          cp INSTALL_TARBALL.md opencode_toolkit_getting_started_guide.md guard-project.md "${STAGE}/docs/"
+          # Reference copies of the templates alongside the docs.
+          cp handoff.md resume.md handoff-auto.md resume-auto.md "${STAGE}/docs/"
+
+          # Root README (choice page).
+          cp README.md "${STAGE}/README.md"
+
+          chmod +x "${STAGE}/tools/"*.sh "${STAGE}/tools/"*.py
+
+          tar czf "${STAGE}.tar.gz" "${STAGE}"
+          sha256sum "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256"
+
+          echo "Built ${STAGE}.tar.gz"
+          ls -l "${STAGE}.tar.gz" "${STAGE}.tar.gz.sha256"
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            ## Install from tar.gz
+
+            ```bash
+            VERSION=${{ steps.version.outputs.version }}
+            BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
+            curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
+            curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz.sha256"
+            sha256sum -c "vibe-toolkit-${VERSION}.tar.gz.sha256"
+
+            mkdir -p ~/.local/opt/vibe-toolkit
+            tar xzf "vibe-toolkit-${VERSION}.tar.gz" -C ~/.local/opt/vibe-toolkit --strip-components=1
+
+            # bash
+            echo 'export PATH="$PATH:$HOME/.local/opt/vibe-toolkit/tools"' >> ~/.bashrc
+            source ~/.bashrc
+            # zsh: use ~/.zshrc instead; fish: fish_add_path "$HOME/.local/opt/vibe-toolkit/tools"
+
+            setup-vibe.sh --help
+            ```
+
+            Detailed instructions: see `docs/INSTALL_TARBALL.md` inside the archive.
+            Snap users: `snap install vibe-toolkit`.
+          files: |
+            vibe-toolkit-${{ steps.version.outputs.version }}.tar.gz
+            vibe-toolkit-${{ steps.version.outputs.version }}.tar.gz.sha256
