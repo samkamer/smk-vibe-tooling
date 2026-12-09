@@ -2358,3 +2358,145 @@ def test_compare_opencode_runs_uses_snap_aware_paths(monkeypatch, tmp_path):
     
     # The module should have imported the function
     assert hasattr(module, "get_opencode_home")
+
+
+
+# ============================================================================
+# Phase 4: Tests for Five-Mode Optimization Framework
+# ============================================================================
+
+
+def _load_recommend_models_module():
+    """Load recommend-models.py as a module for testing."""
+    spec = importlib.util.spec_from_file_location(
+        "recommend_models",
+        REPO_ROOT / "recommend-models.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_regime_classifier_boundaries():
+    """RegimeClassifier assigns models to correct regimes based on hard-coded boundaries."""
+    module = _load_recommend_models_module()
+    
+    classifier = module.RegimeClassifier({})
+    
+    # Test regime assignments at known price points
+    regime_budget = classifier._classify_regime(0.5)  # < $1/M
+    regime_sweet = classifier._classify_regime(1.5)  # $0.3-$3/M
+    regime_premium = classifier._classify_regime(5.0)  # > $3/M
+    
+    assert regime_budget == module.Regime.BUDGET
+    assert regime_sweet == module.Regime.SWEET_SPOT
+    assert regime_premium == module.Regime.PREMIUM
+
+
+def test_regime_classifier_has_open_source_set():
+    """RegimeClassifier maintains open-source model set."""
+    module = _load_recommend_models_module()
+    
+    pricing = {"test/model": {"in": 0, "out": 0, "cache_read": 0, "cache_write": 0}}
+    classifier = module.RegimeClassifier(pricing)
+    
+    assert isinstance(classifier.OPEN_SOURCE_MODELS, set)
+    assert "deepseek/deepseek-v3.2" in classifier.OPEN_SOURCE_MODELS
+    assert "qwen/qwen3.5-397b-a17b" in classifier.OPEN_SOURCE_MODELS
+
+
+def test_recommend_modes_exist():
+    """All five modes are defined in MODE_CONFIG."""
+    module = _load_recommend_models_module()
+    
+    modes = module.MODE_CONFIG.keys()
+    assert "cheapest" in modes
+    assert "balanced" in modes
+    assert "optimal" in modes
+    assert "open-weighted" in modes
+    assert "maxxed" in modes
+
+
+def test_recommend_function_accepts_all_modes():
+    """recommend() function accepts all five modes without error."""
+    module = _load_recommend_models_module()
+    
+    # Minimal pricing that covers all regimes
+    pricing = {
+        "budget": {"in": 0, "out": 0.000000334, "cache_read": 0, "cache_write": 0},      # $0.25/M
+        "sweet": {"in": 0, "out": 0.00000267, "cache_read": 0, "cache_write": 0},        # $2/M
+        "premium": {"in": 0, "out": 0.00000667, "cache_read": 0, "cache_write": 0},      # $5/M
+    }
+    
+    classifier = module.RegimeClassifier(pricing)
+    
+    # Should not raise for any mode
+    for mode in ["cheapest", "balanced", "optimal", "open-weighted", "maxxed"]:
+        recs = module.recommend(mode, classifier, pricing)
+        assert isinstance(recs, dict)
+        assert all(isinstance(role, module.ModelRole) for role in recs.keys())
+        assert all(isinstance(rec, module.Recommendation) for rec in recs.values())
+
+
+def test_subagent_adaptor_exists():
+    """SubAgentAdaptor class exists and can be instantiated."""
+    module = _load_recommend_models_module()
+    
+    adaptor = module.SubAgentAdaptor(db_path=Path("/nonexistent.db"))
+    assert hasattr(adaptor, "calculate_subagent_ratio")
+    assert hasattr(adaptor, "adapt_explore")
+
+
+def test_subagent_adaptor_no_database():
+    """SubAgentAdaptor gracefully falls back when database unavailable."""
+    module = _load_recommend_models_module()
+    
+    adaptor = module.SubAgentAdaptor(db_path=Path("/nonexistent/path.db"))
+    ratio = adaptor.calculate_subagent_ratio()
+    assert ratio is None
+
+
+def test_recommendation_dataclass_fields():
+    """Recommendation dataclass has correct fields."""
+    module = _load_recommend_models_module()
+    
+    rec = module.Recommendation(
+        role=module.ModelRole.COMPLEX,
+        model_id="test/model",
+        regime=module.Regime.PREMIUM,
+        cost_per_million=123.45,
+    )
+    
+    assert rec.role == module.ModelRole.COMPLEX
+    assert rec.model_id == "test/model"
+    assert rec.regime == module.Regime.PREMIUM
+    assert rec.cost_per_million == 123.45
+
+
+def test_regime_enum_values():
+    """Regime enum has correct values."""
+    module = _load_recommend_models_module()
+    
+    assert module.Regime.BUDGET.value == "budget"
+    assert module.Regime.SWEET_SPOT.value == "sweet_spot"
+    assert module.Regime.PREMIUM.value == "premium"
+
+
+def test_model_role_enum_values():
+    """ModelRole enum has correct values."""
+    module = _load_recommend_models_module()
+    
+    assert module.ModelRole.COMPLEX.value == "complex"
+    assert module.ModelRole.ROUTINE.value == "routine"
+    assert module.ModelRole.EXPLORE.value == "explore"
+
+
+def test_recommend_models_optimize_for_new_modes():
+    """recommend-models.py --help shows all five modes."""
+    result = run("recommend-models.py", "--help", cwd=REPO_ROOT)
+    assert result.returncode == 0
+    assert "cheapest" in result.stdout
+    assert "balanced" in result.stdout
+    assert "optimal" in result.stdout
+    assert "open-weighted" in result.stdout
+    assert "maxxed" in result.stdout
