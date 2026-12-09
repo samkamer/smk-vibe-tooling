@@ -116,7 +116,7 @@ Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/
 | `opencode_sessions.py` | Shared Library | Read-only SQLite helper module used by the three analytics scripts to expand child sessions and compute assistant-message intervals. |
 | `guard-project.py` | Setup | Re-runnable project guard: creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy (V1 `permission` now, V2 `permissions` when supported), and writes `docs/agent-policy.md`; `--install-commands` additionally installs command templates. |
 | `guard-project.md` | Slash Command | Asks the agent to run `guard-project.py` (preview first) to initialize or refresh guardrails in the current project. |
-| `recommend-models.py` | Telemetry & Audit | Audits configured slugs against OpenRouter's live catalog and simulates costs across candidate models using recorded token buckets. New features: `--auto-select` (tier-based auto-assignment), `--catalog-only` (price-only ranking), `--top N` (limit summary output), and automatic fallback from session metrics to catalog to hardcoded defaults. Exit code 3 signals catalog unavailability for graceful degradation. ZDR filtering is on by default; pass `--no-zdr-ok` to include non-ZDR models. Use `--complex-model <rank> --routine-model <rank>` (optionally `--explore-model <rank>`) with `--save` to write a `candidate_models.json` sidecar, then `--check-file candidate_models.json` to re-validate it. `--catalog-cache <path>` caches the catalog and `--offline` reuses it. Simulations are estimates, not actual charges. |
+| `recommend-models.py` | Telemetry & Audit | Audits configured slugs against OpenRouter's live catalog and simulates costs across candidate models using recorded token buckets. Five optimization modes: `--optimize-for cheapest` (Regime 1 for all roles, cost minimization), `--optimize-for balanced` (Regime 2 median for complex/routine, Regime 1 for explore, **recommended default**), `--optimize-for optimal` (Regime 3 for complex, Regime 2 for routine, Regime 1 for explore), `--optimize-for open-weighted` (prioritize open-source with fallback cascade), `--optimize-for maxxed` (Regime 3 for all roles, maximum capability). Features: `--auto-select` (tier-based auto-assignment), `--catalog-only` (price-only ranking), `--top N` (limit summary output), and automatic fallback from session metrics to catalog to hardcoded defaults. Exit code 3 signals catalog unavailability for graceful degradation. ZDR filtering is on by default; pass `--no-zdr-ok` to include non-ZDR models. Use `--complex-model <rank> --routine-model <rank>` (optionally `--explore-model <rank>`) with `--save` to write a `candidate_models.json` sidecar, then `--check-file candidate_models.json` to re-validate it. `--catalog-cache <path>` caches the catalog and `--offline` reuses it. Simulations are estimates, not actual charges. |
 | `compare_opencode_runs.py` | Telemetry | Lists recent sessions (`--list`) with recorded cost, working directory, and a total-cost footer, optionally filtered by `--days N` or `--dir`; `--estimate-auto-cost SLUG` estimates the missing cost of zero-cost `openrouter/auto` messages. Also compares recorded token/cost fields, cache-rate estimates, and root-assistant interval sums between a continuous session and handoff sessions. |
 | `active_compute_time.py` | Telemetry | Reports overlapping (`union`) versus raw (`sum`) assistant-message wall-clock intervals. These are observational durations, not guaranteed LLM execution time. |
 | `zdrcompliant-model-search.sh` | Utility | Quick read-only search for the cheapest tool-capable models with Zero Data Retention endpoints. Pass `--all` to include models without tool support. Requires network access; no files are modified. |
@@ -539,7 +539,36 @@ Run these commands from your toolkit directory to inspect session costs and keep
       --save candidate_models.json
   ```
 
-  The saved file contains `{"complex": "<model-id>", "routine": "<model-id>"}` plus an optional `"explore": "<model-id>"`. `explore` drives `small_model` and `agent.explore.model`; if omitted, both fall back to `routine`. See `candidate_models.example.json` for the expected shape. Omit the session IDs to automatically use the most recent root sessions (`--recent N`, default 20; `--recent 0` for all). Verify it looks correct before proceeding to the installer.
+   The saved file contains `{"complex": "<model-id>", "routine": "<model-id>"}` plus an optional `"explore": "<model-id>"`. `explore` drives `small_model` and `agent.explore.model`; if omitted, both fall back to `routine`. See `candidate_models.example.json` for the expected shape. Omit the session IDs to automatically use the most recent root sessions (`--recent N`, default 20; `--recent 0` for all). Verify it looks correct before proceeding to the installer.
+
+- **Choose an optimization mode (cost regimes) for model selection:**
+
+  `recommend-models.py` applies different strategies based on team priorities and cost constraints. Five modes are available via `--optimize-for`:
+
+  | Mode | Strategy | Use Case | Regime Budget | Regime Routine | Regime Explore |
+  |------|----------|----------|---|---|---|
+  | `cheapest` | Cost minimization everywhere | Budget-constrained teams, MVP | Regime 1 (<$1/M) | Regime 1 | Regime 1 |
+  | `balanced` | Best cost-per-capability per role (default) | Most teams; economical + quality | Regime 2 ($0.3–$3/M, median) | Regime 2 (median) | Regime 1 (cheapest) |
+  | `optimal` | Quality-first where it matters | Quality-critical code, R&D | Regime 3 (>$3/M, cheapest) | Regime 2 (median) | Regime 1 (cheapest) |
+  | `open-weighted` | Open-source priority with fallback | Privacy/licensing requirements | Regime 2 open-source, cascade ↓ | Regime 2 open-source, cascade ↓ | Regime 1 open-source, cascade ↓ |
+  | `maxxed` | Maximum capability, cost-agnostic | Mission-critical systems | Regime 3 | Regime 3 | Regime 3 |
+
+  **Three cost regimes** partition models by catalog pricing:
+  - **Regime 1 (Budget):** < $1/M (e.g., glm-5.3-flash @ $0.15/M, deepseek-v4.1-flash @ $0.25/M)
+  - **Regime 2 (Sweet Spot):** $0.3–$3/M (e.g., deepseek-v3.2 @ $0.39/M frontier, qwen3.5-397b @ $2.83/M frontier)
+  - **Regime 3 (Premium):** > $3/M (e.g., claude-sonnet @ $12/M, claude-opus @ $20/M)
+
+  Example: select `balanced` mode (recommended default), which provides cost-conscious but quality-aware defaults:
+
+  ```bash
+  ./recommend-models.py <ses_id_1> <ses_id_2> --optimize-for balanced \
+      --complex-model 3 --routine-model 1 --explore-model 2 \
+      --save candidate_models.json
+  ```
+
+  **Sub-agent adaptation:** If historical sessions show heavy sub-agent usage (> 50% sub-agent turns), `balanced` and `optimal` modes automatically downgrade the `explore` model to the cheapest option in Regime 1 to reduce sub-agent cost amplification. This adaptation reads `~/.local/share/opencode/opencode.db` and gracefully skips if unavailable.
+
+  **Open-weighted fallback cascade:** `open-weighted` mode prioritizes open-source models in the target regime. If no open-source is available, it cascades through lower regimes (Regime 3 → 2 → 1) until it finds one, or falls back to closed-source as a last resort.
 
 - **Cache the catalog for repeat or offline runs:**
 
