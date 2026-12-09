@@ -1,5 +1,5 @@
 name: vibe-toolkit
-version: '1.0.3'
+version: '1.0.4'
 base: core22
 summary: OpenCode cost & context optimization toolkit
 description: |
@@ -8,7 +8,8 @@ description: |
   
   Features:
   - Greenfield project setup with setup-vibe.sh
-  - Automatic model tier assignment (frontier/cheap)
+  - Five-mode optimization framework (cheapest, balanced, optimal, open-weighted, maxxed)
+  - Automatic model tier assignment with sub-agent adaptation
   - Cost analysis and benchmarking
   - Project guardrails and sandboxing
   - Slash commands for session checkpointing
