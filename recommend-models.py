@@ -1254,7 +1254,7 @@ def main() -> int:
 
     print(f"{'#':>3}  {'MODEL ID':<34} {'IN $/M':>8} {'C.RD $/M':>9} {'OUT $/M':>8} {'ROOT $':>9} {'SUBS $':>9} {'TOTAL $':>10}")
     print("=" * 97)
-    for rank, (total_usd, root_usd, sub_usd, mid, rates) in enumerate(results, start=1):
+    for rank, (total_usd, root_usd, sub_usd, mid, rates) in enumerate(results[:args.top], start=1):
         print(
             f"{rank:>3}.  "
             f"{mid:<34} "
@@ -1269,7 +1269,7 @@ def main() -> int:
     if len(results) >= 2:
         cheapest = results[0]
         print("\nHYBRID / HANDOFF ROUTING EXAMPLES (hypothetical 60/40 split — not observed routing):")
-        for _, root_usd, _, primary_mid, _ in results:
+        for _, root_usd, _, primary_mid, _ in results[:args.top]:
             if primary_mid == cheapest[3]:
                 continue
             hybrid_sub = root_usd + cheapest[2]
