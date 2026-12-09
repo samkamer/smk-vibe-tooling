@@ -305,7 +305,51 @@ Behavior:
 
 ---
 
-## 10. Changes to `setup-global-model-choices.sh`
+## 9.1 Five-Mode Optimization Framework (v1.0.4+)
+
+### Overview
+
+The `--optimize-for` flag selects a model-selection strategy across three roles (complex, routine, explore) using hard-coded cost regimes:
+
+- **Regime 1 (Budget):** < $1/M (cheapest models for deterministic work)
+- **Regime 2 (Sweet Spot):** $0.3–$3/M (frontier + budget mix; best cost-per-capability)
+- **Regime 3 (Premium):** > $3/M (best reasoning, guaranteed reliability)
+
+### Modes
+
+| Mode | Complex | Routine | Explore | Use Case |
+|------|---------|---------|---------|----------|
+| `cheapest` | Regime 1 | Regime 1 | Regime 1 | Cost minimization; MVP |
+| `balanced` | Regime 2 (median) | Regime 2 (median) | Regime 1 (cheapest) | **Recommended default**; most teams |
+| `optimal` | Regime 3 (cheapest) | Regime 2 (median) | Regime 1 (cheapest) | Quality-critical code; R&D |
+| `open-weighted` | Regime 2 open-source (cascade ↓) | Regime 2 open-source (cascade ↓) | Regime 1 open-source | Privacy/licensing; open-source mandate |
+| `maxxed` | Regime 3 | Regime 3 | Regime 3 | Mission-critical; cost-agnostic |
+
+### Implementation Details
+
+**Core Components:**
+- `Regime` enum: BUDGET, SWEET_SPOT, PREMIUM
+- `ModelRole` enum: COMPLEX, ROUTINE, EXPLORE
+- `RegimeClassifier`: assigns models to regimes, finds per-regime median/cheapest
+- `Recommendation` dataclass: role, model_id, regime, cost_per_million, fallback flags
+- `MODE_CONFIG` dict: mode → {role → target regime}
+- `recommend()` function: selects models per mode
+- `SubAgentAdaptor` class: adapts explore based on sub-agent ratio > 0.5
+
+**Sub-Agent Adaptation:**
+- Queries `~/.local/share/opencode/opencode.db` for session history (last 20 root sessions)
+- Calculates `sub_agent_ratio = sub_agent_turns / (root_turns + sub_agent_turns)`
+- If ratio > 0.5, overrides explore to Regime 1 cheapest to reduce cost amplification
+- Graceful fallback if DB unavailable
+
+**Open-Weighted Fallback Cascade:**
+- Prioritizes open-source models in target regime
+- If none found, cascades: Regime 3 → Regime 2 → Regime 1
+- Last resort: closed-source from target regime
+
+---
+
+## 11. Changes to `setup-global-model-choices.sh`
 
 Add:
 - `--config <path>`: override the target file.
@@ -324,7 +368,7 @@ Document this in `--help`.
 
 ---
 
-## 11. Interaction with `guard-project.py` / `global-handoff-setup.sh`
+## 12. Interaction with `guard-project.py` / `global-handoff-setup.sh`
 
 - Guardrails are **always project-scoped** (`.scratch/`, project `opencode.jsonc`,
   `docs/agent-policy.md`). Command *scope* (`--local-commands` vs `--global-commands`)
@@ -353,7 +397,7 @@ where specified). To use *only* the global config, the project must have no loca
 
 ---
 
-## 12. Exit Codes
+## 13. Exit Codes
 
 | Code | Meaning |
 | ---- | ------- |
@@ -365,7 +409,7 @@ where specified). To use *only* the global config, the project must have no loca
 
 ---
 
-## 13. Output & Verbosity
+## 14. Output & Verbosity
 
 - Default: plan + confirm + short success summary. Sub-tool chatter suppressed.
 - `--verbose`: stream each sub-tool's stdout/stderr (still summarized at the end).
@@ -373,7 +417,7 @@ where specified). To use *only* the global config, the project must have no loca
 
 ---
 
-## 14. Error Handling & Fallbacks
+## 15. Error Handling & Fallbacks
 
 - Network/catalog down → hardcoded defaults + warning; continue (exit 0 on success).
 - Missing command template / script → exit 1 with the absolute path.
@@ -384,7 +428,7 @@ where specified). To use *only* the global config, the project must have no loca
 
 ---
 
-## 15. Security & Access Constraints
+## 16. Security & Access Constraints
 
 - Writes are limited to `PROJECT_ROOT` (always) and, only when explicitly requested via
   `--global-*`, to `~/.config/opencode/` and `~/.config/opencode/commands/`.
@@ -394,7 +438,7 @@ where specified). To use *only* the global config, the project must have no loca
 
 ---
 
-## 16. Testing Plan (offline; `python3 -m pytest -q`)
+## 17. Testing Plan (offline; `python3 -m pytest -q`)
 
 Extend `tests/test_tooling.py` using the existing patterns (`subprocess.run` for bash,
 `monkeypatch` of `urllib.request.urlopen` for network).
@@ -431,7 +475,7 @@ Also required to pass: `bash -n ./*.sh`, `python3 -m py_compile ./*.py`, optiona
 
 ---
 
-## 17. Documentation Updates
+## 18. Documentation Updates
 
 - `opencode_toolkit_getting_started_guide.md` §4 Scenario A: lead with
   `./setup-greenfield.sh` as the one-command path; keep the manual steps as the
@@ -443,7 +487,7 @@ Also required to pass: `bash -n ./*.sh`, `python3 -m py_compile ./*.py`, optiona
 
 ---
 
-## 18. Backward Compatibility
+## 19. Backward Compatibility
 
 - All new CLI flags are additive; existing invocations and defaults are unchanged.
 - `setup-global-model-choices.sh` remains global-first when `--config` is omitted.
@@ -454,7 +498,7 @@ Also required to pass: `bash -n ./*.sh`, `python3 -m py_compile ./*.py`, optiona
 
 ---
 
-## 19. Deferred / Out of Scope
+## 20. Deferred / Out of Scope
 
 - `--team-template` mode (shared template repo / team defaults).
 - A dedicated team umbrella script.
@@ -463,7 +507,7 @@ Also required to pass: `bash -n ./*.sh`, `python3 -m py_compile ./*.py`, optiona
 
 ---
 
-## 20. Acceptance Criteria
+## 21. Acceptance Criteria
 
 - [ ] First-time user can run `./setup-vibe.sh`, accept the plan, and reach a ready
       `opencode` state with **local** models and **local** commands, with no flags.
@@ -481,7 +525,7 @@ Also required to pass: `bash -n ./*.sh`, `python3 -m py_compile ./*.py`, optiona
 
 ---
 
-## 21. Open Questions — RESOLVED
+## 22. Open Questions — RESOLVED
 
 **Q1. Blended-price weights and tier membership**
 ✓ Resolved: Accept as specified in §8.1 — `0.25·input + 0.75·output` and the stated tier split.
@@ -497,7 +541,7 @@ Minimal, allows offline tests to stub network, keeps `setup-vibe.sh` thin.
 
 ---
 
-## 22. Distribution & Release
+## 23. Distribution & Release
 
 ### Distribution channels
 - **Snap** (`snap install vibe-toolkit`) — primary; strict confinement.
