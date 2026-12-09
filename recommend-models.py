@@ -1251,6 +1251,16 @@ def main() -> int:
             else:
                 return (1, total_cost)  # Non-frontier second, sorted by cost
         results.sort(key=sort_key)
+    elif args.optimize_for == "open-weighted":
+        # Open-weighted: prioritize open-source models (sort by open-source first, then by cost)
+        def sort_key(x):
+            total_cost, _, _, mid, _ = x
+            is_open = mid in RegimeClassifier.OPEN_SOURCE_MODELS
+            return (0 if is_open else 1, total_cost)  # Open-source first, then by cost
+        results.sort(key=sort_key)
+    elif args.optimize_for == "maxxed":
+        # Maxxed: sort by cost descending (most expensive first = highest capability)
+        results.sort(key=lambda x: -x[0])
 
     print(f"{'#':>3}  {'MODEL ID':<34} {'IN $/M':>8} {'C.RD $/M':>9} {'OUT $/M':>8} {'ROOT $':>9} {'SUBS $':>9} {'TOTAL $':>10}")
     print("=" * 97)
