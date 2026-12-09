@@ -16,6 +16,7 @@ from opencode_sessions import (
     summed_interval_ms,
     union_interval_ms,
 )
+from opencode_config import get_opencode_home
 
 
 def format_duration(ms: int) -> str:
@@ -41,7 +42,7 @@ def main() -> int:
     parser.add_argument(
         "--db",
         type=Path,
-        default=Path.home() / ".local" / "share" / "opencode" / "opencode.db",
+        default=get_opencode_home() / "opencode.db",
         help="Path to opencode.db (default: ~/.local/share/opencode/opencode.db)",
     )
     parser.add_argument(

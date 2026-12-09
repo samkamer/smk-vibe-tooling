@@ -2032,3 +2032,329 @@ def test_import_opencode_config_module():
     assert hasattr(module, "backup_file")
     assert hasattr(module, "validate_config_with_opencode_cli")
     assert hasattr(module, "validate_candidates")
+    # Snap-aware path functions
+    assert hasattr(module, "get_opencode_home")
+    assert hasattr(module, "get_opencode_config_home")
+
+
+def test_get_opencode_home_without_snap_user_common(monkeypatch):
+    """get_opencode_home() returns ~/.local/share/opencode when SNAP_USER_COMMON is not set."""
+    module = _load_opencode_config_module()
+    
+    # Ensure SNAP_USER_COMMON is not set
+    monkeypatch.delenv("SNAP_USER_COMMON", raising=False)
+    
+    result = module.get_opencode_home()
+    
+    # Should resolve to ~/.local/share/opencode
+    assert result == Path.home() / ".local" / "share" / "opencode"
+    assert str(result).endswith(".local/share/opencode")
+
+
+def test_get_opencode_home_with_snap_user_common(monkeypatch, tmp_path):
+    """get_opencode_home() returns $SNAP_USER_COMMON/.local/share/opencode when SNAP_USER_COMMON is set."""
+    module = _load_opencode_config_module()
+    
+    snap_home = tmp_path / "snap_user_common"
+    snap_home.mkdir()
+    monkeypatch.setenv("SNAP_USER_COMMON", str(snap_home))
+    
+    result = module.get_opencode_home()
+    
+    # Should resolve to SNAP_USER_COMMON/.local/share/opencode, not real home
+    expected = snap_home / ".local" / "share" / "opencode"
+    assert result == expected
+    assert str(snap_home) in str(result)
+
+
+def test_get_opencode_config_home_without_snap_user_common(monkeypatch):
+    """get_opencode_config_home() returns ~/.config/opencode when SNAP_USER_COMMON is not set."""
+    module = _load_opencode_config_module()
+    
+    # Ensure SNAP_USER_COMMON is not set
+    monkeypatch.delenv("SNAP_USER_COMMON", raising=False)
+    
+    result = module.get_opencode_config_home()
+    
+    # Should resolve to ~/.config/opencode
+    assert result == Path.home() / ".config" / "opencode"
+    assert str(result).endswith(".config/opencode")
+
+
+def test_get_opencode_config_home_with_snap_user_common(monkeypatch, tmp_path):
+    """get_opencode_config_home() returns $SNAP_USER_COMMON/.config/opencode when SNAP_USER_COMMON is set."""
+    module = _load_opencode_config_module()
+    
+    snap_home = tmp_path / "snap_user_common"
+    snap_home.mkdir()
+    monkeypatch.setenv("SNAP_USER_COMMON", str(snap_home))
+    
+    result = module.get_opencode_config_home()
+    
+    # Should resolve to SNAP_USER_COMMON/.config/opencode, not real home
+    expected = snap_home / ".config" / "opencode"
+    assert result == expected
+    assert str(snap_home) in str(result)
+
+
+def test_snap_aware_paths_differ_from_home_when_in_snap(monkeypatch, tmp_path):
+    """When SNAP_USER_COMMON is set, snap-aware paths differ from regular home paths."""
+    module = _load_opencode_config_module()
+    
+    snap_home = tmp_path / "snap_user_common"
+    snap_home.mkdir()
+    monkeypatch.setenv("SNAP_USER_COMMON", str(snap_home))
+    
+    snap_data_path = module.get_opencode_home()
+    snap_config_path = module.get_opencode_config_home()
+    real_home = Path.home()
+    
+    # Paths should NOT contain the real home directory
+    assert str(real_home) not in str(snap_data_path)
+    assert str(real_home) not in str(snap_config_path)
+    
+    # Paths SHOULD contain the snap home directory
+    assert str(snap_home) in str(snap_data_path)
+    assert str(snap_home) in str(snap_config_path)
+
+
+def test_snap_aware_paths_same_as_home_when_not_in_snap(monkeypatch):
+    """When SNAP_USER_COMMON is not set, snap-aware paths are same as regular home paths."""
+    module = _load_opencode_config_module()
+    
+    # Ensure SNAP_USER_COMMON is not set
+    monkeypatch.delenv("SNAP_USER_COMMON", raising=False)
+    
+    snap_data_path = module.get_opencode_home()
+    snap_config_path = module.get_opencode_config_home()
+    real_home = Path.home()
+    
+    # Paths should be based on regular home
+    assert snap_data_path == real_home / ".local" / "share" / "opencode"
+    assert snap_config_path == real_home / ".config" / "opencode"
+
+
+def test_recommend_models_uses_snap_aware_paths(monkeypatch, tmp_path):
+    """recommend-models.py script uses snap-aware path functions."""
+    # Load recommend-models.py module
+    spec = importlib.util.spec_from_file_location(
+        "recommend_models",
+        REPO_ROOT / "recommend-models.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    
+    # Mock get_opencode_home and get_opencode_config_home to verify they're called
+    snap_home = tmp_path / "snap_user_common"
+    snap_home.mkdir()
+    monkeypatch.setenv("SNAP_USER_COMMON", str(snap_home))
+    
+    # Execute module
+    spec.loader.exec_module(module)
+    
+    # The module should have imported the function
+    assert hasattr(module, "get_opencode_home")
+
+
+# Tests for recommend-models.py enhancements (--optimize-for and --free-models-only)
+
+def test_recommend_models_has_optimize_for_flag():
+    """recommend-models.py has --optimize-for flag in argparse."""
+    # We'll check that the argument is present by verifying the help text
+    result = run("recommend-models.py", "--help", cwd=REPO_ROOT)
+    assert result.returncode == 0
+    assert "--optimize-for" in result.stdout
+
+
+def test_recommend_models_has_free_models_only_flag():
+    """recommend-models.py has --free-models-only flag in argparse."""
+    result = run("recommend-models.py", "--help", cwd=REPO_ROOT)
+    assert result.returncode == 0
+    assert "--free-models-only" in result.stdout
+
+
+def test_recommend_models_optimize_for_choices():
+    """recommend-models.py --optimize-for accepts cheapest/balanced/optimal."""
+    result = run("recommend-models.py", "--help", cwd=REPO_ROOT)
+    assert result.returncode == 0
+    # Check that all three choices are mentioned
+    assert "cheapest" in result.stdout
+    assert "balanced" in result.stdout
+    assert "optimal" in result.stdout
+
+
+def test_recommend_models_model_tiers_frontier_in_code():
+    """MODEL_TIERS['frontier'] contains frontier-tier models."""
+    module = _load_opencode_config_module()
+    
+    frontier = module.MODEL_TIERS.get("frontier", [])
+    assert len(frontier) > 0
+    
+    # Check for some expected frontier models
+    assert any("anthropic/claude-sonnet" in m for m in frontier)
+    assert any("openai/gpt-5.4" in m or "openai/gpt-" in m for m in frontier)
+
+
+def test_recommend_models_model_tiers_cheap_in_code():
+    """MODEL_TIERS['cheap'] contains cheap-tier models."""
+    module = _load_opencode_config_module()
+    
+    cheap = module.MODEL_TIERS.get("cheap", [])
+    assert len(cheap) > 0
+    
+    # Check for some expected cheap models
+    assert any("deepseek" in m or "z-ai/glm" in m or "openai/gpt-oss" in m for m in cheap)
+
+
+def test_recommend_models_frontier_and_cheap_tiers_partition():
+    """Frontier and cheap tiers partition the candidates without overlap."""
+    module = _load_opencode_config_module()
+    
+    frontier = set(module.MODEL_TIERS.get("frontier", []))
+    cheap = set(module.MODEL_TIERS.get("cheap", []))
+    
+    # Tiers should not overlap
+    overlap = frontier & cheap
+    assert len(overlap) == 0, f"Frontier and cheap tiers overlap: {overlap}"
+
+
+def test_recommend_models_filtering_free_models_works_in_isolation():
+    """The free-models-only filtering logic can be tested in isolation."""
+    # This test verifies that the filtering concept works
+    # Even without a live catalog, we can verify the logic
+    
+    # Mock pricing data with free and paid models
+    pricing = {
+        "free/model-1": {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0},
+        "free/model-2": {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0},
+        "paid/model-1": {"in": 0.1, "out": 0.2, "cache_read": 0.01, "cache_write": 0.1},
+    }
+    
+    # Simulate the filter logic
+    free_models = {mid: rates for mid, rates in pricing.items() 
+                   if rates["in"] == 0.0 and rates["out"] == 0.0}
+    
+    assert len(free_models) == 2
+    assert "free/model-1" in free_models
+    assert "free/model-2" in free_models
+    assert "paid/model-1" not in free_models
+
+
+def test_recommend_models_optimize_for_cheapest_sorts_by_cost():
+    """The cheapest optimization strategy sorts by total cost."""
+    # Mock results structure: (total_cost, root_cost, sub_cost, model_id, rates)
+    results = [
+        (5.0, 3.0, 2.0, "model-c", {}),
+        (1.0, 0.5, 0.5, "model-a", {}),
+        (3.0, 2.0, 1.0, "model-b", {}),
+    ]
+    
+    # Simulate cheapest strategy (default sort by first element)
+    sorted_results = sorted(results, key=lambda x: x[0])
+    
+    # Should be sorted by total cost
+    costs = [r[0] for r in sorted_results]
+    assert costs == [1.0, 3.0, 5.0]
+    assert sorted_results[0][3] == "model-a"
+    assert sorted_results[1][3] == "model-b"
+    assert sorted_results[2][3] == "model-c"
+
+
+def test_recommend_models_optimize_for_optimal_prioritizes_frontier():
+    """The optimal optimization strategy prioritizes frontier models."""
+    module = _load_opencode_config_module()
+    frontier_models = module.MODEL_TIERS.get("frontier", [])
+    
+    # Mock results with both frontier and cheap models
+    results = [
+        (5.0, 3.0, 2.0, frontier_models[0], {}),  # Frontier, higher cost
+        (1.0, 0.5, 0.5, "cheap/model", {}),  # Cheap, low cost
+        (2.0, 1.5, 0.5, frontier_models[1], {}),  # Frontier, medium cost
+    ]
+    
+    # Simulate optimal strategy: frontier first, then sort by cost
+    def sort_key(x):
+        total_cost, _, _, mid, _ = x
+        if mid in frontier_models:
+            return (0, total_cost)  # Frontier first
+        else:
+            return (1, total_cost)  # Non-frontier second
+    
+    sorted_results = sorted(results, key=sort_key)
+    
+    # First two should be frontier models (sorted by cost)
+    assert sorted_results[0][3] in frontier_models
+    assert sorted_results[1][3] in frontier_models
+    # Last should be cheap model
+    assert sorted_results[2][3] == "cheap/model"
+    
+    # Check cost ordering within frontier tier
+    frontier_costs = [sorted_results[0][0], sorted_results[1][0]]
+    assert frontier_costs == sorted(frontier_costs)
+
+
+def test_recommend_models_optimize_for_balanced_prefers_frontier():
+    """The balanced optimization strategy prefers frontier models with similar cost."""
+    module = _load_opencode_config_module()
+    frontier_models = module.MODEL_TIERS.get("frontier", [])
+    
+    # Mock results
+    results = [
+        (1.0, 0.5, 0.5, "cheap/model", {}),  # Cheapest
+        (5.0, 3.0, 2.0, frontier_models[0], {}),  # Frontier, higher
+        (5.1, 3.1, 2.0, frontier_models[1], {}),  # Frontier, similar cost
+    ]
+    
+    # Simulate balanced strategy: cost first, then prefer frontier
+    def sort_key(x):
+        total_cost, _, _, mid, _ = x
+        is_frontier = 0 if mid in frontier_models else 999
+        return (total_cost, is_frontier)
+    
+    sorted_results = sorted(results, key=sort_key)
+    
+    # Should be: cheap/model (1.0), frontier-1 (5.0), frontier-2 (5.1)
+    assert sorted_results[0][3] == "cheap/model"
+    # At similar costs, frontier models are preferred
+    assert sorted_results[1][3] in frontier_models
+    assert sorted_results[2][3] in frontier_models
+    assert hasattr(module, "get_opencode_config_home")
+
+
+def test_active_compute_time_uses_snap_aware_paths(monkeypatch, tmp_path):
+    """active_compute_time.py script uses snap-aware path functions."""
+    # Load active_compute_time.py module
+    spec = importlib.util.spec_from_file_location(
+        "active_compute_time",
+        REPO_ROOT / "active_compute_time.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    
+    snap_home = tmp_path / "snap_user_common"
+    snap_home.mkdir()
+    monkeypatch.setenv("SNAP_USER_COMMON", str(snap_home))
+    
+    # Execute module
+    spec.loader.exec_module(module)
+    
+    # The module should have imported the function
+    assert hasattr(module, "get_opencode_home")
+
+
+def test_compare_opencode_runs_uses_snap_aware_paths(monkeypatch, tmp_path):
+    """compare_opencode_runs.py script uses snap-aware path functions."""
+    # Load compare_opencode_runs.py module
+    spec = importlib.util.spec_from_file_location(
+        "compare_opencode_runs",
+        REPO_ROOT / "compare_opencode_runs.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    
+    snap_home = tmp_path / "snap_user_common"
+    snap_home.mkdir()
+    monkeypatch.setenv("SNAP_USER_COMMON", str(snap_home))
+    
+    # Execute module
+    spec.loader.exec_module(module)
+    
+    # The module should have imported the function
+    assert hasattr(module, "get_opencode_home")

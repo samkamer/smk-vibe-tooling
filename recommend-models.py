@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from opencode_config import CANDIDATE_MODELS, MODEL_TIERS, strip_jsonc
+from opencode_config import CANDIDATE_MODELS, MODEL_TIERS, get_opencode_home, get_opencode_config_home, strip_jsonc
 from opencode_sessions import connect_readonly, expand_with_subagents, fetch_recent_root_sessions
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -493,7 +493,31 @@ def _handle_auto_select(args, pricing: dict[str, dict[str, float]], zdr: bool) -
         print(f"Error: none of the requested models were found in the {scope}OpenRouter catalog.", file=sys.stderr)
         return 3  # Catalog couldn't provide any models
 
-    results.sort(key=lambda x: x[0])
+    # Apply --free-models-only filter
+    if args.free_models_only:
+        free_results = [r for r in results if r[4]["in"] == 0.0 and r[4]["out"] == 0.0]
+        if free_results:
+            results = free_results
+        else:
+            print("Warning: --free-models-only requested but no free models found; using all results.", file=sys.stderr)
+
+    # Sort by optimization strategy
+    if args.optimize_for == "cheapest":
+        # Already sorted by total cost (default)
+        results.sort(key=lambda x: x[0])
+    elif args.optimize_for == "balanced":
+        # Balanced: pick models in the middle (by cost), favoring frontier tier
+        # Sort by cost, then prefer frontier models with similar cost
+        results.sort(key=lambda x: (x[0], MODEL_TIERS.get("frontier", []).index(x[3]) if x[3] in MODEL_TIERS.get("frontier", []) else 999))
+    elif args.optimize_for == "optimal":
+        # Optimal: pick frontier models first, sort by cost within that tier
+        def sort_key(x):
+            total_cost, _, _, mid, _ = x
+            if mid in MODEL_TIERS.get("frontier", []):
+                return (0, total_cost)  # Frontier models first, sorted by cost
+            else:
+                return (1, total_cost)  # Non-frontier second, sorted by cost
+        results.sort(key=sort_key)
 
     # Try to auto-select
     if args.auto_select:
@@ -535,7 +559,7 @@ def main() -> int:
     parser.add_argument(
         "--db",
         type=Path,
-        default=Path.home() / ".local" / "share" / "opencode" / "opencode.db",
+        default=get_opencode_home() / "opencode.db",
         help="Path to opencode.db",
     )
     parser.add_argument(
@@ -546,7 +570,7 @@ def main() -> int:
     parser.add_argument(
         "--config",
         type=Path,
-        default=Path.home() / ".config" / "opencode" / "opencode.jsonc",
+        default=get_opencode_config_home() / "opencode.jsonc",
         help="Path to opencode.jsonc for --check-config (default: ~/.config/opencode/opencode.jsonc).",
     )
     parser.add_argument(
@@ -656,6 +680,22 @@ def main() -> int:
         default=3,
         metavar="N",
         help="Limit the summary output to the top N ranked models (default: 3).",
+    )
+    parser.add_argument(
+        "--free-models-only",
+        action="store_true",
+        help="Filter to only models where both input and output cost $0.00.",
+    )
+    parser.add_argument(
+        "--optimize-for",
+        choices=["cheapest", "balanced", "optimal"],
+        default="cheapest",
+        metavar="MODE",
+        help=(
+            "Model selection strategy: cheapest (minimize cost, default), "
+            "balanced (cost/capability trade-off), "
+            "optimal (maximize capability within reason)."
+        ),
     )
     args = parser.parse_args()
 
@@ -789,7 +829,31 @@ def main() -> int:
         print(f"Error: none of the requested models were found in the {scope}OpenRouter catalog.", file=sys.stderr)
         return 1 if audit_status == 0 else audit_status
 
-    results.sort(key=lambda x: x[0])
+    # Apply --free-models-only filter
+    if args.free_models_only:
+        free_results = [r for r in results if r[4]["in"] == 0.0 and r[4]["out"] == 0.0]
+        if free_results:
+            results = free_results
+        else:
+            print("Warning: --free-models-only requested but no free models found; using all results.", file=sys.stderr)
+
+    # Sort by optimization strategy
+    if args.optimize_for == "cheapest":
+        # Already sorted by total cost (default)
+        results.sort(key=lambda x: x[0])
+    elif args.optimize_for == "balanced":
+        # Balanced: pick models in the middle (by cost), favoring frontier tier
+        # Sort by cost, then prefer frontier models with similar cost
+        results.sort(key=lambda x: (x[0], MODEL_TIERS.get("frontier", []).index(x[3]) if x[3] in MODEL_TIERS.get("frontier", []) else 999))
+    elif args.optimize_for == "optimal":
+        # Optimal: pick frontier models first, sort by cost within that tier
+        def sort_key(x):
+            total_cost, _, _, mid, _ = x
+            if mid in MODEL_TIERS.get("frontier", []):
+                return (0, total_cost)  # Frontier models first, sorted by cost
+            else:
+                return (1, total_cost)  # Non-frontier second, sorted by cost
+        results.sort(key=sort_key)
 
     print(f"{'#':>3}  {'MODEL ID':<34} {'IN $/M':>8} {'C.RD $/M':>9} {'OUT $/M':>8} {'ROOT $':>9} {'SUBS $':>9} {'TOTAL $':>10}")
     print("=" * 97)

@@ -2,6 +2,7 @@
 Shared configuration utilities for Vibe toolkit.
 
 Exports:
+  - get_opencode_home: Get the OpenCode config home dir (snap-aware)
   - strip_jsonc: Remove comments and trailing commas from JSONC
   - deep_merge: Recursively merge dictionaries
   - backup_file: Create timestamped backup of a file
@@ -46,7 +47,49 @@ CANDIDATE_MODELS = [
     "deepseek/deepseek-v3.2",
 ]
 
+
+def get_opencode_home() -> Path:
+    """
+    Get the OpenCode home directory, accounting for snap confinement.
+    
+    In a snap environment, $SNAP_USER_COMMON points to the user's real home;
+    otherwise, uses ~/.local/share/opencode.
+    
+    Returns the path to ~/.local/share/opencode (or $SNAP_USER_COMMON/.local/share/opencode).
+    """
+    snap_user_common = os.environ.get("SNAP_USER_COMMON")
+    if snap_user_common:
+        # Running in snap: use the real user home
+        base = Path(snap_user_common)
+    else:
+        # Normal environment
+        base = Path.home()
+    
+    return base / ".local" / "share" / "opencode"
+
+
+def get_opencode_config_home() -> Path:
+    """
+    Get the OpenCode config home directory, accounting for snap confinement.
+    
+    In a snap environment, $SNAP_USER_COMMON points to the user's real home;
+    otherwise, uses ~/.config/opencode.
+    
+    Returns the path to ~/.config/opencode (or $SNAP_USER_COMMON/.config/opencode).
+    """
+    snap_user_common = os.environ.get("SNAP_USER_COMMON")
+    if snap_user_common:
+        # Running in snap: use the real user home
+        base = Path(snap_user_common)
+    else:
+        # Normal environment
+        base = Path.home()
+    
+    return base / ".config" / "opencode"
+
+
 # Capability tiers for auto-selection: partition candidates by cost/capability.
+
 # Used by --auto-select to pick complex (frontier) vs routine/explore (cheap).
 MODEL_TIERS = {
     "frontier": [

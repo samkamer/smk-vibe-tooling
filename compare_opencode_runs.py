@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from opencode_sessions import connect_readonly, expand_with_subagents
+from opencode_config import get_opencode_home
 
 
 def _new_metrics_accumulator(root_session_ids: list[str]) -> dict:
@@ -560,7 +561,7 @@ def main() -> int:
     parser.add_argument(
         "--db",
         type=Path,
-        default=Path.home() / ".local" / "share" / "opencode" / "opencode.db",
+        default=get_opencode_home() / "opencode.db",
         help="Path to opencode.db (default: ~/.local/share/opencode/opencode.db)",
     )
     parser.add_argument(
