@@ -52,15 +52,15 @@ def get_opencode_home() -> Path:
     """
     Get the OpenCode home directory, accounting for snap confinement.
     
-    In a snap environment, $SNAP_USER_COMMON points to the user's real home;
+    In a snap environment, $SNAP_REAL_HOME points to the user's real home;
     otherwise, uses ~/.local/share/opencode.
     
-    Returns the path to ~/.local/share/opencode (or $SNAP_USER_COMMON/.local/share/opencode).
+    Returns the path to ~/.local/share/opencode (or $SNAP_REAL_HOME/.local/share/opencode).
     """
-    snap_user_common = os.environ.get("SNAP_USER_COMMON")
-    if snap_user_common:
+    snap_real_home = os.environ.get("SNAP_REAL_HOME")
+    if snap_real_home:
         # Running in snap: use the real user home
-        base = Path(snap_user_common)
+        base = Path(snap_real_home)
     else:
         # Normal environment
         base = Path.home()
@@ -72,15 +72,15 @@ def get_opencode_config_home() -> Path:
     """
     Get the OpenCode config home directory, accounting for snap confinement.
     
-    In a snap environment, $SNAP_USER_COMMON points to the user's real home;
+    In a snap environment, $SNAP_REAL_HOME points to the user's real home;
     otherwise, uses ~/.config/opencode.
     
-    Returns the path to ~/.config/opencode (or $SNAP_USER_COMMON/.config/opencode).
+    Returns the path to ~/.config/opencode (or $SNAP_REAL_HOME/.config/opencode).
     """
-    snap_user_common = os.environ.get("SNAP_USER_COMMON")
-    if snap_user_common:
+    snap_real_home = os.environ.get("SNAP_REAL_HOME")
+    if snap_real_home:
         # Running in snap: use the real user home
-        base = Path(snap_user_common)
+        base = Path(snap_real_home)
     else:
         # Normal environment
         base = Path.home()

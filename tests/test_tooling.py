@@ -2037,12 +2037,12 @@ def test_import_opencode_config_module():
     assert hasattr(module, "get_opencode_config_home")
 
 
-def test_get_opencode_home_without_snap_user_common(monkeypatch):
-    """get_opencode_home() returns ~/.local/share/opencode when SNAP_USER_COMMON is not set."""
+def test_get_opencode_home_without_snap_real_home(monkeypatch):
+    """get_opencode_home() returns ~/.local/share/opencode when SNAP_REAL_HOME is not set."""
     module = _load_opencode_config_module()
     
-    # Ensure SNAP_USER_COMMON is not set
-    monkeypatch.delenv("SNAP_USER_COMMON", raising=False)
+    # Ensure SNAP_REAL_HOME is not set
+    monkeypatch.delenv("SNAP_REAL_HOME", raising=False)
     
     result = module.get_opencode_home()
     
@@ -2051,28 +2051,28 @@ def test_get_opencode_home_without_snap_user_common(monkeypatch):
     assert str(result).endswith(".local/share/opencode")
 
 
-def test_get_opencode_home_with_snap_user_common(monkeypatch, tmp_path):
-    """get_opencode_home() returns $SNAP_USER_COMMON/.local/share/opencode when SNAP_USER_COMMON is set."""
+def test_get_opencode_home_with_snap_real_home(monkeypatch, tmp_path):
+    """get_opencode_home() returns $SNAP_REAL_HOME/.local/share/opencode when SNAP_REAL_HOME is set."""
     module = _load_opencode_config_module()
     
-    snap_home = tmp_path / "snap_user_common"
+    snap_home = tmp_path / "snap_real_home"
     snap_home.mkdir()
-    monkeypatch.setenv("SNAP_USER_COMMON", str(snap_home))
+    monkeypatch.setenv("SNAP_REAL_HOME", str(snap_home))
     
     result = module.get_opencode_home()
     
-    # Should resolve to SNAP_USER_COMMON/.local/share/opencode, not real home
+    # Should resolve to SNAP_REAL_HOME/.local/share/opencode, not real home
     expected = snap_home / ".local" / "share" / "opencode"
     assert result == expected
     assert str(snap_home) in str(result)
 
 
-def test_get_opencode_config_home_without_snap_user_common(monkeypatch):
-    """get_opencode_config_home() returns ~/.config/opencode when SNAP_USER_COMMON is not set."""
+def test_get_opencode_config_home_without_snap_real_home(monkeypatch):
+    """get_opencode_config_home() returns ~/.config/opencode when SNAP_REAL_HOME is not set."""
     module = _load_opencode_config_module()
     
-    # Ensure SNAP_USER_COMMON is not set
-    monkeypatch.delenv("SNAP_USER_COMMON", raising=False)
+    # Ensure SNAP_REAL_HOME is not set
+    monkeypatch.delenv("SNAP_REAL_HOME", raising=False)
     
     result = module.get_opencode_config_home()
     
@@ -2081,29 +2081,29 @@ def test_get_opencode_config_home_without_snap_user_common(monkeypatch):
     assert str(result).endswith(".config/opencode")
 
 
-def test_get_opencode_config_home_with_snap_user_common(monkeypatch, tmp_path):
-    """get_opencode_config_home() returns $SNAP_USER_COMMON/.config/opencode when SNAP_USER_COMMON is set."""
+def test_get_opencode_config_home_with_snap_real_home(monkeypatch, tmp_path):
+    """get_opencode_config_home() returns $SNAP_REAL_HOME/.config/opencode when SNAP_REAL_HOME is set."""
     module = _load_opencode_config_module()
     
-    snap_home = tmp_path / "snap_user_common"
+    snap_home = tmp_path / "snap_real_home"
     snap_home.mkdir()
-    monkeypatch.setenv("SNAP_USER_COMMON", str(snap_home))
+    monkeypatch.setenv("SNAP_REAL_HOME", str(snap_home))
     
     result = module.get_opencode_config_home()
     
-    # Should resolve to SNAP_USER_COMMON/.config/opencode, not real home
+    # Should resolve to SNAP_REAL_HOME/.config/opencode, not real home
     expected = snap_home / ".config" / "opencode"
     assert result == expected
     assert str(snap_home) in str(result)
 
 
 def test_snap_aware_paths_differ_from_home_when_in_snap(monkeypatch, tmp_path):
-    """When SNAP_USER_COMMON is set, snap-aware paths differ from regular home paths."""
+    """When SNAP_REAL_HOME is set, snap-aware paths differ from regular home paths."""
     module = _load_opencode_config_module()
     
-    snap_home = tmp_path / "snap_user_common"
+    snap_home = tmp_path / "snap_real_home"
     snap_home.mkdir()
-    monkeypatch.setenv("SNAP_USER_COMMON", str(snap_home))
+    monkeypatch.setenv("SNAP_REAL_HOME", str(snap_home))
     
     snap_data_path = module.get_opencode_home()
     snap_config_path = module.get_opencode_config_home()
@@ -2119,11 +2119,11 @@ def test_snap_aware_paths_differ_from_home_when_in_snap(monkeypatch, tmp_path):
 
 
 def test_snap_aware_paths_same_as_home_when_not_in_snap(monkeypatch):
-    """When SNAP_USER_COMMON is not set, snap-aware paths are same as regular home paths."""
+    """When SNAP_REAL_HOME is not set, snap-aware paths are same as regular home paths."""
     module = _load_opencode_config_module()
     
-    # Ensure SNAP_USER_COMMON is not set
-    monkeypatch.delenv("SNAP_USER_COMMON", raising=False)
+    # Ensure SNAP_REAL_HOME is not set
+    monkeypatch.delenv("SNAP_REAL_HOME", raising=False)
     
     snap_data_path = module.get_opencode_home()
     snap_config_path = module.get_opencode_config_home()
@@ -2144,9 +2144,9 @@ def test_recommend_models_uses_snap_aware_paths(monkeypatch, tmp_path):
     module = importlib.util.module_from_spec(spec)
     
     # Mock get_opencode_home and get_opencode_config_home to verify they're called
-    snap_home = tmp_path / "snap_user_common"
+    snap_home = tmp_path / "snap_real_home"
     snap_home.mkdir()
-    monkeypatch.setenv("SNAP_USER_COMMON", str(snap_home))
+    monkeypatch.setenv("SNAP_REAL_HOME", str(snap_home))
     
     # Execute module
     spec.loader.exec_module(module)
@@ -2329,9 +2329,9 @@ def test_active_compute_time_uses_snap_aware_paths(monkeypatch, tmp_path):
     )
     module = importlib.util.module_from_spec(spec)
     
-    snap_home = tmp_path / "snap_user_common"
+    snap_home = tmp_path / "snap_real_home"
     snap_home.mkdir()
-    monkeypatch.setenv("SNAP_USER_COMMON", str(snap_home))
+    monkeypatch.setenv("SNAP_REAL_HOME", str(snap_home))
     
     # Execute module
     spec.loader.exec_module(module)
@@ -2349,9 +2349,9 @@ def test_compare_opencode_runs_uses_snap_aware_paths(monkeypatch, tmp_path):
     )
     module = importlib.util.module_from_spec(spec)
     
-    snap_home = tmp_path / "snap_user_common"
+    snap_home = tmp_path / "snap_real_home"
     snap_home.mkdir()
-    monkeypatch.setenv("SNAP_USER_COMMON", str(snap_home))
+    monkeypatch.setenv("SNAP_REAL_HOME", str(snap_home))
     
     # Execute module
     spec.loader.exec_module(module)

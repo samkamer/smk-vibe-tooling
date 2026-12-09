@@ -27,6 +27,8 @@ plugs:
 apps:
   setup-vibe:
     command: bin/setup-vibe.sh
+    environment:
+      SNAP_REAL_HOME: $SNAP_REAL_HOME
     plugs:
       - home
       - network
@@ -34,29 +36,39 @@ apps:
   
   recommend-models:
     command: bin/recommend-models.py
+    environment:
+      SNAP_REAL_HOME: $SNAP_REAL_HOME
     plugs:
       - home
       - network
   
   guard-project:
     command: bin/guard-project.py
+    environment:
+      SNAP_REAL_HOME: $SNAP_REAL_HOME
     plugs:
       - home
       - network
   
   compare-opencode-runs:
     command: bin/compare_opencode_runs.py
+    environment:
+      SNAP_REAL_HOME: $SNAP_REAL_HOME
     plugs:
       - home
       - network
   
   active-compute-time:
     command: bin/active_compute_time.py
+    environment:
+      SNAP_REAL_HOME: $SNAP_REAL_HOME
     plugs:
       - home
   
   zdrcompliant-model-search:
     command: bin/zdrcompliant-model-search.sh
+    environment:
+      SNAP_REAL_HOME: $SNAP_REAL_HOME
     plugs:
       - home
       - network
