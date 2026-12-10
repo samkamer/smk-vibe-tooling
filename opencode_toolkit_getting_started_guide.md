@@ -47,7 +47,7 @@ Review the ranked table, then designate ranks and save:
 
 ```bash
 ./recommend-models.py --complex-model <complex-rank> --routine-model <routine-rank> \
-    --explore-model <explore-rank> --save candidate_models.json
+    --explore-model <explore-rank> --output candidate_models.json
 ```
 
 Validate the saved choices against the live catalog:
@@ -116,7 +116,7 @@ Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/
 | `opencode_sessions.py` | Shared Library | Read-only SQLite helper module used by the three analytics scripts to expand child sessions and compute assistant-message intervals. |
 | `guard-project.py` | Setup | Re-runnable project guard: creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy (V1 `permission` now, V2 `permissions` when supported), and writes `docs/agent-policy.md`; `--install-commands` additionally installs command templates. |
 | `guard-project.md` | Slash Command | Asks the agent to run `guard-project.py` (preview first) to initialize or refresh guardrails in the current project. |
-| `recommend-models.py` | Telemetry & Audit | Audits configured slugs against OpenRouter's live catalog and simulates costs across candidate models using recorded token buckets. Five optimization modes: `--optimize-for cheapest` (Regime 1 for all roles, cost minimization), `--optimize-for balanced` (Regime 2 median for complex/routine, Regime 1 for explore, **recommended default**), `--optimize-for optimal` (Regime 3 for complex, Regime 2 for routine, Regime 1 for explore), `--optimize-for open-weighted` (prioritize open-source with fallback cascade), `--optimize-for maxxed` (Regime 3 for all roles, maximum capability). Features: `--auto-select` (tier-based auto-assignment), `--catalog-only` (price-only ranking), `--top N` (limit summary output), and automatic fallback from session metrics to catalog to hardcoded defaults. Exit code 3 signals catalog unavailability for graceful degradation. ZDR filtering is on by default; pass `--no-zdr-ok` to include non-ZDR models. Use `--complex-model <rank> --routine-model <rank>` (optionally `--explore-model <rank>`) with `--save` to write a `candidate_models.json` sidecar, then `--check-file candidate_models.json` to re-validate it. `--catalog-cache <path>` caches the catalog and `--offline` reuses it. Simulations are estimates, not actual charges. |
+| `recommend-models.py` | Telemetry & Audit | Audits configured slugs against OpenRouter's live catalog and simulates costs across candidate models using recorded token buckets. Five optimization modes: `--optimize-for cheapest` (Regime 1 for all roles, cost minimization), `--optimize-for balanced` (Regime 2 median for complex/routine, Regime 1 for explore, **recommended default**), `--optimize-for optimal` (Regime 3 for complex, Regime 2 for routine, Regime 1 for explore), `--optimize-for open-weighted` (prioritize open-source with fallback cascade), `--optimize-for maxxed` (Regime 3 for all roles, maximum capability). Features: `--engine-select` (regime-based auto-selection), `--rank-select` (role-aware rank defaults), `--catalog-only` (price-only ranking), `--top N` (limit summary output), and automatic fallback from session metrics to catalog to hardcoded defaults. Exit code 3 signals catalog unavailability for graceful degradation. ZDR filtering is on by default; pass `--no-zdr-ok` to include non-ZDR models. Selection is saved by a selection mode: use `--complex-model <rank> --routine-model <rank>` (optionally `--explore-model <rank>`) or `--rank-select`, with `--output PATH` (default `candidate_models.json`) to write the sidecar, then `--check-file candidate_models.json` to re-validate it. `--catalog-cache <path>` caches the catalog and `--offline` reuses it. Simulations are estimates, not actual charges. |
 | `compare_opencode_runs.py` | Telemetry | Lists recent sessions (`--list`) with recorded cost, working directory, and a total-cost footer, optionally filtered by `--days N` or `--dir`; `--estimate-auto-cost SLUG` estimates the missing cost of zero-cost `openrouter/auto` messages. Also compares recorded token/cost fields, cache-rate estimates, and root-assistant interval sums between a continuous session and handoff sessions. |
 | `active_compute_time.py` | Telemetry | Reports overlapping (`union`) versus raw (`sum`) assistant-message wall-clock intervals. These are observational durations, not guaranteed LLM execution time. |
 | `zdrcompliant-model-search.sh` | Utility | Quick read-only search for the cheapest tool-capable models with Zero Data Retention endpoints. Pass `--all` to include models without tool support. Requires network access; no files are modified. |
@@ -219,7 +219,7 @@ Choose the workflow that matches your starting context, then follow the tool seq
    
    This single command:
    - Runs `guard-project.py` to create `.scratch/` and merge permissions ✓
-   - Auto-selects models using `recommend-models.py --auto-select` ✓
+   - Auto-selects models using `recommend-models.py --engine-select` ✓
    - Installs model choices into `opencode.jsonc` ✓
    - Installs slash commands into `.opencode/commands/` ✓
    - Validates the final config ✓
@@ -254,7 +254,7 @@ Choose the workflow that matches your starting context, then follow the tool seq
    ```bash
    # Only if OpenCode has prior sessions to analyze:
    /path/to/toolkit/recommend-models.py
-   /path/to/toolkit/recommend-models.py --complex-model <rank> --routine-model <rank> --save candidate_models.json
+   /path/to/toolkit/recommend-models.py --complex-model <rank> --routine-model <rank> --output candidate_models.json
    /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json --dry-run
    /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
    ```
@@ -291,7 +291,7 @@ Choose the workflow that matches your starting context, then follow the tool seq
    # Review the ranked table, then save your choices:
    /path/to/toolkit/recommend-models.py --recent 5 \
        --complex-model 2 --routine-model 1 --explore-model 3 \
-       --save candidate_models.json
+       --output candidate_models.json
    /path/to/toolkit/recommend-models.py --check-file candidate_models.json
    /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json --dry-run
    /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
@@ -342,7 +342,7 @@ Choose the workflow that matches your starting context, then follow the tool seq
    ```bash
    /path/to/toolkit/recommend-models.py --recent 10 --no-zdr-ok
    /path/to/toolkit/recommend-models.py --recent 10 \
-       --complex-model <rank> --routine-model <rank> --save candidate_models.json
+       --complex-model <rank> --routine-model <rank> --output candidate_models.json
    /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json --dry-run
    /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
    ```
@@ -375,7 +375,7 @@ Choose the workflow that matches your starting context, then follow the tool seq
    /path/to/toolkit/recommend-models.py --recent 20
    /path/to/toolkit/recommend-models.py --recent 20 \
        --complex-model 1 --routine-model 2 --explore-model 3 \
-       --save candidate_models.json
+       --output candidate_models.json
    /path/to/toolkit/recommend-models.py --check-file candidate_models.json
    /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json --dry-run
    /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
@@ -536,7 +536,7 @@ Run these commands from your toolkit directory to inspect session costs and keep
   ```bash
   ./recommend-models.py <ses_id_1> <ses_id_2> \
       --complex-model 3 --routine-model 1 --explore-model 2 \
-      --save candidate_models.json
+      --output candidate_models.json
   ```
 
    The saved file contains `{"complex": "<model-id>", "routine": "<model-id>"}` plus an optional `"explore": "<model-id>"`. `explore` drives `small_model` and `agent.explore.model`; if omitted, both fall back to `routine`. See `candidate_models.example.json` for the expected shape. Omit the session IDs to automatically use the most recent root sessions (`--recent N`, default 20; `--recent 0` for all). Verify it looks correct before proceeding to the installer.
@@ -563,7 +563,7 @@ Run these commands from your toolkit directory to inspect session costs and keep
   ```bash
   ./recommend-models.py <ses_id_1> <ses_id_2> --optimize-for balanced \
       --complex-model 3 --routine-model 1 --explore-model 2 \
-      --save candidate_models.json
+      --output candidate_models.json
   ```
 
   **Sub-agent adaptation:** If historical sessions show heavy sub-agent usage (> 50% sub-agent turns), `balanced` and `optimal` modes automatically downgrade the `explore` model to the cheapest option in Regime 1 to reduce sub-agent cost amplification. This adaptation reads `~/.local/share/opencode/opencode.db` and gracefully skips if unavailable.
@@ -699,7 +699,7 @@ The model-profile installer also validates its candidate configuration when `ope
 - **Unexpected model selection:** Check for a project configuration that overrides global settings, then inspect the optional TUI state file.
 - **Model returns `404` or is unavailable:** Run `./recommend-models.py --check-config` with network access and update dated model slugs deliberately.
 - **Installer merge conflict:** Review the dry-run output, rerun with `--strict` to prevent overrides, or choose `--overwrite` only after preserving a known-good backup.
-- **`--models-file` error or missing keys:** Confirm the file contains both `"complex"` and `"routine"` keys with non-empty model IDs (no `openrouter/` prefix). Re-run `recommend-models.py --complex-model <rank> --routine-model <rank> --save` to regenerate it. If the keys are present but a slug is stale, `./recommend-models.py --check-file candidate_models.json` reports the missing model and exits non-zero.
+- **`--models-file` error or missing keys:** Confirm the file contains both `"complex"` and `"routine"` keys with non-empty model IDs (no `openrouter/` prefix). Re-run `recommend-models.py --complex-model <rank> --routine-model <rank> --output candidate_models.json` to regenerate it. If the keys are present but a slug is stale, `./recommend-models.py --check-file candidate_models.json` reports the missing model and exits non-zero.
 - **`.handoff.md` still appears in Git:** It may already be tracked. Ignore rules affect only untracked files.
 
 ## 10. Compatibility & Migration
