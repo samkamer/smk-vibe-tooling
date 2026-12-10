@@ -2500,3 +2500,135 @@ def test_recommend_models_optimize_for_new_modes():
     assert "optimal" in result.stdout
     assert "open-weighted" in result.stdout
     assert "maxxed" in result.stdout
+
+
+def _rates_for_blended(per_million: float) -> dict:
+    """Build a rates dict whose blended price (0.25*in + 0.75*out) == per_million ($/M)."""
+    out_per_token = (per_million / 1_000_000.0) / 0.75
+    return {"in": 0.0, "out": out_per_token, "cache_read": 0.0, "cache_write": 0.0}
+
+
+def _regime_pricing():
+    """Pricing spanning all three regimes, with open- and closed-source models."""
+    return {
+        "openai/gpt-oss-120b": _rates_for_blended(0.5),          # BUDGET, open
+        "closed/budget": _rates_for_blended(0.8),                # BUDGET, closed
+        "z-ai/glm-5.3-flash": _rates_for_blended(1.5),           # SWEET_SPOT, open
+        "closed/sweet-a": _rates_for_blended(2.0),               # SWEET_SPOT, closed
+        "closed/sweet-b": _rates_for_blended(2.8),               # SWEET_SPOT, closed
+        "deepseek/deepseek-v3.2": _rates_for_blended(4.0),       # PREMIUM, open
+        "closed/premium": _rates_for_blended(5.0),               # PREMIUM, closed
+    }
+
+
+def test_recommend_modes_select_distinct_models():
+    """Each --optimize-for mode selects different complex models (SPEC §9.1)."""
+    module = _load_recommend_models_module()
+    pricing = _regime_pricing()
+    classifier = module.RegimeClassifier(pricing)
+
+    complex_picks = {}
+    for mode in ["cheapest", "balanced", "optimal", "open-weighted", "maxxed"]:
+        recs = module.recommend(mode, classifier, pricing)
+        complex_picks[mode] = recs[module.ModelRole.COMPLEX].model_id
+
+    # cheapest -> BUDGET cheapest (open)
+    assert complex_picks["cheapest"] == "openai/gpt-oss-120b"
+    # balanced -> median of SWEET_SPOT (3 models -> index 1)
+    assert complex_picks["balanced"] == "closed/sweet-a"
+    # optimal -> cheapest PREMIUM
+    assert complex_picks["optimal"] == "deepseek/deepseek-v3.2"
+    # open-weighted -> cheapest open-source in SWEET_SPOT
+    assert complex_picks["open-weighted"] == "z-ai/glm-5.3-flash"
+    # maxxed -> cheapest PREMIUM (all roles)
+    assert complex_picks["maxxed"] == "deepseek/deepseek-v3.2"
+
+    # At least four *distinct* complex selections across the five modes.
+    assert len(set(complex_picks.values())) >= 4
+
+
+def test_recommend_balanced_uses_sweet_spot_median():
+    """balanced mode: complex/routine come from SWEET_SPOT median, explore from BUDGET."""
+    module = _load_recommend_models_module()
+    pricing = _regime_pricing()
+    recs = module.recommend("balanced", module.RegimeClassifier(pricing), pricing)
+    assert recs[module.ModelRole.COMPLEX].regime == module.Regime.SWEET_SPOT
+    assert recs[module.ModelRole.COMPLEX].model_id == "closed/sweet-a"
+    assert recs[module.ModelRole.EXPLORE].regime == module.Regime.BUDGET
+    assert recs[module.ModelRole.EXPLORE].model_id == "openai/gpt-oss-120b"
+
+
+def test_recommend_open_weighted_prefers_open_source():
+    """open-weighted mode picks an open-source model when one exists in-regime."""
+    module = _load_recommend_models_module()
+    pricing = _regime_pricing()
+    recs = module.recommend("open-weighted", module.RegimeClassifier(pricing), pricing)
+    for role in (module.ModelRole.COMPLEX, module.ModelRole.ROUTINE, module.ModelRole.EXPLORE):
+        assert recs[role].model_id in module.RegimeClassifier.OPEN_SOURCE_MODELS
+
+
+def test_recommend_open_weighted_cascades_downwards():
+    """open-weighted cascades SWEET_SPOT -> BUDGET when no open-source in target regime."""
+    module = _load_recommend_models_module()
+    pricing = {
+        "closed/sweet": _rates_for_blended(2.0),          # SWEET_SPOT, closed only
+        "openai/gpt-oss-120b": _rates_for_blended(0.5),   # BUDGET, open
+    }
+    recs = module.recommend("open-weighted", module.RegimeClassifier(pricing), pricing)
+    complex_rec = recs[module.ModelRole.COMPLEX]
+    # No open-source in SWEET_SPOT -> cascade to BUDGET open model
+    assert complex_rec.model_id == "openai/gpt-oss-120b"
+    assert complex_rec.fallback_flag is True
+
+
+def test_recommend_falls_back_when_regime_empty():
+    """If the target regime has no models, fall back to cheapest available (never None)."""
+    module = _load_recommend_models_module()
+    # Only SWEET_SPOT models present; cheapest mode targets empty BUDGET.
+    pricing = {
+        "closed/sweet-a": _rates_for_blended(2.0),
+        "closed/sweet-b": _rates_for_blended(2.8),
+    }
+    recs = module.recommend("cheapest", module.RegimeClassifier(pricing), pricing)
+    for role in (module.ModelRole.COMPLEX, module.ModelRole.ROUTINE, module.ModelRole.EXPLORE):
+        assert recs[role].model_id is not None
+        assert recs[role].fallback_flag is True
+
+
+def test_selection_from_results_matches_mode():
+    """selection_from_results wires evaluated results into regime-based selection."""
+    module = _load_recommend_models_module()
+    pricing = _regime_pricing()
+    # Build results tuples: (total, root, sub, mid, rates)
+    results = [(0.0, 0.0, 0.0, mid, rates) for mid, rates in pricing.items()]
+
+    recs_cheap = module.selection_from_results("cheapest", results, pricing)
+    recs_bal = module.selection_from_results("balanced", results, pricing)
+    assert recs_cheap[module.ModelRole.COMPLEX].model_id == "openai/gpt-oss-120b"
+    assert recs_bal[module.ModelRole.COMPLEX].model_id == "closed/sweet-a"
+
+
+def test_main_session_mode_optimize_for_changes_selection(monkeypatch, tmp_path, capsys):
+    """End-to-end: session-mode --optimize-for yields different selected models."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+
+    out_by_mode = {}
+    for mode in ["cheapest", "balanced", "optimal"]:
+        capsys.readouterr()  # clear buffered output
+        rc = _run_main(
+            module,
+            ["--db", str(db), "--optimize-for", mode, "continuous"],
+            monkeypatch,
+            db,
+            fake_pricing=_regime_pricing(),
+        )
+        assert rc == 0
+        out_by_mode[mode] = capsys.readouterr().out
+
+    assert "Selected (cheapest mode" in out_by_mode["cheapest"]
+    assert "Selected (balanced mode" in out_by_mode["balanced"]
+    assert "openai/gpt-oss-120b" in out_by_mode["cheapest"]
+    assert "closed/sweet-a" in out_by_mode["balanced"]
+    assert "deepseek/deepseek-v3.2" in out_by_mode["optimal"]
