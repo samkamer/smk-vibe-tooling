@@ -130,7 +130,7 @@ CANDIDATE_TEMP="$(mktemp)"
 trap 'rm -f "$CANDIDATE_TEMP"' EXIT
 
 if [ "$VERBOSE" -eq 1 ]; then
-  python3 "$RECOMMEND_CMD" --auto-select --save "$CANDIDATE_TEMP" --recent "$RECENT" $NO_ZDR_OK 2>&1 || {
+  python3 "$RECOMMEND_CMD" --engine-select --output "$CANDIDATE_TEMP" --recent "$RECENT" $NO_ZDR_OK 2>&1 || {
     EXIT_CODE=$?
     if [ "$EXIT_CODE" -eq 3 ]; then
       echo "" >&2
@@ -141,7 +141,7 @@ if [ "$VERBOSE" -eq 1 ]; then
     fi
   }
 else
-  python3 "$RECOMMEND_CMD" --auto-select --save "$CANDIDATE_TEMP" --recent "$RECENT" $NO_ZDR_OK 2>/dev/null || {
+  python3 "$RECOMMEND_CMD" --engine-select --output "$CANDIDATE_TEMP" --recent "$RECENT" $NO_ZDR_OK 2>/dev/null || {
     EXIT_CODE=$?
     if [ "$EXIT_CODE" -eq 3 ]; then
       echo "⚠ Could not reach OpenRouter catalog; using built-in defaults." >&2
