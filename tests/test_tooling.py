@@ -763,7 +763,8 @@ def test_rank_designation_prints_model_ids(monkeypatch, tmp_path, capsys):
 
     rc = _run_main(
         module,
-        ["--db", str(db), "--complex-model", "3", "--routine-model", "1", "continuous"],
+        ["--db", str(db), "--complex-model", "3", "--routine-model", "1",
+         "--output", str(tmp_path / "rank_out.json"), "continuous"],
         monkeypatch,
         db,
     )
@@ -824,23 +825,28 @@ def test_save_writes_explore_key_when_supplied(monkeypatch, tmp_path, capsys):
     assert saved["explore"] == "mid/model"
 
 
-def test_save_requires_both_rank_flags(monkeypatch, tmp_path):
+def test_save_with_partial_rank_flags_applies_defaults(monkeypatch, tmp_path):
+    """Deprecated --save + a lone rank flag saves with role-aware defaults (#9)."""
     module = _load_recommend_models_module()
     db = tmp_path / "opencode.db"
     _create_metrics_db(db)
 
     import sys as _sys
     fake = _make_fake_pricing()
+    out = tmp_path / "out.json"
     monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
     monkeypatch.setattr(_sys, "argv", [
         "recommend-models.py", "--db", str(db),
-        "--complex-model", "1", "--save", str(tmp_path / "out.json"),
+        "--complex-model", "1", "--save", str(out),
         "--models", *fake.keys(),
         "continuous",
     ])
-    with pytest.raises(SystemExit) as exc_info:
-        module.main()
-    assert exc_info.value.code != 0
+    rc = module.main()
+    assert rc == 0
+    saved = json.loads(out.read_text())
+    assert saved["complex"] == "cheap/model"
+    assert saved["routine"] == "mid/model"
+    assert saved["explore"] == "cheap/model"
 
 
 def test_rank_out_of_range_reports_error(monkeypatch, tmp_path, capsys):
@@ -1413,17 +1419,21 @@ def test_recommend_models_explicit_sessions_ignore_recent(monkeypatch, tmp_path,
     assert "Fetching cost data" not in err
 
 
-def test_recommend_models_no_sessions_in_db_errors_helpfully(monkeypatch, tmp_path, capsys):
+def test_recommend_models_no_sessions_falls_back_to_catalog(monkeypatch, tmp_path, capsys):
     module = _load_recommend_models_module()
     db = tmp_path / "opencode.db"
     _create_empty_sessions_db(db)
+    monkeypatch.chdir(tmp_path)
 
     rc = _run_main(module, ["--db", str(db)], monkeypatch, db)
 
-    assert rc == 1
-    err = capsys.readouterr().err
-    assert "No root sessions found" in err
-    assert "Run a few opencode commands" in err
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "No root sessions found" in captured.err
+    assert "using catalog-only blended price" in captured.err
+    assert "[1] COST RANKING" in captured.out
+    assert "NO session data" in captured.out
+    assert "Nothing saved" in captured.out
 
 
 def _load_compare_module():
@@ -4162,13 +4172,14 @@ def test_engine_select_unreadable_db_falls_back_to_catalog(monkeypatch, tmp_path
     assert "session database unavailable" in err.lower()
 
 
-def test_plain_run_unreadable_db_returns_error_not_traceback(monkeypatch, tmp_path):
-    """Regression: a non-selection run with an unopenable DB returns 1 cleanly
-    instead of raising an uncaught sqlite3.OperationalError."""
+def test_plain_run_unreadable_db_falls_back_to_catalog(monkeypatch, tmp_path, capsys):
+    """Regression: a non-selection run with an unopenable DB degrades to the
+    catalog instead of raising or exiting with an error (#8)."""
     import sqlite3
     module = _load_recommend_models_module()
     db = tmp_path / "opencode.db"
     _create_metrics_db(db)
+    monkeypatch.chdir(tmp_path)
 
     def _boom(_path):
         raise sqlite3.OperationalError("unable to open database file")
@@ -4181,4 +4192,135 @@ def test_plain_run_unreadable_db_returns_error_not_traceback(monkeypatch, tmp_pa
         db,
         fake_pricing=_make_fake_pricing(),
     )
-    assert rc == 1
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "session database unavailable" in captured.err.lower()
+    assert "[1] COST RANKING" in captured.out
+    assert "NO session data" in captured.out
+    assert "Nothing saved" in captured.out
+
+
+def test_default_output_is_current_working_directory(monkeypatch, tmp_path):
+    """#6/B8: --output defaults to ./candidate_models.json in the CWD."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    monkeypatch.chdir(tmp_path)
+
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--rank-select", "continuous"],
+        monkeypatch,
+        db,
+        fake_pricing=_make_fake_pricing(),
+    )
+    assert rc == 0
+    assert (tmp_path / "candidate_models.json").exists()
+
+
+def test_explicit_output_overrides_cwd_default(monkeypatch, tmp_path):
+    """#6/B5: an explicit --output still wins over the CWD default."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "custom.json"
+
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--rank-select", "--output", str(out), "continuous"],
+        monkeypatch,
+        db,
+        fake_pricing=_make_fake_pricing(),
+    )
+    assert rc == 0
+    assert out.exists()
+    assert not (tmp_path / "candidate_models.json").exists()
+
+
+def test_any_rank_flag_saves_with_role_defaults(monkeypatch, tmp_path):
+    """#9/B2: a lone rank flag triggers save and fills the other role defaults."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    pricing = {f"m{i}/model": _rates_for_blended(float(i)) for i in range(1, 6)}
+    out = tmp_path / "out.json"
+
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--complex-model", "3", "--output", str(out), "continuous"],
+        monkeypatch,
+        db,
+        fake_pricing=pricing,
+    )
+    assert rc == 0
+    saved = json.loads(out.read_text())
+    assert saved["complex"] == "m3/model"
+    assert saved["routine"] == "m2/model"
+    assert saved["explore"] == "m1/model"
+
+
+def test_partial_rank_flag_keeps_defaults(monkeypatch, tmp_path):
+    """#9/C5: --routine-model only keeps complex=#1 and explore=cheapest."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    pricing = {f"m{i}/model": _rates_for_blended(float(i)) for i in range(1, 6)}
+    out = tmp_path / "out.json"
+
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--routine-model", "5", "--output", str(out), "continuous"],
+        monkeypatch,
+        db,
+        fake_pricing=pricing,
+    )
+    assert rc == 0
+    saved = json.loads(out.read_text())
+    assert saved["complex"] == "m1/model"
+    assert saved["routine"] == "m5/model"
+    assert saved["explore"] == "m1/model"
+
+
+def test_rank_select_no_sessions_saves_blended_picks(monkeypatch, tmp_path, capsys):
+    """#8/E3: --rank-select with no sessions saves blended-price rank picks."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_empty_sessions_db(db)
+    out = tmp_path / "out.json"
+
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--rank-select", "--output", str(out)],
+        monkeypatch,
+        db,
+        fake_pricing=_make_fake_pricing(),
+    )
+    assert rc == 0
+    saved = json.loads(out.read_text())
+    assert set(saved) == {"complex", "routine", "explore"}
+    out_text = capsys.readouterr().out
+    assert "NO session data" in out_text
+    assert "recommended default (no workload)" in out_text
+
+
+def test_engine_select_fallback_prints_labeled_sections(monkeypatch, tmp_path, capsys):
+    """#8: the catalog fallback uses the same labeled [1]/[2]/[3] layout."""
+    module = _load_recommend_models_module()
+    missing_db = tmp_path / "missing.db"
+    out = tmp_path / "out.json"
+
+    rc = _run_main(
+        module,
+        ["--db", str(missing_db), "--engine-select", "--output", str(out)],
+        monkeypatch,
+        missing_db,
+        fake_pricing=_regime_pricing(),
+    )
+    assert rc == 0
+    out_text = capsys.readouterr().out
+    assert "[1] COST RANKING" in out_text
+    assert "NO session data" in out_text
+    assert "[2] RANK CHOICES" in out_text
+    assert "[3] ENGINE RECOMMENDATIONS" in out_text
+    assert "recommended default (no workload)" in out_text
