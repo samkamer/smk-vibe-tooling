@@ -4127,3 +4127,58 @@ def test_auto_select_save_backward_compat_still_saves(monkeypatch, tmp_path):
     )
     assert rc == 0
     assert out.exists()
+
+
+def test_engine_select_unreadable_db_falls_back_to_catalog(monkeypatch, tmp_path, capsys):
+    """Regression: DB exists but cannot be opened (e.g. snap confinement ->
+    sqlite3.OperationalError) must degrade to catalog-only, not crash.
+
+    The snap's `home` interface blocks hidden paths, so open() raises
+    OperationalError even though the file exists. The tool must produce
+    catalog-only blended-price recommendations and save defaults.
+    """
+    import sqlite3
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    out = tmp_path / "cand.json"
+
+    def _boom(_path):
+        raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(module, "connect_readonly", _boom)
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--engine-select", "--output", str(out), "continuous"],
+        monkeypatch,
+        db,
+        fake_pricing=_regime_pricing(),
+    )
+    assert rc == 0
+    assert out.exists()
+    saved = json.loads(out.read_text())
+    assert saved  # catalog-only defaults were written
+    err = capsys.readouterr().err
+    assert "session database unavailable" in err.lower()
+
+
+def test_plain_run_unreadable_db_returns_error_not_traceback(monkeypatch, tmp_path):
+    """Regression: a non-selection run with an unopenable DB returns 1 cleanly
+    instead of raising an uncaught sqlite3.OperationalError."""
+    import sqlite3
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+
+    def _boom(_path):
+        raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(module, "connect_readonly", _boom)
+    rc = _run_main(
+        module,
+        ["--db", str(db), "continuous"],
+        monkeypatch,
+        db,
+        fake_pricing=_make_fake_pricing(),
+    )
+    assert rc == 1
