@@ -15,6 +15,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Audit tag against snapcraft version
+        run: python3 .github/scripts/check_release_version.py "$GITHUB_REF_NAME"
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -34,32 +37,8 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
-          STAGE="vibe-toolkit-${VERSION}"
-
-          mkdir -p "${STAGE}/docs" "${STAGE}/tools"
-
-          # All commands + shared modules go in tools/ so SCRIPT_DIR/TOOLKIT_DIR resolve.
-          cp ./*.sh ./*.py "${STAGE}/tools/"
-          # Working copies of the command templates (installers read them from SCRIPT_DIR).
-          cp handoff.md resume.md handoff-auto.md resume-auto.md "${STAGE}/tools/"
-          # Example candidate file for reference.
-          cp candidate_models.example.json "${STAGE}/tools/"
-
-          # User-facing docs bundled in the archive.
-          cp INSTALL_TARBALL.md opencode_toolkit_getting_started_guide.md guard-project.md "${STAGE}/docs/"
-          # Reference copies of the templates alongside the docs.
-          cp handoff.md resume.md handoff-auto.md resume-auto.md "${STAGE}/docs/"
-
-          # Root README (choice page).
-          cp README.md "${STAGE}/README.md"
-
-          chmod +x "${STAGE}/tools/"*.sh "${STAGE}/tools/"*.py
-
-          tar czf "${STAGE}.tar.gz" "${STAGE}"
-          sha256sum "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256"
-
-          echo "Built ${STAGE}.tar.gz"
-          ls -l "${STAGE}.tar.gz" "${STAGE}.tar.gz.sha256"
+          chmod +x scripts/build_release_tarball.sh
+          scripts/build_release_tarball.sh "$VERSION" .
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
@@ -87,7 +66,7 @@ jobs:
             ```
 
             Detailed instructions: see `docs/INSTALL_TARBALL.md` inside the archive.
-            Snap users: `snap install vibe-toolkit`.
+            Snap packaging is currently on ice; use the tarball above.
           files: |
             vibe-toolkit-${{ steps.version.outputs.version }}.tar.gz
             vibe-toolkit-${{ steps.version.outputs.version }}.tar.gz.sha256
