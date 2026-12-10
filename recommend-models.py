@@ -176,6 +176,17 @@ class RegimeClassifier:
         models = self.get_regime_models(regime, sort_by_cost=True)
         return models[0][0] if models else None
 
+    def get_any_cheapest(self) -> str | None:
+        """Return the cheapest model across all regimes (last-resort fallback)."""
+        best_id = None
+        best_cost = float("inf")
+        for model_id in self.pricing.keys():
+            meta = self._build_metadata(model_id)
+            if meta is not None and meta.blended_cost < best_cost:
+                best_cost = meta.blended_cost
+                best_id = model_id
+        return best_id
+
     def get_regime_open_source_models(self, regime: Regime) -> list[tuple[str, float]]:
         """Return open-source models in a regime as list of (model_id, cost)."""
         models = self.get_regime_models(regime, sort_by_cost=True)
@@ -605,31 +616,29 @@ def calc_bucket_cost(b: dict, rates: dict[str, float]) -> float:
 
 MODE_CONFIG = {
     "cheapest": {
-        ModelRole.COMPLEX: Regime.BUDGET,
-        ModelRole.ROUTINE: Regime.BUDGET,
-        ModelRole.EXPLORE: Regime.BUDGET,
+        ModelRole.COMPLEX: (Regime.BUDGET, "cheapest"),
+        ModelRole.ROUTINE: (Regime.BUDGET, "cheapest"),
+        ModelRole.EXPLORE: (Regime.BUDGET, "cheapest"),
     },
     "balanced": {
-        ModelRole.COMPLEX: Regime.SWEET_SPOT,
-        ModelRole.ROUTINE: Regime.SWEET_SPOT,
-        ModelRole.EXPLORE: Regime.BUDGET,
+        ModelRole.COMPLEX: (Regime.SWEET_SPOT, "median"),
+        ModelRole.ROUTINE: (Regime.SWEET_SPOT, "median"),
+        ModelRole.EXPLORE: (Regime.BUDGET, "cheapest"),
     },
     "optimal": {
-        ModelRole.COMPLEX: Regime.PREMIUM,
-        ModelRole.ROUTINE: Regime.SWEET_SPOT,
-        ModelRole.EXPLORE: Regime.BUDGET,
+        ModelRole.COMPLEX: (Regime.PREMIUM, "cheapest"),
+        ModelRole.ROUTINE: (Regime.SWEET_SPOT, "median"),
+        ModelRole.EXPLORE: (Regime.BUDGET, "cheapest"),
     },
     "open-weighted": {
-        # Note: open-weighted uses same regime mappings as balanced, but with open-source priority
-        # This will be handled specially in recommend()
-        ModelRole.COMPLEX: Regime.SWEET_SPOT,
-        ModelRole.ROUTINE: Regime.SWEET_SPOT,
-        ModelRole.EXPLORE: Regime.BUDGET,
+        ModelRole.COMPLEX: (Regime.SWEET_SPOT, "open"),
+        ModelRole.ROUTINE: (Regime.SWEET_SPOT, "open"),
+        ModelRole.EXPLORE: (Regime.BUDGET, "open"),
     },
     "maxxed": {
-        ModelRole.COMPLEX: Regime.PREMIUM,
-        ModelRole.ROUTINE: Regime.PREMIUM,
-        ModelRole.EXPLORE: Regime.PREMIUM,
+        ModelRole.COMPLEX: (Regime.PREMIUM, "cheapest"),
+        ModelRole.ROUTINE: (Regime.PREMIUM, "cheapest"),
+        ModelRole.EXPLORE: (Regime.PREMIUM, "cheapest"),
     },
 }
 
@@ -641,64 +650,74 @@ def recommend(
 ) -> dict[ModelRole, Recommendation]:
     """
     Generate model recommendations for all roles based on optimization mode.
-    
+
+    Selection strategy per (mode, role) is defined in MODE_CONFIG as
+    (target_regime, strategy), where strategy is one of:
+      - "cheapest": lowest-cost model in the target regime
+      - "median":   median-cost model in the target regime
+      - "open":     cheapest open-source model in the target regime, with an
+                    automatic cascade to lower regimes (SPEC §9.1)
+
     Args:
         mode: One of "cheapest", "balanced", "optimal", "open-weighted", "maxxed"
         classifier: Initialized RegimeClassifier
         pricing: Live pricing dict
-    
+
     Returns:
         dict mapping ModelRole to Recommendation
     """
     if mode not in MODE_CONFIG:
         raise ValueError(f"Unknown mode: {mode}")
 
-    result = {}
-    target_regimes = MODE_CONFIG[mode]
-    is_open_weighted = (mode == "open-weighted")
+    result: dict[ModelRole, Recommendation] = {}
 
-    for role, target_regime in target_regimes.items():
+    for role, (target_regime, strategy) in MODE_CONFIG[mode].items():
         model_id = None
         actual_regime = target_regime
         was_fallback = False
         fallback_reason = None
-        cost_per_million = 0.0
 
-        if is_open_weighted:
-            # Open-weighted: try open-source with fallback cascade
+        if strategy == "open":
             fallback_regimes = [Regime.SWEET_SPOT, Regime.BUDGET]
-            if target_regime == Regime.PREMIUM:
-                fallback_regimes = [Regime.SWEET_SPOT, Regime.BUDGET]
-            elif target_regime == Regime.SWEET_SPOT:
+            if target_regime == Regime.SWEET_SPOT:
                 fallback_regimes = [Regime.BUDGET]
-
             model_id, actual_regime, was_fallback = classifier.find_open_source_with_fallback(
                 target_regime, fallback_regimes
             )
-
-            if was_fallback and actual_regime is not None:
-                fallback_reason = f"No open-source in {target_regime.value}; fell back to {actual_regime.value}"
-            elif model_id is None:
-                # No open-source found anywhere; fall back to closed-source
-                if mode == "balanced":
-                    model_id = classifier.get_per_regime_median(target_regime)
-                else:
-                    model_id = classifier.get_regime_cheapest(target_regime)
-                was_fallback = True
-                fallback_reason = f"No open-source available; using closed-source in {target_regime.value}"
-        else:
-            # Non-open-weighted modes
-            if mode == "balanced":
-                # Balanced: pick per-regime median
-                model_id = classifier.get_per_regime_median(target_regime)
-            else:
-                # Cheapest, optimal, maxxed: pick cheapest in regime
+            if model_id is None:
+                # No open-source anywhere: fall back to closed-source in target regime
                 model_id = classifier.get_regime_cheapest(target_regime)
+                actual_regime = target_regime
+                was_fallback = True
+                fallback_reason = (
+                    f"No open-source model available; using closed-source in {target_regime.value}"
+                )
+            elif was_fallback:
+                fallback_reason = (
+                    f"No open-source in {target_regime.value}; cascaded to {actual_regime.value}"
+                )
+        elif strategy == "median":
+            model_id = classifier.get_per_regime_median(target_regime)
+        else:  # "cheapest"
+            model_id = classifier.get_regime_cheapest(target_regime)
 
-            actual_regime = target_regime
+        # Last-resort fallback: target regime has no model at all
+        if model_id is None:
+            model_id = classifier.get_any_cheapest()
+            if model_id is not None:
+                meta = classifier._build_metadata(model_id)
+                if meta is not None:
+                    actual_regime = meta.regime
+                was_fallback = True
+                fallback_reason = (
+                    f"No candidate in {target_regime.value}; using cheapest available model"
+                )
 
-        if model_id and model_id in pricing:
-            cost_per_million = blended_price_per_million(pricing[model_id])
+        cost_per_million = (
+            blended_price_per_million(pricing[model_id])
+            if model_id and model_id in pricing
+            else 0.0
+        )
 
         result[role] = Recommendation(
             role=role,
@@ -710,6 +729,55 @@ def recommend(
         )
 
     return result
+
+
+
+def selection_from_results(
+    mode: str,
+    results: list[tuple[float, float, float, str, dict[str, float]]],
+    pricing: dict[str, dict[str, float]],
+    sub_agent_ratio: float | None = None,
+) -> dict[ModelRole, Recommendation]:
+    """
+    Compute regime-based recommendations (SPEC §9.1) from a set of evaluated
+    results. The classifier is restricted to the models actually simulated so
+    the recommendation is consistent with the displayed cost table.
+
+    If sub_agent_ratio > 0.5, explore is forced to the cheapest BUDGET model
+    (sub-agent cost-amplification guard, SPEC §9.1).
+    """
+    candidate_pricing = {mid: rates for (_, _, _, mid, rates) in results}
+    classifier = RegimeClassifier(candidate_pricing)
+    recs = recommend(mode, classifier, pricing)
+
+    if sub_agent_ratio is not None and sub_agent_ratio > 0.5:
+        override = classifier.get_regime_cheapest(Regime.BUDGET) or classifier.get_any_cheapest()
+        if override:
+            cost = blended_price_per_million(pricing[override]) if override in pricing else 0.0
+            recs[ModelRole.EXPLORE] = Recommendation(
+                role=ModelRole.EXPLORE,
+                model_id=override,
+                regime=Regime.BUDGET,
+                cost_per_million=cost,
+                fallback_flag=False,
+                fallback_reason="Sub-agent ratio > 0.5: explore forced to cheapest BUDGET",
+            )
+
+    return recs
+
+
+def print_selection(mode: str, recs: dict[ModelRole, Recommendation]) -> None:
+    """Print the regime-based complex/routine/explore selection."""
+    print(f"\nSelected ({mode} mode, regime-based):")
+    for role in (ModelRole.COMPLEX, ModelRole.ROUTINE, ModelRole.EXPLORE):
+        rec = recs[role]
+        if rec.model_id:
+            note = f"  [{rec.regime.value}]"
+            if rec.fallback_flag and rec.fallback_reason:
+                note += f" (fallback: {rec.fallback_reason})"
+            print(f"  {role.value:<8} -> {rec.model_id}  ~${rec.cost_per_million:.4f}/M{note}")
+        else:
+            print(f"  {role.value:<8} -> (no candidate in {rec.regime.value} regime)")
 
 
 # ============================================================================
@@ -913,28 +981,34 @@ def _handle_auto_select(args, pricing: dict[str, dict[str, float]], zdr: bool) -
                 return (1, total_cost)  # Non-frontier second, sorted by cost
         results.sort(key=sort_key)
 
-    # Try to auto-select
+    # Auto-select: use the five-mode regime-based selection (SPEC §9.1)
     if args.auto_select:
-        complex_id, routine_id, explore_id, tiers_found = auto_select_models(results, pricing, metric_name)
-
-        # Print top-N summary
         print(f"Recommendation (top {args.top} by {metric_name}):")
         for rank, (metric, _, _, mid, rates) in enumerate(results[:args.top], start=1):
             print(f"  {rank}. {mid}   ~${metric:.4f}/M")
 
-        print("Selected:")
-        print(f"  complex → {complex_id}  (~${blended_price_per_million(pricing[complex_id]):.4f}/M)")
-        print(f"  routine → {routine_id}  (~${blended_price_per_million(pricing[routine_id]):.4f}/M)")
-        print(f"  explore → {explore_id}  (~${blended_price_per_million(pricing[explore_id]):.4f}/M)")
+        recs = selection_from_results(args.optimize_for, results, pricing)
+        print_selection(args.optimize_for, recs)
 
-        # If --save, write the file
         if args.save:
+            payload = {
+                role.value: recs[role].model_id
+                for role in (ModelRole.COMPLEX, ModelRole.ROUTINE, ModelRole.EXPLORE)
+                if recs[role].model_id
+            }
+            missing = [
+                role.value
+                for role in (ModelRole.COMPLEX, ModelRole.ROUTINE, ModelRole.EXPLORE)
+                if not recs[role].model_id
+            ]
+            if missing:
+                print(f"Warning: no model selected for: {', '.join(missing)}", file=sys.stderr)
             save_path = Path(args.save)
-            payload = {"complex": complex_id, "routine": routine_id, "explore": explore_id}
             save_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
             print(f"\nSaved to {save_path}")
 
         return 0
+
     else:
         # --catalog-only without --auto-select: just print the table
         print(f"{'#':>3}  {'MODEL ID':<34} {'BLENDED $/M':>14}")
@@ -1224,7 +1298,10 @@ def main() -> int:
 
     if not results:
         print(f"Error: none of the requested models were found in the {scope}OpenRouter catalog.", file=sys.stderr)
-        return 1 if audit_status == 0 else audit_status
+        if audit_status != 0:
+            return audit_status
+        # SPEC §13: exit 3 when catalog could not supply models under auto-select
+        return 3 if args.auto_select else 1
 
     # Apply --free-models-only filter
     if args.free_models_only:
@@ -1328,21 +1405,30 @@ def main() -> int:
             save_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
             print(f"\nSaved to {save_path}")
 
-    # Handle --auto-select in session mode
-    if _use_auto_select:
-        print()
-        complex_id, routine_id, explore_id, tiers_found = auto_select_models(results, pricing, "cost")
-        print("Selected (auto-selected from session workload):")
-        cost_map = {r[3]: r[0] for r in results}
-        print(f"  complex  → {complex_id}  (~${cost_map.get(complex_id, 0):.2f})")
-        print(f"  routine  → {routine_id}  (~${cost_map.get(routine_id, 0):.2f})")
-        print(f"  explore  → {explore_id}  (~${cost_map.get(explore_id, 0):.2f})")
-        
-        if args.save:
-            save_path = Path(args.save)
-            payload = {"complex": complex_id, "routine": routine_id, "explore": explore_id}
-            save_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-            print(f"\nSaved to {save_path}")
+    # Regime-based selection from the five-mode framework (SPEC §9.1).
+    # Makes --optimize-for change the *selected* models, not just display order.
+    total_turns = r["turns"] + s["turns"]
+    sub_agent_ratio = (s["turns"] / total_turns) if total_turns else None
+    recs = selection_from_results(args.optimize_for, results, pricing, sub_agent_ratio)
+    print_selection(args.optimize_for, recs)
+
+    # --auto-select --save writes the regime-based selection.
+    if args.auto_select and args.save:
+        payload = {
+            role.value: recs[role].model_id
+            for role in (ModelRole.COMPLEX, ModelRole.ROUTINE, ModelRole.EXPLORE)
+            if recs[role].model_id
+        }
+        missing = [
+            role.value
+            for role in (ModelRole.COMPLEX, ModelRole.ROUTINE, ModelRole.EXPLORE)
+            if not recs[role].model_id
+        ]
+        if missing:
+            print(f"Warning: no model selected for: {', '.join(missing)}", file=sys.stderr)
+        save_path = Path(args.save)
+        save_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        print(f"\nSaved to {save_path}")
 
     return 0 if audit_status == 0 else audit_status
 
