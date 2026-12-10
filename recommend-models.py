@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from opencode_config import CANDIDATE_MODELS, MODEL_TIERS, get_opencode_home, get_opencode_config_home, strip_jsonc
+from opencode_config import MODEL_TIERS, get_opencode_home, get_opencode_config_home, strip_jsonc
 from opencode_sessions import connect_readonly, expand_with_subagents, fetch_recent_root_sessions
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -434,7 +434,7 @@ def fetch_zdr_model_ids() -> set[str]:
     return {mid for mid in ids if mid}
 
 
-def fetch_openrouter_pricing(zdr: bool = True) -> dict[str, dict[str, float]]:
+def fetch_openrouter_pricing(zdr: bool = True) -> dict[str, dict[str, float | bool]]:
     api_key = resolve_openrouter_key()
     headers = {"User-Agent": USER_AGENT}
     if api_key:
@@ -445,12 +445,14 @@ def fetch_openrouter_pricing(zdr: bool = True) -> dict[str, dict[str, float]]:
 
     payload = _fetch_json(url, headers)
 
-    pricing_map: dict[str, dict[str, float]] = {}
+    pricing_map: dict[str, dict[str, float | bool]] = {}
     for item in payload.get("data", []):
         mid = item.get("id")
         p = item.get("pricing") or {}
         if not mid:
             continue
+        # Priced: both prompt and completion keys present (may be "0" for free models)
+        priced = "prompt" in p and "completion" in p
         in_price = float(p.get("prompt") or 0.0)
         out_price = float(p.get("completion") or 0.0)
         c_read = float(p.get("input_cache_read") or (in_price * 0.1))
@@ -460,6 +462,7 @@ def fetch_openrouter_pricing(zdr: bool = True) -> dict[str, dict[str, float]]:
             "out": out_price,
             "cache_read": c_read,
             "cache_write": c_write,
+            "priced": priced,
         }
 
     if zdr:
@@ -471,7 +474,7 @@ def fetch_openrouter_pricing(zdr: bool = True) -> dict[str, dict[str, float]]:
     return pricing_map
 
 
-CATALOG_CACHE_SCHEMA_VERSION = 1
+CATALOG_CACHE_SCHEMA_VERSION = 2
 
 
 def default_catalog_cache_path() -> Path:
@@ -485,7 +488,7 @@ def load_cached_catalog(
     zdr: bool,
     account: bool,
     max_age_hours: float,
-) -> tuple[dict[str, dict[str, float]], float, str] | None:
+) -> tuple[dict[str, dict[str, float | bool]], float, str] | None:
     """Return (pricing, age_hours, source) for a fresh compatible cache, else None."""
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -526,7 +529,7 @@ def load_cached_catalog(
 
 def write_catalog_cache(
     path: Path,
-    pricing: dict[str, dict[str, float]],
+    pricing: dict[str, dict[str, float | bool]],
     zdr: bool,
     account: bool,
     source: str,
@@ -551,7 +554,7 @@ def resolve_catalog_pricing(
     offline: bool,
     max_age_hours: float,
     refresh: bool,
-) -> dict[str, dict[str, float]]:
+) -> dict[str, dict[str, float | bool]]:
     """Return pricing from a fresh cache or the live catalog, recording source and age."""
     account = bool(resolve_openrouter_key())
 
@@ -746,7 +749,13 @@ def selection_from_results(
     If sub_agent_ratio > 0.5, explore is forced to the cheapest BUDGET model
     (sub-agent cost-amplification guard, SPEC §9.1).
     """
-    candidate_pricing = {mid: rates for (_, _, _, mid, rates) in results}
+    # Exclude unpriced models (unknown cost) from engine selection (SPEC §9.2.5:
+    # unpriced models must never be auto-selected).
+    candidate_pricing = {
+        mid: rates
+        for (_, _, _, mid, rates) in results
+        if rates.get("priced", True)
+    }
     classifier = RegimeClassifier(candidate_pricing)
     recs = recommend(mode, classifier, pricing)
 
@@ -766,9 +775,18 @@ def selection_from_results(
     return recs
 
 
-def print_selection(mode: str, recs: dict[ModelRole, Recommendation]) -> None:
-    """Print the regime-based complex/routine/explore selection."""
-    print(f"\nSelected ({mode} mode, regime-based):")
+def print_selection(mode: str, recs: dict[ModelRole, Recommendation], has_sessions: bool = True) -> None:
+    """
+    Print the regime-based complex/routine/explore selection.
+    
+    Args:
+        mode: Optimization mode (e.g., 'cheapest')
+        recs: Recommendation dict
+        has_sessions: Whether session data was available (for no-session label)
+    """
+    no_workload_note = " — recommended default (no workload)" if not has_sessions else ""
+    print(f"\n[3] ENGINE RECOMMENDATIONS{no_workload_note}:")
+    print(f"  {mode.capitalize()} mode, regime-based, blended price (cache-blind, workload-independent)")
     for role in (ModelRole.COMPLEX, ModelRole.ROUTINE, ModelRole.EXPLORE):
         rec = recs[role]
         if rec.model_id:
@@ -780,154 +798,15 @@ def print_selection(mode: str, recs: dict[ModelRole, Recommendation]) -> None:
             print(f"  {role.value:<8} -> (no candidate in {rec.regime.value} regime)")
 
 
-# ============================================================================
-# Phase 3: Sub-Agent Adaptation & Open-Source Fallback
-# ============================================================================
-
-
-class SubAgentAdaptor:
-    """
-    Adapt explore model recommendations based on historical sub-agent usage.
-    
-    If sub-agent ratio (sub_agent_turns / total_turns) > 0.5, override explore
-    to use the cheapest model in Regime.BUDGET.
-    """
-
-    def __init__(self, db_path: Path | None = None):
-        """
-        Initialize adaptor with optional session database path.
-        
-        Args:
-            db_path: Path to opencode.db, or None to use default
-        """
-        if db_path is None:
-            db_path = get_opencode_home() / "opencode.db"
-        self.db_path = db_path
-
-    def calculate_subagent_ratio(self) -> float | None:
-        """
-        Calculate sub-agent usage ratio from session database.
-        
-        Returns:
-            ratio: sub_agent_turns / (root_turns + sub_agent_turns), or None if unavailable
-        """
-        if not self.db_path.exists():
-            return None
-
-        try:
-            conn = connect_readonly(self.db_path)
-            with conn:
-                recent_sessions = fetch_recent_root_sessions(conn, limit=20)
-                if not recent_sessions:
-                    return None
-
-                total_root_turns = 0
-                total_sub_turns = 0
-
-                for session_id in recent_sessions:
-                    root_turns, sub_turns = expand_with_subagents(conn, session_id)
-                    total_root_turns += root_turns
-                    total_sub_turns += sub_turns
-
-                if total_root_turns + total_sub_turns == 0:
-                    return None
-
-                return total_sub_turns / (total_root_turns + total_sub_turns)
-        except Exception:
-            # Graceful fallback: database unavailable or corrupted
-            return None
-
-    def adapt_explore(
-        self,
-        recommendations: dict[ModelRole, Recommendation],
-        classifier: RegimeClassifier,
-    ) -> dict[ModelRole, Recommendation]:
-        """
-        Adapt explore recommendation if sub-agent ratio > 0.5.
-        
-        Args:
-            recommendations: Initial recommendations from recommend()
-            classifier: Initialized RegimeClassifier
-        
-        Returns:
-            Updated recommendations dict (may be modified in-place)
-        """
-        ratio = self.calculate_subagent_ratio()
-        if ratio is None or ratio <= 0.5:
-            # No adaptation needed
-            return recommendations
-
-        # Heavy sub-agent use: force explore to cheapest in BUDGET
-        cheapest_budget = classifier.get_regime_cheapest(Regime.BUDGET)
-        if cheapest_budget is None:
-            # Fallback: use existing recommendation
-            return recommendations
-
-        pricing = classifier.pricing
-        cost_per_million = blended_price_per_million(pricing[cheapest_budget]) if cheapest_budget in pricing else 0.0
-
-        recommendations[ModelRole.EXPLORE] = Recommendation(
-            role=ModelRole.EXPLORE,
-            model_id=cheapest_budget,
-            regime=Regime.BUDGET,
-            cost_per_million=cost_per_million,
-            fallback_flag=False,
-            fallback_reason=None,
-        )
-
-        return recommendations
-
-
-def auto_select_models(
-    results: list[tuple[float, float, float, str, dict[str, float]]],
-    pricing: dict[str, dict[str, float]],
-    metric_name: str,
-) -> tuple[str, str, str, bool]:
-    """
-    Auto-select complex, routine, and explore models based on tier assignment.
-    
-    Returns: (complex_id, routine_id, explore_id, all_tiers_found)
-    
-    - complex: lowest-metric frontier-tier model
-    - routine: lowest-metric cheap-tier model
-    - explore: same as routine (or cheapest cheap if cheaper than routine)
-    - Fallback to hardcoded if tier is empty.
-    """
-    frontier_models = {}
-    cheap_models = {}
-
-    # Collect models by tier from results
-    for total_usd, root_usd, sub_usd, mid, rates in results:
-        if mid in MODEL_TIERS["frontier"]:
-            frontier_models[mid] = total_usd
-        elif mid in MODEL_TIERS["cheap"]:
-            cheap_models[mid] = total_usd
-
-    all_tiers_found = bool(frontier_models and cheap_models)
-
-    # Select complex (lowest-cost frontier)
-    if frontier_models:
-        complex_id = min(frontier_models, key=frontier_models.get)
-    else:
-        complex_id = "anthropic/claude-sonnet-4.6"  # Hardcoded fallback
-
-    # Select routine (lowest-cost cheap)
-    if cheap_models:
-        routine_id = min(cheap_models, key=cheap_models.get)
-    else:
-        routine_id = "deepseek/deepseek-v4.1-flash-1017"  # Hardcoded fallback
-
-    # Select explore (same as routine, or cheaper if exists)
-    # For simplicity: explore = routine (same tier, same cost)
-    explore_id = routine_id
-
-    return complex_id, routine_id, explore_id, all_tiers_found
-
-
 def _handle_auto_select(args, pricing: dict[str, dict[str, float]], zdr: bool) -> int:
     """
-    Handle --catalog-only and --auto-select modes.
-    
+    Handle the catalog-only / no-session path for --catalog-only and
+    --engine-select (incl. legacy --auto-select).
+
+    - With a selection mode (engine-select): rank the catalog, print the engine
+      recommendation, and always save to --output (default candidate_models.json).
+    - With --catalog-only alone: just print the blended-price table.
+
     Returns exit code: 0 on success, 3 on catalog unavailable, 1 on other errors.
     """
     # Build results using catalog prices (blended metric)
@@ -935,7 +814,8 @@ def _handle_auto_select(args, pricing: dict[str, dict[str, float]], zdr: bool) -
     results = []
     metric_name = "blended price"
 
-    for mid in args.models:
+    models_to_eval = args.models if args.models else list(pricing.keys())
+    for mid in models_to_eval:
         if mid not in pricing:
             if zdr:
                 reason = (
@@ -955,9 +835,9 @@ def _handle_auto_select(args, pricing: dict[str, dict[str, float]], zdr: bool) -
         print(f"Error: none of the requested models were found in the {scope}OpenRouter catalog.", file=sys.stderr)
         return 3  # Catalog couldn't provide any models
 
-    # Apply --free-models-only filter
+    # Apply --free-models-only filter (only genuinely-free, not unpriced)
     if args.free_models_only:
-        free_results = [r for r in results if r[4]["in"] == 0.0 and r[4]["out"] == 0.0]
+        free_results = [r for r in results if r[4]["in"] == 0.0 and r[4]["out"] == 0.0 and r[4].get("priced", True)]
         if free_results:
             results = free_results
         else:
@@ -980,37 +860,49 @@ def _handle_auto_select(args, pricing: dict[str, dict[str, float]], zdr: bool) -
             else:
                 return (1, total_cost)  # Non-frontier second, sorted by cost
         results.sort(key=sort_key)
+    elif args.optimize_for == "open-weighted":
+        # Open-weighted: prioritize open-source models (sort by open-source first, then by cost)
+        def sort_key(x):
+            total_cost, _, _, mid, _ = x
+            is_open = mid in RegimeClassifier.OPEN_SOURCE_MODELS
+            return (0 if is_open else 1, total_cost)  # Open-source first, then by cost
+        results.sort(key=sort_key)
+    elif args.optimize_for == "maxxed":
+        # Maxxed: sort by cost descending (most expensive first = highest capability)
+        results.sort(key=lambda x: -x[0])
 
-    # Auto-select: use the five-mode regime-based selection (SPEC §9.1)
-    if args.auto_select:
+    # Engine selection: use the five-mode regime-based selection (SPEC §9.1)
+    # (also runs for legacy --auto-select, which sets engine_select=True)
+    if args.engine_select:
         print(f"Recommendation (top {args.top} by {metric_name}):")
         for rank, (metric, _, _, mid, rates) in enumerate(results[:args.top], start=1):
             print(f"  {rank}. {mid}   ~${metric:.4f}/M")
 
         recs = selection_from_results(args.optimize_for, results, pricing)
-        print_selection(args.optimize_for, recs)
+        print_selection(args.optimize_for, recs, has_sessions=False)
 
-        if args.save:
-            payload = {
-                role.value: recs[role].model_id
-                for role in (ModelRole.COMPLEX, ModelRole.ROUTINE, ModelRole.EXPLORE)
-                if recs[role].model_id
-            }
-            missing = [
-                role.value
-                for role in (ModelRole.COMPLEX, ModelRole.ROUTINE, ModelRole.EXPLORE)
-                if not recs[role].model_id
-            ]
-            if missing:
-                print(f"Warning: no model selected for: {', '.join(missing)}", file=sys.stderr)
-            save_path = Path(args.save)
-            save_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-            print(f"\nSaved to {save_path}")
+        # --engine-select always saves (to --output or the default path).
+        output_path = args.output or DEFAULT_SAVE_PATH
+        payload = {
+            role.value: recs[role].model_id
+            for role in (ModelRole.COMPLEX, ModelRole.ROUTINE, ModelRole.EXPLORE)
+            if recs[role].model_id
+        }
+        missing = [
+            role.value
+            for role in (ModelRole.COMPLEX, ModelRole.ROUTINE, ModelRole.EXPLORE)
+            if not recs[role].model_id
+        ]
+        if missing:
+            print(f"Warning: no model selected for: {', '.join(missing)}", file=sys.stderr)
+        save_path = Path(output_path)
+        save_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        print(f"\nSaved to {save_path}")
 
         return 0
 
     else:
-        # --catalog-only without --auto-select: just print the table
+        # --catalog-only without a selection mode: just print the table
         print(f"{'#':>3}  {'MODEL ID':<34} {'BLENDED $/M':>14}")
         print("=" * 51)
         for rank, (metric, _, _, mid, rates) in enumerate(results, start=1):
@@ -1018,6 +910,66 @@ def _handle_auto_select(args, pricing: dict[str, dict[str, float]], zdr: bool) -
         return 0
 
 
+
+def _split_priced_unpriced(results: list) -> tuple[list, list]:
+    """
+    Split results into priced (ranked) and unpriced (not ranked) models.
+    
+    Returns: (priced_results, unpriced_results)
+    """
+    priced = []
+    unpriced = []
+    for result in results:
+        total_usd, root_usd, sub_usd, mid, rates = result
+        if rates.get("priced", True):  # Default to True for backward compat
+            priced.append(result)
+        else:
+            unpriced.append(result)
+    return priced, unpriced
+
+
+def _print_cost_ranking_section(
+    results: list,
+    unpriced_results: list,
+    args,
+    has_sessions: bool,
+    scope: str = ""
+) -> None:
+    """Print [1] COST RANKING section with labeled header and unpriced list."""
+    if has_sessions:
+        label = f"[1] COST RANKING — {scope}catalog × YOUR workload (cache-aware)"
+        note = f"All catalog models (not only ones you've used), scored with the token mix from recent sessions. Sorted by '{args.optimize_for}'. Showing top {args.top}."
+    else:
+        label = f"[1] COST RANKING — {scope}catalog, blended price (NO session data)"
+        note = "Workload-weighted ranking requires sessions; engine recommendations ([3]) are the recommended default for initial setup."
+    
+    print(label)
+    print(f"  {note}\n")
+    
+    print(f"{'#':>3}  {'MODEL ID':<34} {'IN $/M':>8} {'C.RD $/M':>9} {'OUT $/M':>8} {'ROOT $':>9} {'SUBS $':>9} {'TOTAL $':>10}")
+    print("=" * 97)
+    for rank, (total_usd, root_usd, sub_usd, mid, rates) in enumerate(results[:args.top], start=1):
+        price_tag = ""
+        if rates.get("in") == 0.0 and rates.get("out") == 0.0 and rates.get("priced", True):
+            price_tag = " [free]"
+        
+        print(
+            f"{rank:>3}.  "
+            f"{mid:<34} "
+            f"${rates['in']*1e6:>6.2f} "
+            f"${rates['cache_read']*1e6:>7.3f} "
+            f"${rates['out']*1e6:>6.2f} "
+            f"${root_usd:>7.2f} "
+            f"${sub_usd:>7.2f} "
+            f"${total_usd:>8.2f}{price_tag}"
+        )
+    
+    if unpriced_results:
+        print("\n[1] Unpriced (not ranked — unknown cost):")
+        for mid, rates in [(r[3], r[4]) for r in unpriced_results[:5]]:  # Show first 5
+            print(f"  - {mid}")
+        if len(unpriced_results) > 5:
+            print(f"  ... and {len(unpriced_results) - 5} more unpriced models")
 
 
 def main() -> int:
@@ -1065,8 +1017,11 @@ def main() -> int:
     parser.add_argument(
         "--models",
         nargs="+",
-        default=CANDIDATE_MODELS,
-        help="OpenRouter model IDs (without 'openrouter/' prefix) to evaluate.",
+        default=None,
+        help=(
+            "OpenRouter model IDs (without 'openrouter/' prefix) to evaluate. "
+            "Default: evaluate the entire ZDR-compliant catalog."
+        ),
     )
     parser.add_argument(
         "--no-zdr-ok",
@@ -1118,14 +1073,38 @@ def main() -> int:
         help="Optional rank (1-based) to use for small_model and the explore sub-agent; defaults to routine.",
     )
     parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help=(
+            f"Save selection (triggered by --rank-select, --engine-select, or rank flags) to PATH. "
+            f"Defaults to {DEFAULT_SAVE_PATH} if not specified."
+        ),
+    )
+    parser.add_argument(
+        "--rank-select",
+        action="store_true",
+        help=(
+            "Save rank-selected models (defaults: complex=#1, routine=#2, explore=cheapest priced). "
+            "Can combine with --complex-model, --routine-model, --explore-model to override defaults."
+        ),
+    )
+    parser.add_argument(
+        "--engine-select",
+        action="store_true",
+        help=(
+            "Save engine-recommended models (regime-based, cache-blind). "
+            "Incompatible with --rank-select or rank flags."
+        ),
+    )
+    # Deprecated aliases (hidden, functional)
+    parser.add_argument(
         "--save",
         nargs="?",
         const=str(DEFAULT_SAVE_PATH),
         metavar="PATH",
-        help=(
-            f"Save designated complex/routine model IDs to a JSON file "
-            f"(default: {DEFAULT_SAVE_PATH}). Requires --complex-model and --routine-model."
-        ),
+        help=argparse.SUPPRESS,  # Hidden; prints deprecation warning at runtime
     )
     parser.add_argument(
         "--catalog-only",
@@ -1135,12 +1114,7 @@ def main() -> int:
     parser.add_argument(
         "--auto-select",
         action="store_true",
-        help=(
-            "Auto-select complex/routine/explore models using tier-based assignment. "
-            "Tries session mode first; falls back to catalog-only if no sessions. "
-            "With --save, writes the selected models without requiring rank flags. "
-            "Incompatible with --complex-model/--routine-model/--explore-model."
-        ),
+        help=argparse.SUPPRESS,  # Hidden; prints deprecation warning at runtime
     )
     parser.add_argument(
         "--top",
@@ -1173,13 +1147,27 @@ def main() -> int:
     if args.recent < 0:
         parser.error("--recent must be non-negative.")
 
-    # Validate --auto-select incompatibilities
-    if args.auto_select and (args.complex_model or args.routine_model or args.explore_model):
-        parser.error("--auto-select is incompatible with --complex-model, --routine-model, --explore-model.")
+    # Handle deprecation warnings and migrate old flags to new flags
+    if args.auto_select:
+        print("Warning: --auto-select is deprecated; use --engine-select instead.", file=sys.stderr)
+        args.engine_select = True
+    if args.save:
+        print("Warning: --save is deprecated; use --output instead.", file=sys.stderr)
+        if not args.output:
+            args.output = args.save if args.save != str(DEFAULT_SAVE_PATH) else DEFAULT_SAVE_PATH
 
-    # For non-auto-select --save, still require ranks
-    if args.save and not args.auto_select and not (args.complex_model and args.routine_model):
-        parser.error("--save requires both --complex-model and --routine-model (or --auto-select).")
+    # Validate new selection mode arguments
+    has_rank_mode = args.rank_select or args.complex_model or args.routine_model or args.explore_model
+    if args.engine_select and has_rank_mode:
+        parser.error("--engine-select is incompatible with --rank-select, --complex-model, --routine-model, --explore-model.")
+
+    # Backward-compat: if --save used with explicit rank flags (not --rank-select), require both complex and routine
+    if args.save and (args.complex_model or args.routine_model or args.explore_model) and not (args.complex_model and args.routine_model):
+        parser.error("--save with explicit rank flags requires both --complex-model and --routine-model.")
+
+    # Validate that if no selection mode is given, --output must not be used alone
+    if args.output and not has_rank_mode and not args.engine_select:
+        print("Warning: --output given but no selection mode (--rank-select, --engine-select, or rank flags); nothing will be saved.", file=sys.stderr)
 
     if args.max_cache_age_hours < 0:
         parser.error("--max-cache-age-hours must be non-negative.")
@@ -1201,8 +1189,8 @@ def main() -> int:
         )
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, RuntimeError) as exc:
         print(f"Error fetching OpenRouter catalog: {exc}", file=sys.stderr)
-        # For --catalog-only and --auto-select, catalog is required; exit 3
-        if args.catalog_only or args.auto_select:
+        # For --catalog-only and --engine-select, catalog is required; exit 3
+        if args.catalog_only or args.engine_select:
             return 3
         # For other modes, it's a normal error (exit 1)
         return 1
@@ -1211,8 +1199,9 @@ def main() -> int:
     if args.catalog_only:
         return _handle_auto_select(args, pricing, zdr)
 
-    # For --auto-select, try session mode first
-    if args.auto_select:
+    # For --engine-select (and legacy --auto-select), try session mode first,
+    # falling back to catalog-only blended price when no sessions exist.
+    if args.engine_select:
         try:
             conn = connect_readonly(args.db)
         except FileNotFoundError:
@@ -1222,9 +1211,6 @@ def main() -> int:
             if not session_ids:
                 return _handle_auto_select(args, pricing, zdr)
             buckets = extract_workload(conn, session_ids)
-        _use_auto_select = True
-    else:
-        _use_auto_select = False
 
     audit_status = 0
     if args.check_config:
@@ -1274,7 +1260,9 @@ def main() -> int:
 
     scope = "ZDR-compliant " if zdr else ""
     results = []
-    for mid in args.models:
+    # If --models specified, use that; else evaluate all catalog models (full-catalog discovery)
+    models_to_eval = args.models if args.models else list(pricing.keys())
+    for mid in models_to_eval:
         if mid not in pricing:
             if zdr:
                 reason = (
@@ -1300,12 +1288,12 @@ def main() -> int:
         print(f"Error: none of the requested models were found in the {scope}OpenRouter catalog.", file=sys.stderr)
         if audit_status != 0:
             return audit_status
-        # SPEC §13: exit 3 when catalog could not supply models under auto-select
-        return 3 if args.auto_select else 1
+        # SPEC §13: exit 3 when catalog could not supply models under engine-select
+        return 3 if args.engine_select else 1
 
-    # Apply --free-models-only filter
+    # Apply --free-models-only filter (only genuinely-free, not unpriced)
     if args.free_models_only:
-        free_results = [r for r in results if r[4]["in"] == 0.0 and r[4]["out"] == 0.0]
+        free_results = [r for r in results if r[4]["in"] == 0.0 and r[4]["out"] == 0.0 and r[4].get("priced", True)]
         if free_results:
             results = free_results
         else:
@@ -1339,24 +1327,18 @@ def main() -> int:
         # Maxxed: sort by cost descending (most expensive first = highest capability)
         results.sort(key=lambda x: -x[0])
 
-    print(f"{'#':>3}  {'MODEL ID':<34} {'IN $/M':>8} {'C.RD $/M':>9} {'OUT $/M':>8} {'ROOT $':>9} {'SUBS $':>9} {'TOTAL $':>10}")
-    print("=" * 97)
-    for rank, (total_usd, root_usd, sub_usd, mid, rates) in enumerate(results[:args.top], start=1):
-        print(
-            f"{rank:>3}.  "
-            f"{mid:<34} "
-            f"${rates['in']*1e6:>6.2f} "
-            f"${rates['cache_read']*1e6:>7.3f} "
-            f"${rates['out']*1e6:>6.2f} "
-            f"${root_usd:>7.2f} "
-            f"${sub_usd:>7.2f} "
-            f"${total_usd:>8.2f}"
-        )
+    # Separate priced (ranked) from unpriced (not ranked)
+    priced_results, unpriced_results = _split_priced_unpriced(results)
+    
+    # Print [1] COST RANKING section
+    print()  # Blank line before section
+    scope = "ZDR-compliant " if zdr else ""
+    _print_cost_ranking_section(priced_results, unpriced_results, args, has_sessions=True, scope=scope)
 
-    if len(results) >= 2:
-        cheapest = results[0]
+    if len(priced_results) >= 2:
+        cheapest = priced_results[0]
         print("\nHYBRID / HANDOFF ROUTING EXAMPLES (hypothetical 60/40 split — not observed routing):")
-        for _, root_usd, _, primary_mid, _ in results[:args.top]:
+        for _, root_usd, _, primary_mid, _ in priced_results[:args.top]:
             if primary_mid == cheapest[3]:
                 continue
             hybrid_sub = root_usd + cheapest[2]
@@ -1366,44 +1348,81 @@ def main() -> int:
                 f"Tiered Subs=${hybrid_sub:.2f} | 60/40 Handoff Split=${hybrid_handoff:.2f}"
             )
 
-    if args.complex_model or args.routine_model or args.explore_model:
+    if args.complex_model or args.routine_model or args.explore_model or args.rank_select:
         print()
+        print("[2] RANK CHOICES — models at chosen positions in cost ranking")
+        print("  Source: ", end="")
+        
+        # Determine source of selections
+        if args.complex_model or args.routine_model or args.explore_model:
+            print("explicit rank flags")
+        else:
+            print("--rank-select defaults")
+        
         designation_ok = True
         complex_id = None
         routine_id = None
         explore_id = None
 
+        # For --rank-select, apply role-aware defaults over the priced result set (what displays)
+        if args.rank_select:
+            # Default: complex = rank #1 of priced results
+            if not args.complex_model and len(priced_results) >= 1:
+                complex_id = priced_results[0][3]
+                print(f"  complex  (rank 1, default):  {complex_id}   ${priced_results[0][0]:.4f}/M")
+            
+            # Default: routine = rank #2 of priced results
+            if not args.routine_model and len(priced_results) >= 2:
+                routine_id = priced_results[1][3]
+                print(f"  routine  (rank 2, default):  {routine_id}   ${priced_results[1][0]:.4f}/M")
+            
+            # Default: explore = cheapest *priced* model (priced_results[0] by definition)
+            if not args.explore_model and len(priced_results) >= 1:
+                explore_id = priced_results[0][3]
+                print(f"  explore  (rank 1, cheapest):  {explore_id}   ${priced_results[0][0]:.4f}/M")
+
+        # Explicit rank overrides (also use priced_results for consistency)
         if args.complex_model:
-            if 1 <= args.complex_model <= len(results):
-                complex_id = results[args.complex_model - 1][3]
-                print(f"  complex  (rank {args.complex_model}): {complex_id}")
+            if 1 <= args.complex_model <= len(priced_results):
+                complex_id = priced_results[args.complex_model - 1][3]
+                print(f"  complex  (rank {args.complex_model}):  {complex_id}   ${priced_results[args.complex_model - 1][0]:.4f}/M")
             else:
-                print(f"Error: --complex-model rank {args.complex_model} out of range (1–{len(results)}).", file=sys.stderr)
+                print(f"Error: --complex-model rank {args.complex_model} out of range (1–{len(priced_results)}).", file=sys.stderr)
                 designation_ok = False
 
         if args.routine_model:
-            if 1 <= args.routine_model <= len(results):
-                routine_id = results[args.routine_model - 1][3]
-                print(f"  routine  (rank {args.routine_model}): {routine_id}")
+            if 1 <= args.routine_model <= len(priced_results):
+                routine_id = priced_results[args.routine_model - 1][3]
+                print(f"  routine  (rank {args.routine_model}):  {routine_id}   ${priced_results[args.routine_model - 1][0]:.4f}/M")
             else:
-                print(f"Error: --routine-model rank {args.routine_model} out of range (1–{len(results)}).", file=sys.stderr)
+                print(f"Error: --routine-model rank {args.routine_model} out of range (1–{len(priced_results)}).", file=sys.stderr)
                 designation_ok = False
 
         if args.explore_model:
-            if 1 <= args.explore_model <= len(results):
-                explore_id = results[args.explore_model - 1][3]
-                print(f"  explore  (rank {args.explore_model}): {explore_id}")
+            if 1 <= args.explore_model <= len(priced_results):
+                explore_id = priced_results[args.explore_model - 1][3]
+                # Note: explore from priced_results is already guaranteed priced
+                print(f"  explore  (rank {args.explore_model}):  {explore_id}   ${priced_results[args.explore_model - 1][0]:.4f}/M")
             else:
-                print(f"Error: --explore-model rank {args.explore_model} out of range (1–{len(results)}).", file=sys.stderr)
+                print(f"Error: --explore-model rank {args.explore_model} out of range (1–{len(priced_results)}).", file=sys.stderr)
                 designation_ok = False
 
-        if args.save and designation_ok and complex_id and routine_id:
-            save_path = Path(args.save)
-            payload = {"complex": complex_id, "routine": routine_id}
+        # Save triggered by: --save + ranks (backward compat), --rank-select, or any explicit rank flag
+        should_save = (args.save and designation_ok and complex_id and routine_id) or (args.rank_select and designation_ok)
+        if should_save:
+            output_path = args.output or args.save or DEFAULT_SAVE_PATH
+            save_path = Path(output_path)
+            payload = {}
+            if complex_id:
+                payload["complex"] = complex_id
+            if routine_id:
+                payload["routine"] = routine_id
             if explore_id:
                 payload["explore"] = explore_id
             save_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-            print(f"\nSaved to {save_path}")
+            print(f"  Save status: saved to {save_path}")
+        else:
+            print(f"  Save status: nothing selected to save")
 
     # Regime-based selection from the five-mode framework (SPEC §9.1).
     # Makes --optimize-for change the *selected* models, not just display order.
@@ -1412,8 +1431,9 @@ def main() -> int:
     recs = selection_from_results(args.optimize_for, results, pricing, sub_agent_ratio)
     print_selection(args.optimize_for, recs)
 
-    # --auto-select --save writes the regime-based selection.
-    if args.auto_select and args.save:
+    # Save engine-select if triggered
+    if args.engine_select:
+        output_path = args.output or DEFAULT_SAVE_PATH
         payload = {
             role.value: recs[role].model_id
             for role in (ModelRole.COMPLEX, ModelRole.ROUTINE, ModelRole.EXPLORE)
@@ -1426,7 +1446,7 @@ def main() -> int:
         ]
         if missing:
             print(f"Warning: no model selected for: {', '.join(missing)}", file=sys.stderr)
-        save_path = Path(args.save)
+        save_path = Path(output_path)
         save_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(f"\nSaved to {save_path}")
 
