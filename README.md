@@ -7,11 +7,12 @@ selection, guardrails, and slash commands.
 
 | Channel | Best for | Guide |
 | ------- | -------- | ----- |
-| **Snap** | Ubuntu / snap-enabled Linux | [INSTALL_SNAP.md](INSTALL_SNAP.md) |
-| **tar.gz** | Any system, no snap, or custom location | [INSTALL_TARBALL.md](INSTALL_TARBALL.md) |
+| **tar.gz** | Primary: any system, no snap, or custom location | [INSTALL_TARBALL.md](INSTALL_TARBALL.md) |
+| **Snap** | Secondary; currently on ice | [INSTALL_SNAP.md](INSTALL_SNAP.md) |
 
-Both channels provide the same commands and features. Pick one, then follow the
-detailed guide. After installing, read the full workflow guide:
+The tar.gz channel is the primary distribution. Snap packaging is currently on
+ice; use tar.gz unless you already have a working snap install. After
+installing, read the full workflow guide:
 [`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md).
 
 ### Snap (quick)
@@ -25,7 +26,7 @@ vibe-toolkit.setup-vibe
 ### tar.gz (quick)
 
 ```bash
-VERSION=1.0.1
+VERSION=1.0.5
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
 mkdir -p ~/.local/opt/vibe-toolkit
