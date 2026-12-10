@@ -24,6 +24,19 @@ plugs:
     read:
       - /usr/bin
       - /bin
+  # The `home` interface does not cover hidden dirs (~/.local, ~/.config);
+  # grant explicit access so the toolkit can read the live opencode.db and
+  # read/write the opencode config. Requires manual connect after install:
+  #   sudo snap connect vibe-toolkit:opencode-data
+  #   sudo snap connect vibe-toolkit:opencode-config
+  opencode-data:
+    interface: personal-files
+    write:
+      - $HOME/.local/share/opencode
+  opencode-config:
+    interface: personal-files
+    write:
+      - $HOME/.config/opencode
 
 apps:
   setup-vibe:
@@ -34,6 +47,8 @@ apps:
       - home
       - network
       - system-bin
+      - opencode-data
+      - opencode-config
   
   recommend-models:
     command: bin/recommend-models.py
@@ -42,6 +57,8 @@ apps:
     plugs:
       - home
       - network
+      - opencode-data
+      - opencode-config
   
   guard-project:
     command: bin/guard-project.py
@@ -58,6 +75,7 @@ apps:
     plugs:
       - home
       - network
+      - opencode-data
   
   active-compute-time:
     command: bin/active_compute_time.py
@@ -65,6 +83,7 @@ apps:
       SNAP_REAL_HOME: $SNAP_REAL_HOME
     plugs:
       - home
+      - opencode-data
   
   zdrcompliant-model-search:
     command: bin/zdrcompliant-model-search.sh

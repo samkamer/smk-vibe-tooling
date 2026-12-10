@@ -21,6 +21,29 @@ snap install vibe-toolkit
 Snap namespaces every command under the snap name. Commands are run as
 `vibe-toolkit.<command>`.
 
+## One-time snap connections (strict confinement)
+
+Strict confinement cannot see hidden directories such as `~/.local` or
+`~/.config` through the `home` interface. To let the toolkit read the live
+OpenCode database and read/write the OpenCode config, connect the two
+`personal-files` plugs **once** after installing:
+
+```bash
+sudo snap connect vibe-toolkit:opencode-data
+sudo snap connect vibe-toolkit:opencode-config
+```
+
+- `opencode-data` grants access to `~/.local/share/opencode` (session DB).
+- `opencode-config` grants access to `~/.config/opencode` (global config).
+
+Connections persist across `snap refresh` and normal command runs. Re-run the
+two commands only after `snap remove vibe-toolkit` and a fresh install.
+
+Without the connections, `recommend-models` falls back to catalog-only pricing
+(it cannot read session history), and global setup cannot write
+`~/.config/opencode`. The [tar.gz install guide](INSTALL_TARBALL.md) avoids this
+step entirely because it runs under your own user permissions.
+
 ## Quick Start
 
 Always preview first, then apply:
@@ -106,7 +129,10 @@ separately.
 
 **Snap confinement / permission errors**
 - The snap uses strict confinement with `home`, `network`, and a read-only
-  `/usr/bin` plug. If you hit access errors on paths outside these, prefer the
+  `/usr/bin` plug. Hidden paths under `~/.local` and `~/.config` need the
+  one-time `personal-files` connections described in
+  [One-time snap connections](#one-time-snap-connections-strict-confinement).
+  For other paths outside these, prefer the
   [tar.gz install guide](INSTALL_TARBALL.md), which runs under your own user
   permissions.
 
