@@ -1,0 +1,103 @@
+name: CI
+
+'on':
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pytest (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.12']
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install test dependency
+        run: python -m pip install --upgrade pip pytest
+
+      - name: Run offline test suite
+        run: python -m pytest -q
+
+  static:
+    name: static checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install linter
+        run: python -m pip install --upgrade pip ruff
+
+      - name: Compile Python
+        run: python -m py_compile ./*.py
+
+      - name: Ruff critical rules
+        run: ruff check --select E9,F63,F7,F82 --output-format=github .
+
+      - name: Bash syntax
+        run: |
+          for script in ./*.sh; do
+            bash -n "$script"
+          done
+
+      - name: ShellCheck errors
+        run: shellcheck --severity=error ./*.sh
+
+      - name: Audit release version
+        run: python .github/scripts/check_release_version.py
+
+  package:
+    name: tarball build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build tarball
+        run: |
+          chmod +x scripts/build_release_tarball.sh
+          scripts/build_release_tarball.sh 0.0.0-ci dist
+
+      - name: Verify tarball contents
+        run: |
+          set -euo pipefail
+          test -s dist/vibe-toolkit-0.0.0-ci.tar.gz
+          test -s dist/vibe-toolkit-0.0.0-ci.tar.gz.sha256
+          tar tzf dist/vibe-toolkit-0.0.0-ci.tar.gz > dist/contents.txt
+          for path in \
+            tools/setup-vibe.sh \
+            tools/recommend-models.py \
+            tools/guard-project.py \
+            docs/INSTALL_TARBALL.md \
+            README.md; do
+            grep -qx "vibe-toolkit-0.0.0-ci/${path}" dist/contents.txt
+          done
+
+      - name: Verify checksum
+        run: ( cd dist && sha256sum -c vibe-toolkit-0.0.0-ci.tar.gz.sha256 )
