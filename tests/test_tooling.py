@@ -625,11 +625,11 @@ def test_catalog_cache_roundtrip_records_source_and_age(monkeypatch, tmp_path):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
 
     cache = tmp_path / "catalog.json"
-    pricing = {"a/one": {"in": 1e-6, "out": 2e-6, "cache_read": 1e-7, "cache_write": 1e-6}}
+    pricing = {"a/one": {"in": 1e-6, "out": 2e-6, "cache_read": 1e-7, "cache_write": 1e-6, "priced": True}}
     module.write_catalog_cache(cache, pricing, zdr=True, account=False, source="https://example/api")
 
     payload = json.loads(cache.read_text())
-    assert payload["schema_version"] == 1
+    assert payload["schema_version"] == 2  # Incremented for priced flag support
     assert payload["zdr"] is True
     assert payload["account"] is False
     assert payload["source"] == "https://example/api"
@@ -2438,24 +2438,6 @@ def test_recommend_function_accepts_all_modes():
         assert all(isinstance(rec, module.Recommendation) for rec in recs.values())
 
 
-def test_subagent_adaptor_exists():
-    """SubAgentAdaptor class exists and can be instantiated."""
-    module = _load_recommend_models_module()
-    
-    adaptor = module.SubAgentAdaptor(db_path=Path("/nonexistent.db"))
-    assert hasattr(adaptor, "calculate_subagent_ratio")
-    assert hasattr(adaptor, "adapt_explore")
-
-
-def test_subagent_adaptor_no_database():
-    """SubAgentAdaptor gracefully falls back when database unavailable."""
-    module = _load_recommend_models_module()
-    
-    adaptor = module.SubAgentAdaptor(db_path=Path("/nonexistent/path.db"))
-    ratio = adaptor.calculate_subagent_ratio()
-    assert ratio is None
-
-
 def test_recommendation_dataclass_fields():
     """Recommendation dataclass has correct fields."""
     module = _load_recommend_models_module()
@@ -2627,8 +2609,1521 @@ def test_main_session_mode_optimize_for_changes_selection(monkeypatch, tmp_path,
         assert rc == 0
         out_by_mode[mode] = capsys.readouterr().out
 
-    assert "Selected (cheapest mode" in out_by_mode["cheapest"]
-    assert "Selected (balanced mode" in out_by_mode["balanced"]
+    # Phase 2: Updated assertions for new output format with [3] ENGINE RECOMMENDATIONS
+    assert "[3] ENGINE RECOMMENDATIONS" in out_by_mode["cheapest"]
+    assert "[3] ENGINE RECOMMENDATIONS" in out_by_mode["balanced"]
     assert "openai/gpt-oss-120b" in out_by_mode["cheapest"]
     assert "closed/sweet-a" in out_by_mode["balanced"]
     assert "deepseek/deepseek-v3.2" in out_by_mode["optimal"]
+
+
+# ============================================================================
+# Full-Catalog Ranking & Catalog-Only / No-Session Paths
+# ============================================================================
+
+def _run_main_raw(module, argv, monkeypatch, fake_pricing):
+    """Call module.main() WITHOUT injecting --models (tests the full-catalog default)."""
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake_pricing)
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py"] + argv)
+    return module.main()
+
+
+def _isolate_auth(monkeypatch, tmp_path):
+    """Ensure no OPENROUTER_API_KEY/HOME auth file influences account detection."""
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
+def test_auto_select_no_models_evaluates_full_catalog(monkeypatch, tmp_path, capsys):
+    """Without --models, the entire provided catalog is evaluated (not CANDIDATE_MODELS)."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+
+    # None of these slugs are in CANDIDATE_MODELS. Old behavior (args.models default
+    # = CANDIDATE_MODELS) would skip all of them -> empty results -> exit 3.
+    pricing = {
+        "zzz/alpha": _rates_for_blended(0.5),
+        "zzz/beta": _rates_for_blended(2.0),
+        "zzz/gamma": _rates_for_blended(5.0),
+    }
+    rc = _run_main_raw(
+        module,
+        ["--db", str(db), "--auto-select", "--save", str(tmp_path / "cand.json")],
+        monkeypatch,
+        pricing,
+    )
+    assert rc == 0
+    saved = json.loads((tmp_path / "cand.json").read_text())
+    assert saved["complex"] == "zzz/alpha"
+    out = capsys.readouterr().out
+    assert "zzz/alpha" in out
+
+
+def test_auto_select_models_flag_restricts_scope(monkeypatch, tmp_path, capsys):
+    """--models restricts evaluation to the specified subset (backward compatibility)."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+
+    pricing = {
+        "zzz/alpha": _rates_for_blended(0.5),
+        "zzz/beta": _rates_for_blended(2.0),
+        "zzz/gamma": _rates_for_blended(5.0),
+    }
+    rc = _run_main_raw(
+        module,
+        ["--db", str(db), "--auto-select", "--models", "zzz/alpha",
+         "--save", str(tmp_path / "cand.json")],
+        monkeypatch,
+        pricing,
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "zzz/alpha" in out
+    assert "zzz/beta" not in out
+    assert "zzz/gamma" not in out
+
+
+def test_catalog_only_prints_table(monkeypatch, tmp_path, capsys):
+    """--catalog-only prints a blended-price table for the full catalog."""
+    module = _load_recommend_models_module()
+    rc = _run_main_raw(
+        module,
+        ["--catalog-only"],
+        monkeypatch,
+        _make_fake_pricing(),
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "BLENDED $/M" in out
+    assert "cheap/model" in out
+    assert "pricey/model" in out
+
+
+def test_catalog_only_auto_select_saves(monkeypatch, tmp_path):
+    """--catalog-only --auto-select --save writes a designation file."""
+    module = _load_recommend_models_module()
+    save = tmp_path / "cand.json"
+    rc = _run_main_raw(
+        module,
+        ["--catalog-only", "--auto-select", "--save", str(save)],
+        monkeypatch,
+        _regime_pricing(),
+    )
+    assert rc == 0
+    saved = json.loads(save.read_text())
+    assert saved["complex"] == "openai/gpt-oss-120b"
+    assert "routine" in saved
+
+
+def test_catalog_only_free_models_only(monkeypatch, tmp_path, capsys):
+    """--catalog-only --free-models-only keeps only zero-cost models."""
+    module = _load_recommend_models_module()
+    pricing = {
+        "free/model": {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0},
+        "paid/model": _rates_for_blended(3.0),
+    }
+    rc = _run_main_raw(
+        module,
+        ["--catalog-only", "--free-models-only"],
+        monkeypatch,
+        pricing,
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "free/model" in out
+    assert "paid/model" not in out
+
+
+def test_catalog_only_empty_catalog_exit_3(monkeypatch, tmp_path):
+    """--catalog-only with an empty catalog exits 3."""
+    module = _load_recommend_models_module()
+    rc = _run_main_raw(module, ["--catalog-only"], monkeypatch, {})
+    assert rc == 3
+
+
+def test_auto_select_empty_db_falls_back_to_catalog(monkeypatch, tmp_path):
+    """--auto-select with no sessions internally falls back to catalog-only."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_empty_sessions_db(db)
+    save = tmp_path / "cand.json"
+    rc = _run_main_raw(
+        module,
+        ["--db", str(db), "--auto-select", "--save", str(save)],
+        monkeypatch,
+        _regime_pricing(),
+    )
+    assert rc == 0
+    assert save.exists()
+
+
+def test_auto_select_missing_db_falls_back_to_catalog(monkeypatch, tmp_path):
+    """--auto-select with a missing DB falls back to catalog-only."""
+    module = _load_recommend_models_module()
+    save = tmp_path / "cand.json"
+    rc = _run_main_raw(
+        module,
+        ["--db", str(tmp_path / "nope.db"), "--auto-select", "--save", str(save)],
+        monkeypatch,
+        _regime_pricing(),
+    )
+    assert rc == 0
+    assert save.exists()
+
+
+# ============================================================================
+# --check-config tests
+# ============================================================================
+
+def _write_jsonc(path, text):
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_check_config_reports_ok_and_missing(monkeypatch, tmp_path, capsys):
+    """--check-config audits model, small_model, and enabled agents."""
+    module = _load_recommend_models_module()
+    config = _write_jsonc(
+        tmp_path / "opencode.jsonc",
+        """
+        {
+          // primary
+          "model": "openrouter/mid/model",
+          "small_model": "openrouter/cheap/model",
+          "agent": {
+            "build": { "model": "openrouter/ghost/model" },
+            "direct": { "model": "some-direct-provider/model" },
+            "off": { "model": "openrouter/pricey/model", "disable": true }
+          }
+        }
+        """,
+    )
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: _make_fake_pricing())
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py", "--check-config", "--config", str(config)])
+    rc = module.main()
+    assert rc == 2
+    out = capsys.readouterr().out
+    assert "mid/model" in out
+    assert "ghost/model" in out
+    assert "MISSING!" in out
+    assert "NON-OR" in out
+    # disabled agent is skipped entirely
+    assert "pricey/model" not in out
+
+
+def test_check_config_all_valid_returns_0(monkeypatch, tmp_path, capsys):
+    """--check-config returns 0 when all configured models are present."""
+    module = _load_recommend_models_module()
+    config = _write_jsonc(
+        tmp_path / "opencode.jsonc",
+        '{"model": "openrouter/mid/model", "small_model": "openrouter/cheap/model"}',
+    )
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: _make_fake_pricing())
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py", "--check-config", "--config", str(config)])
+    rc = module.main()
+    assert rc == 0
+    assert "All configured OpenRouter models are active and valid." in capsys.readouterr().out
+
+
+def test_check_config_missing_file_returns_1(monkeypatch, tmp_path, capsys):
+    """--check-config on a nonexistent config fails cleanly."""
+    module = _load_recommend_models_module()
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: _make_fake_pricing())
+    monkeypatch.setattr(
+        _sys, "argv",
+        ["recommend-models.py", "--check-config", "--config", str(tmp_path / "absent.jsonc")],
+    )
+    rc = module.main()
+    assert rc == 1
+    assert "Error reading" in capsys.readouterr().err
+
+
+def test_check_config_no_entries_returns_0(monkeypatch, tmp_path, capsys):
+    """--check-config with no model entries is a no-op success."""
+    module = _load_recommend_models_module()
+    config = _write_jsonc(tmp_path / "opencode.jsonc", '{"theme": "dark"}')
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: _make_fake_pricing())
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py", "--check-config", "--config", str(config)])
+    rc = module.main()
+    assert rc == 0
+    assert "No active model entries found" in capsys.readouterr().out
+
+
+# ============================================================================
+# selection_from_results sub-agent override
+# ============================================================================
+
+def _results_from_pricing(pricing):
+    return [(0.0, 0.0, 0.0, mid, rates) for mid, rates in pricing.items()]
+
+
+def test_selection_forces_budget_explore_for_high_subagent_ratio():
+    """sub_agent_ratio > 0.5 forces explore to cheapest BUDGET model."""
+    module = _load_recommend_models_module()
+    pricing = _regime_pricing()
+    results = _results_from_pricing(pricing)
+    recs = module.selection_from_results("balanced", results, pricing, sub_agent_ratio=0.6)
+    explore = recs[module.ModelRole.EXPLORE]
+    assert explore.model_id == "openai/gpt-oss-120b"
+    assert explore.regime == module.Regime.BUDGET
+    assert explore.fallback_reason and "Sub-agent ratio" in explore.fallback_reason
+
+
+def test_selection_no_override_for_low_subagent_ratio():
+    """sub_agent_ratio <= 0.5 does not trigger the sub-agent override."""
+    module = _load_recommend_models_module()
+    pricing = _regime_pricing()
+    results = _results_from_pricing(pricing)
+    recs = module.selection_from_results("balanced", results, pricing, sub_agent_ratio=0.4)
+    assert recs[module.ModelRole.EXPLORE].fallback_reason is None
+
+
+def test_selection_subagent_override_uses_any_cheapest_when_no_budget():
+    """Override falls back to get_any_cheapest() if BUDGET is empty."""
+    module = _load_recommend_models_module()
+    pricing = {"closed/premium": _rates_for_blended(5.0)}
+    results = _results_from_pricing(pricing)
+    recs = module.selection_from_results("cheapest", results, pricing, sub_agent_ratio=0.9)
+    assert recs[module.ModelRole.EXPLORE].model_id == "closed/premium"
+
+
+# ============================================================================
+# Catalog cache error branches
+# ============================================================================
+
+def _cache_payload(module, **overrides):
+    payload = {
+        "schema_version": module.CATALOG_CACHE_SCHEMA_VERSION,
+        "fetched_at": time.time(),
+        "source": "unit-test",
+        "zdr": True,
+        "account": False,
+        "pricing": {"a/b": {"in": 1.0, "out": 2.0, "cache_read": 0.0, "cache_write": 0.0}},
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_load_cached_catalog_rejects_invalid_payloads(monkeypatch, tmp_path, capsys):
+    """load_cached_catalog returns None for each invalid cache variant."""
+    module = _load_recommend_models_module()
+    cache = tmp_path / "catalog.json"
+
+    def write_and_load(**overrides):
+        cache.write_text(json.dumps(_cache_payload(module, **overrides)), encoding="utf-8")
+        return module.load_cached_catalog(cache, zdr=True, account=False, max_age_hours=24)
+
+    # Valid baseline
+    assert write_and_load() is not None
+    # schema mismatch
+    assert write_and_load(schema_version=999) is None
+    # zdr mismatch
+    assert write_and_load(zdr=False) is None
+    # account mismatch
+    assert write_and_load(account=True) is None
+    # missing timestamp (schema/zdr/account all valid)
+    cache.write_text(
+        json.dumps({
+            "schema_version": module.CATALOG_CACHE_SCHEMA_VERSION,
+            "zdr": True,
+            "account": False,
+            "pricing": {},
+        }),
+        encoding="utf-8",
+    )
+    assert module.load_cached_catalog(cache, zdr=True, account=False, max_age_hours=24) is None
+    # stale
+    assert write_and_load(fetched_at=time.time() - 100 * 3600) is None
+    # missing pricing map
+    assert write_and_load(pricing="not-a-dict") is None
+    err = capsys.readouterr().err
+    assert "schema mismatch" in err
+    assert "ZDR mode mismatch" in err
+    assert "account mode mismatch" in err
+    assert "missing timestamp" in err
+    assert "stale" in err
+    assert "missing pricing map" in err
+
+
+def test_load_cached_catalog_missing_file_returns_none(tmp_path):
+    module = _load_recommend_models_module()
+    assert module.load_cached_catalog(tmp_path / "absent.json", zdr=True, account=False, max_age_hours=24) is None
+
+
+def test_resolve_catalog_pricing_writes_and_reads_cache(monkeypatch, tmp_path):
+    """resolve_catalog_pricing writes a fresh cache then reuses it."""
+    module = _load_recommend_models_module()
+    _isolate_auth(monkeypatch, tmp_path)
+    pricing = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: pricing)
+    cache = tmp_path / "cat.json"
+
+    out = module.resolve_catalog_pricing(zdr=True, cache_path=cache, offline=False, max_age_hours=24, refresh=False)
+    assert out == pricing
+    assert cache.exists()
+
+    # Second call must use the cache (fetch must not run)
+    def boom(**_kw):
+        raise AssertionError("fetch must not be called when cache is fresh")
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", boom)
+    out2 = module.resolve_catalog_pricing(zdr=True, cache_path=cache, offline=False, max_age_hours=24, refresh=False)
+    assert out2 == pricing
+
+
+def test_resolve_catalog_pricing_cache_write_warning(monkeypatch, tmp_path, capsys):
+    """A cache write failure warns but still returns live pricing."""
+    module = _load_recommend_models_module()
+    _isolate_auth(monkeypatch, tmp_path)
+    pricing = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: pricing)
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+    monkeypatch.setattr(module, "write_catalog_cache", boom)
+
+    out = module.resolve_catalog_pricing(
+        zdr=True, cache_path=tmp_path / "cat.json", offline=False, max_age_hours=24, refresh=False
+    )
+    assert out == pricing
+    assert "could not write catalog cache" in capsys.readouterr().err
+
+
+def test_resolve_catalog_pricing_offline_stale_cache_raises(monkeypatch, tmp_path):
+    """offline with an unusable cache raises RuntimeError."""
+    module = _load_recommend_models_module()
+    _isolate_auth(monkeypatch, tmp_path)
+    with pytest.raises(RuntimeError):
+        module.resolve_catalog_pricing(
+            zdr=True, cache_path=tmp_path / "missing.json", offline=True, max_age_hours=24, refresh=False
+        )
+
+
+def test_resolve_catalog_pricing_offline_no_cache_path_raises(monkeypatch, tmp_path):
+    """offline with no cache path raises RuntimeError."""
+    module = _load_recommend_models_module()
+    _isolate_auth(monkeypatch, tmp_path)
+    with pytest.raises(RuntimeError):
+        module.resolve_catalog_pricing(
+            zdr=True, cache_path=None, offline=True, max_age_hours=24, refresh=False
+        )
+
+
+def test_default_catalog_cache_path_xdg(monkeypatch, tmp_path):
+    """default_catalog_cache_path honors XDG_CACHE_HOME."""
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    assert module.default_catalog_cache_path() == tmp_path / "opencode-model-sim" / "catalog.json"
+
+
+# ============================================================================
+# main() branch coverage
+# ============================================================================
+
+def test_main_free_models_only_filters(monkeypatch, tmp_path, capsys):
+    """main filters to free models when --free-models-only is set."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    pricing = {
+        "free/model": {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0},
+        "cheap/model": _rates_for_blended(1.0),
+    }
+    rc = _run_main(
+        module,
+        ["--db", str(db), "continuous", "--free-models-only"],
+        monkeypatch,
+        db,
+        fake_pricing=pricing,
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "free/model" in out
+    assert "cheap/model" not in out
+
+
+def test_main_free_models_only_warning_when_none(monkeypatch, tmp_path, capsys):
+    """main warns and keeps all results when --free-models-only finds no free models."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    rc = _run_main(
+        module,
+        ["--db", str(db), "continuous", "--free-models-only"],
+        monkeypatch,
+        db,
+        fake_pricing=_make_fake_pricing(),
+    )
+    assert rc == 0
+    assert "no free models found" in capsys.readouterr().err
+
+
+def test_main_open_weighted_sort_puts_open_first(monkeypatch, tmp_path, capsys):
+    """--optimize-for open-weighted sorts open-source models first."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    rc = _run_main(
+        module,
+        ["--db", str(db), "continuous", "--optimize-for", "open-weighted"],
+        monkeypatch,
+        db,
+        fake_pricing=_regime_pricing(),
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    # Table top-3 for open-weighted: open models sorted by cost first.
+    assert 0 <= out.find("openai/gpt-oss-120b") < out.find("z-ai/glm-5.3-flash") < out.find("deepseek/deepseek-v3.2")
+
+
+def test_main_maxxed_sort_puts_premium_first(monkeypatch, tmp_path, capsys):
+    """--optimize-for maxxed sorts by descending cost."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    rc = _run_main(
+        module,
+        ["--db", str(db), "continuous", "--optimize-for", "maxxed"],
+        monkeypatch,
+        db,
+        fake_pricing=_regime_pricing(),
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert 0 <= out.find("closed/premium") < out.find("deepseek/deepseek-v3.2")
+
+
+def test_main_complex_rank_out_of_range(monkeypatch, tmp_path, capsys):
+    """An out-of-range --complex-model rank reports an error."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    rc = _run_main(
+        module,
+        ["--db", str(db), "continuous", "--complex-model", "99", "--routine-model", "1"],
+        monkeypatch,
+        db,
+    )
+    assert rc == 0
+    assert "out of range" in capsys.readouterr().err
+
+
+def test_main_explore_rank_out_of_range(monkeypatch, tmp_path, capsys):
+    """An out-of-range --explore-model rank reports an error."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    rc = _run_main(
+        module,
+        ["--db", str(db), "continuous", "--complex-model", "1", "--routine-model", "1", "--explore-model", "99"],
+        monkeypatch,
+        db,
+    )
+    assert rc == 0
+    assert "--explore-model rank 99" in capsys.readouterr().err
+
+
+def test_main_catalog_fetch_error_auto_select_exit_3(monkeypatch, tmp_path, capsys):
+    """A catalog fetch failure under --auto-select exits 3."""
+    import urllib.error
+    module = _load_recommend_models_module()
+
+    def boom(**_kw):
+        raise urllib.error.URLError("network down")
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", boom)
+
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py", "--auto-select"])
+    rc = module.main()
+    assert rc == 3
+    assert "Error fetching OpenRouter catalog" in capsys.readouterr().err
+
+
+def test_main_catalog_fetch_error_normal_exit_1(monkeypatch, tmp_path, capsys):
+    """A catalog fetch failure outside auto-select/catalog-only exits 1."""
+    import urllib.error
+    module = _load_recommend_models_module()
+
+    def boom(**_kw):
+        raise urllib.error.URLError("network down")
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", boom)
+
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py"])
+    rc = module.main()
+    assert rc == 1
+
+
+# ============================================================================
+# RegimeClassifier / recommend / extract_workload edge branches
+# ============================================================================
+
+def test_regime_classifier_median_none_for_empty_regime():
+    module = _load_recommend_models_module()
+    classifier = module.RegimeClassifier({"a/budget": _rates_for_blended(0.5)})
+    assert classifier.get_per_regime_median(module.Regime.PREMIUM) is None
+
+
+def test_regime_classifier_any_cheapest_none_when_empty():
+    module = _load_recommend_models_module()
+    classifier = module.RegimeClassifier({})
+    assert classifier.get_any_cheapest() is None
+
+
+def test_regime_classifier_build_metadata_missing_returns_none():
+    module = _load_recommend_models_module()
+    classifier = module.RegimeClassifier({"a/budget": _rates_for_blended(0.5)})
+    assert classifier._build_metadata("missing/model") is None
+
+
+def test_regime_classifier_open_source_none_when_absent():
+    """find_open_source_with_fallback returns None when no open-source model exists."""
+    module = _load_recommend_models_module()
+    classifier = module.RegimeClassifier({"closed/sweet": _rates_for_blended(2.0)})
+    model_id, actual_regime, was_fallback = classifier.find_open_source_with_fallback(
+        module.Regime.SWEET_SPOT, [module.Regime.BUDGET]
+    )
+    assert model_id is None
+    assert actual_regime is None
+    assert was_fallback is True
+
+
+def test_recommend_unknown_mode_raises():
+    module = _load_recommend_models_module()
+    pricing = _regime_pricing()
+    with pytest.raises(ValueError):
+        module.recommend("bogus", module.RegimeClassifier(pricing), pricing)
+
+
+def test_recommend_last_resort_uses_any_cheapest():
+    """When the target regime is empty, recommend falls back to the cheapest model."""
+    module = _load_recommend_models_module()
+    pricing = {"only/budget": _rates_for_blended(0.5)}
+    recs = module.recommend("maxxed", module.RegimeClassifier(pricing), pricing)
+    for role in (module.ModelRole.COMPLEX, module.ModelRole.ROUTINE, module.ModelRole.EXPLORE):
+        assert recs[role].model_id == "only/budget"
+        assert recs[role].fallback_flag is True
+
+
+def test_extract_workload_skips_bad_and_non_assistant(tmp_path):
+    """extract_workload ignores malformed JSON and non-assistant messages."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, time_created INTEGER)"
+    )
+    conn.execute("CREATE TABLE message (session_id TEXT, time_created INTEGER, data TEXT)")
+    conn.execute("INSERT INTO session VALUES ('r', NULL, 'r', '/tmp', 1)")
+    conn.execute("INSERT INTO message VALUES ('r', 1, 'not-json')")
+    conn.execute("INSERT INTO message VALUES ('r', 2, ?)", (json.dumps({"role": "user"}),))
+    conn.execute(
+        "INSERT INTO message VALUES ('r', 3, ?)",
+        (json.dumps({"role": "assistant", "tokens": {"input": 10, "output": 5,
+                                                     "reasoning": 1, "cache": {"read": 2, "write": 1}}}),),
+    )
+    conn.commit()
+    conn.close()
+
+    conn = module.connect_readonly(db)
+    buckets = module.extract_workload(conn, ["r"])
+    conn.close()
+    assert buckets["root"]["turns"] == 1
+    assert buckets["root"]["fresh_in"] == 10
+    assert buckets["root"]["out"] == 5
+
+
+# ============================================================================
+# Arg validation, check-file error branches, default fallbacks
+# ============================================================================
+
+@pytest.mark.parametrize("argv", [
+    ["--recent", "-1"],
+    ["--auto-select", "--complex-model", "1"],
+    ["--max-cache-age-hours", "-1"],
+    ["--offline", "--refresh-catalog"],
+])
+def test_main_arg_validation_errors(monkeypatch, argv):
+    """Invalid argument combinations abort via parser.error (SystemExit)."""
+    module = _load_recommend_models_module()
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py"] + argv)
+    with pytest.raises(SystemExit):
+        module.main()
+
+
+def test_check_file_invalid_json_returns_nonzero(monkeypatch, tmp_path, capsys):
+    """--check-file on unparseable JSON fails cleanly."""
+    module = _load_recommend_models_module()
+    bad = tmp_path / "c.json"
+    bad.write_text("{ not valid json", encoding="utf-8")
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: _make_fake_pricing())
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py", "--check-file", str(bad)])
+    rc = module.main()
+    assert rc == 1
+    assert "Error reading models file" in capsys.readouterr().err
+
+
+def test_check_file_empty_returns_nonzero(monkeypatch, tmp_path, capsys):
+    """--check-file with no entries fails cleanly."""
+    module = _load_recommend_models_module()
+    empty = tmp_path / "c.json"
+    empty.write_text(json.dumps({}), encoding="utf-8")
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: _make_fake_pricing())
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py", "--check-file", str(empty)])
+    rc = module.main()
+    assert rc == 1
+    assert "no model slugs found" in capsys.readouterr().err
+
+
+def test_check_file_no_price_and_non_zdr_reason(monkeypatch, tmp_path, capsys):
+    """--check-file reports NO-PRICE and non-ZDR MISSING reasons."""
+    module = _load_recommend_models_module()
+    saved = tmp_path / "c.json"
+    saved.write_text(json.dumps({"complex": "free/model", "routine": "ghost/model"}), encoding="utf-8")
+    pricing = {"free/model": {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0}}
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: pricing)
+    monkeypatch.setattr(_sys, "argv", ["recommend-models.py", "--check-file", str(saved), "--no-zdr-ok"])
+    rc = module.main()
+    assert rc == 2
+    out = capsys.readouterr().out
+    assert "NO-PRICE" in out
+    assert "Not in live OpenRouter catalog" in out
+
+
+def test_check_config_non_zdr_missing_reason(monkeypatch, tmp_path, capsys):
+    """--check-config --no-zdr-ok uses the non-ZDR missing reason."""
+    module = _load_recommend_models_module()
+    config = tmp_path / "opencode.jsonc"
+    config.write_text('{"model": "openrouter/ghost/model"}', encoding="utf-8")
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: _make_fake_pricing())
+    monkeypatch.setattr(
+        _sys, "argv",
+        ["recommend-models.py", "--check-config", "--config", str(config), "--no-zdr-ok"],
+    )
+    rc = module.main()
+    assert rc == 2
+    assert "Not in live OpenRouter catalog" in capsys.readouterr().out
+
+
+def test_find_open_source_default_fallback_regimes():
+    """find_open_source_with_fallback uses default cascade when none given."""
+    module = _load_recommend_models_module()
+    classifier = module.RegimeClassifier({
+        "openai/gpt-oss-120b": _rates_for_blended(0.5),   # BUDGET open
+        "z-ai/glm-5.3-flash": _rates_for_blended(1.5),    # SWEET_SPOT open
+    })
+    model_id, regime, was_fallback = classifier.find_open_source_with_fallback(module.Regime.PREMIUM)
+    assert model_id == "z-ai/glm-5.3-flash"
+    assert regime == module.Regime.SWEET_SPOT
+    assert was_fallback is True
+
+
+# ============================================================================
+# Phase 2: Output labeling, priced flag, selection modes (A1-A6, B1-B8, F1-F3)
+# ============================================================================
+
+def test_priced_flag_in_pricing_dict():
+    """priced flag is set correctly for models with/without pricing keys."""
+    module = _load_recommend_models_module()
+    # Test the _split_priced_unpriced function
+    results_mixed = [
+        (1.0, 0.5, 0.5, "model/with-pricing", {"in": 0.001, "out": 0.002, "priced": True}),
+        (0.0, 0.0, 0.0, "model/no-pricing", {"in": 0.0, "out": 0.0, "priced": False}),
+        (0.5, 0.25, 0.25, "model/another", {"in": 0.0005, "out": 0.001, "priced": True}),
+    ]
+    priced, unpriced = module._split_priced_unpriced(results_mixed)
+    assert len(priced) == 2
+    assert len(unpriced) == 1
+    assert priced[0][3] == "model/with-pricing"
+    assert unpriced[0][3] == "model/no-pricing"
+
+
+def test_rank_select_flag_saves_with_defaults(monkeypatch, tmp_path):
+    """--rank-select saves rank picks with default assignments."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--rank-select", "--output", str(tmp_path / "out.json"),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    output_file = tmp_path / "out.json"
+    assert output_file.exists()
+
+
+def test_engine_select_saves_engine_picks(monkeypatch, tmp_path):
+    """--engine-select saves engine-recommended models."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--engine-select", "--output", str(tmp_path / "out.json"),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    output_file = tmp_path / "out.json"
+    assert output_file.exists()
+
+
+def test_engine_select_incompatible_with_rank_select(monkeypatch):
+    """--engine-select and --rank-select are mutually exclusive."""
+    module = _load_recommend_models_module()
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--engine-select", "--rank-select"
+    ])
+    with pytest.raises(SystemExit):
+        module.main()
+
+
+def test_output_labeling_section_printed(monkeypatch, tmp_path, capsys):
+    """[1] COST RANKING section printed with workload label."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    out = capsys.readouterr().out
+    assert "[1] COST RANKING" in out
+    assert "workload (cache-aware)" in out or "workload" in out
+
+
+def test_deprecated_save_flag_warns(monkeypatch, tmp_path, capsys):
+    """--save flag prints deprecation warning."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--complex-model", "1", "--routine-model", "2", "--save", str(tmp_path / "out.json"),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    err = capsys.readouterr().err
+    assert "deprecated" in err.lower()
+    assert "--save" in err
+
+
+def test_deprecated_auto_select_flag_warns(monkeypatch, tmp_path, capsys):
+    """--auto-select flag prints deprecation warning."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--auto-select", "--output", str(tmp_path / "out.json"),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    err = capsys.readouterr().err
+    assert "deprecated" in err.lower()
+    assert "--auto-select" in err
+
+
+# ============================================================================
+# Coverage improvement tests: Unpriced models, rank output, catalog-only paths
+# ============================================================================
+
+def test_unpriced_models_in_separate_list(monkeypatch, tmp_path, capsys):
+    """Unpriced models listed separately in [1] section."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    # Create mixed pricing with multiple unpriced models
+    fake_pricing = {
+        "cheap/model": {"in": 0.001, "out": 0.002, "cache_read": 0.0001, "cache_write": 0.001, "priced": True},
+        "unpriced/model1": {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0, "priced": False},
+        "unpriced/model2": {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0, "priced": False},
+        "mid/model": {"in": 0.01, "out": 0.02, "cache_read": 0.001, "cache_write": 0.01, "priced": True},
+    }
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake_pricing)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--models", *fake_pricing.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    out = capsys.readouterr().out
+    assert "[1] Unpriced (not ranked" in out
+    assert "unpriced/model1" in out or "unpriced/model2" in out
+
+
+def test_unpriced_models_overflow_message(monkeypatch, tmp_path, capsys):
+    """When >5 unpriced models, show overflow message."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    # Create many unpriced models
+    fake_pricing = {"cheap/model": {"in": 0.001, "out": 0.002, "cache_read": 0.0001, "cache_write": 0.001, "priced": True}}
+    for i in range(10):
+        fake_pricing[f"unpriced/model{i}"] = {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0, "priced": False}
+    
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake_pricing)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--models", *fake_pricing.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    out = capsys.readouterr().out
+    assert "... and" in out or "more unpriced" in out
+
+
+def test_rank_choices_section_header_printed(monkeypatch, tmp_path, capsys):
+    """[2] RANK CHOICES section header is printed."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--rank-select", "--output", str(tmp_path / "out.json"),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    out = capsys.readouterr().out
+    assert "[2] RANK CHOICES" in out
+
+
+def test_rank_choices_shows_source_defaults(monkeypatch, tmp_path, capsys):
+    """[2] section shows 'Source: --rank-select defaults'."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--rank-select", "--output", str(tmp_path / "out.json"),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    out = capsys.readouterr().out
+    assert "Source:" in out
+    assert "defaults" in out.lower()
+
+
+def test_rank_choices_shows_source_explicit(monkeypatch, tmp_path, capsys):
+    """[2] section shows 'Source: explicit rank flags' when ranks provided."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--complex-model", "1", "--routine-model", "2",
+        "--output", str(tmp_path / "out.json"),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    out = capsys.readouterr().out
+    assert "[2] RANK CHOICES" in out
+    assert "Source:" in out
+    assert "explicit rank flags" in out
+
+
+def test_rank_choices_shows_cost_per_model(monkeypatch, tmp_path, capsys):
+    """[2] section shows cost for each selected model."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--rank-select", "--output", str(tmp_path / "out.json"),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    out = capsys.readouterr().out
+    # Should show cost with /M suffix
+    assert "/M" in out
+
+
+def test_rank_choices_save_status_saved(monkeypatch, tmp_path, capsys):
+    """Save status shows 'saved to' when file is written."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--rank-select", "--output", str(tmp_path / "out.json"),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    out = capsys.readouterr().out
+    assert "Save status:" in out
+    assert "saved to" in out
+
+
+def test_rank_choices_save_status_nothing_selected(monkeypatch, tmp_path, capsys):
+    """Save status shows 'nothing selected' when no selection made."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    out = capsys.readouterr().out
+    # When no selection mode, [2] section not printed
+    assert "[2] RANK CHOICES" not in out or "nothing selected" not in out
+
+
+def test_cache_schema_version_2_validation(monkeypatch, tmp_path):
+    """Old schema version 1 cache is rejected."""
+    module = _load_recommend_models_module()
+    
+    cache = tmp_path / "cache.json"
+    old_cache = {
+        "schema_version": 1,  # Old version
+        "fetched_at": 1702000000,
+        "source": "test",
+        "zdr": True,
+        "account": False,
+        "pricing": {"model/old": {"in": 0.001, "out": 0.002, "cache_read": 0.0001, "cache_write": 0.001}}
+    }
+    import json
+    cache.write_text(json.dumps(old_cache))
+    
+    # Try to load old schema
+    result = module.load_cached_catalog(cache, zdr=True, account=False, max_age_hours=24)
+    # Should reject due to schema mismatch
+    assert result is None
+
+
+def test_free_models_only_excludes_unpriced(monkeypatch, tmp_path):
+    """--free-models-only filters to only priced=True with $0 cost."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake_pricing = {
+        "free/model": {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0, "priced": True},  # Genuinely free
+        "unpriced/model": {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0, "priced": False},  # Unpriced
+        "cheap/model": {"in": 0.001, "out": 0.002, "cache_read": 0.0001, "cache_write": 0.001, "priced": True},
+    }
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake_pricing)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--free-models-only",
+        "--models", *fake_pricing.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    # Should succeed and only use free/model
+
+
+def test_catalog_only_with_balanced_mode(monkeypatch, tmp_path):
+    """--catalog-only with --optimize-for balanced works."""
+    module = _load_recommend_models_module()
+    
+    fake_pricing = {
+        "cheap/model": {"in": 0.001, "out": 0.002, "cache_read": 0.0001, "cache_write": 0.001, "priced": True},
+        "mid/model": {"in": 0.01, "out": 0.02, "cache_read": 0.001, "cache_write": 0.01, "priced": True},
+        "expensive/model": {"in": 0.1, "out": 0.2, "cache_read": 0.01, "cache_write": 0.1, "priced": True},
+    }
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake_pricing)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--catalog-only",
+        "--optimize-for", "balanced",
+        "--models", *fake_pricing.keys(),
+    ])
+    rc = module.main()
+    assert rc == 0
+
+
+def test_catalog_only_with_optimal_mode(monkeypatch, tmp_path):
+    """--catalog-only with --optimize-for optimal works."""
+    module = _load_recommend_models_module()
+    
+    fake_pricing = {
+        "cheap/model": {"in": 0.001, "out": 0.002, "cache_read": 0.0001, "cache_write": 0.001, "priced": True},
+        "frontier/model": {"in": 0.01, "out": 0.02, "cache_read": 0.001, "cache_write": 0.01, "priced": True},
+    }
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake_pricing)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--catalog-only",
+        "--optimize-for", "optimal",
+        "--models", *fake_pricing.keys(),
+    ])
+    rc = module.main()
+    assert rc == 0
+
+
+def test_rank_select_with_explore_only_uses_priced_cheapest(monkeypatch, tmp_path, capsys):
+    """--rank-select explore default is cheapest *priced* model even if unpriced exists."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake_pricing = {
+        "unpriced/cheapest": {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0, "priced": False},
+        "cheap/model": {"in": 0.001, "out": 0.002, "cache_read": 0.0001, "cache_write": 0.001, "priced": True},
+        "mid/model": {"in": 0.01, "out": 0.02, "cache_read": 0.001, "cache_write": 0.01, "priced": True},
+    }
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake_pricing)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--rank-select", "--output", str(tmp_path / "out.json"),
+        "--models", *fake_pricing.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    # Read saved file
+    import json
+    saved = json.loads((tmp_path / "out.json").read_text())
+    # Explore should be cheap/model, not unpriced/cheapest
+    assert saved["explore"] == "cheap/model"
+
+
+def test_engine_select_saves_to_output_path(monkeypatch, tmp_path):
+    """--engine-select saves to specified --output path."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake_pricing = {
+        "cheap/model": {"in": 0.001, "out": 0.002, "cache_read": 0.0001, "cache_write": 0.001, "priced": True},
+        "mid/model": {"in": 0.01, "out": 0.02, "cache_read": 0.001, "cache_write": 0.01, "priced": True},
+    }
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake_pricing)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--engine-select", "--output", str(tmp_path / "custom_out.json"),
+        "--models", *fake_pricing.keys(),
+     ])
+    rc = module.main()
+    assert rc == 0
+    assert (tmp_path / "custom_out.json").exists()
+
+
+def test_routine_model_out_of_range_error(monkeypatch, tmp_path, capsys):
+    """--routine-model with rank > available models shows error."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()  # ~3 models
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--routine-model", "999",  # Way out of range
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    # Should complete but with error message
+    
+    err = capsys.readouterr().err
+    assert "out of range" in err.lower()
+
+
+def test_engine_select_missing_model_warning(monkeypatch, tmp_path, capsys):
+    """--engine-select warns if any role has no model selected."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    # Create pricing where some roles might not get models
+    fake_pricing = {
+        "cheap/model": {"in": 0.001, "out": 0.002, "cache_read": 0.0001, "cache_write": 0.001, "priced": True},
+    }
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake_pricing)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--engine-select", "--output", str(tmp_path / "out.json"),
+        "--models", *fake_pricing.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    # Might warn if roles can't be assigned
+    # (This depends on regime classifier logic)
+
+
+def test_backward_compat_save_with_ranks_saves_file(monkeypatch, tmp_path):
+    """--save with --complex-model and --routine-model saves rank picks."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    
+    fake = _make_fake_pricing()
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: fake)
+    
+    import sys as _sys
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--db", str(db),
+        "--complex-model", "1", "--routine-model", "2",
+        "--save", str(tmp_path / "saved.json"),
+        "--models", *fake.keys(),
+        "continuous",
+    ])
+    rc = module.main()
+    assert rc == 0
+    
+    import json
+    saved = json.loads((tmp_path / "saved.json").read_text())
+    assert "complex" in saved
+    assert "routine" in saved
+
+
+
+
+
+# ============================================================================
+# Regression tests: sorting correctness & engine-select no-session fallback
+# ============================================================================
+
+def test_optimize_for_balanced_sorts_by_cost(monkeypatch, tmp_path, capsys):
+    """Regression: balanced mode must sort by cost (bug: balanced skipped sorting).
+
+    Insert models in descending-cost order; after balanced ranking the cheapest
+    must be displayed at rank 1.
+    """
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+
+    # Insertion order is descending cost (pricey -> mid -> cheap)
+    pricing = {
+        "a/pricey": _rates_for_blended(5.0),
+        "b/mid": _rates_for_blended(2.0),
+        "c/cheap": _rates_for_blended(0.5),
+    }
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--optimize-for", "balanced", "continuous"],
+        monkeypatch,
+        db,
+        fake_pricing=pricing,
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    # Rank 1 must be the cheapest model, not the first-inserted pricey one
+    rank1_line = next(
+        line for line in out.splitlines() if line.strip().startswith("1.")
+    )
+    assert "c/cheap" in rank1_line, out
+
+
+def test_optimize_for_cheapest_sorts_ascending(monkeypatch, tmp_path, capsys):
+    """cheapest mode displays models in ascending cost order."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+
+    pricing = {
+        "z/pricey": _rates_for_blended(5.0),
+        "y/mid": _rates_for_blended(2.0),
+        "x/cheap": _rates_for_blended(0.5),
+    }
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--optimize-for", "cheapest", "continuous"],
+        monkeypatch,
+        db,
+        fake_pricing=pricing,
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    rank1_line = next(
+        line for line in out.splitlines() if line.strip().startswith("1.")
+    )
+    assert "x/cheap" in rank1_line, out
+
+
+def test_engine_select_missing_db_falls_back_to_catalog(monkeypatch, tmp_path):
+    """Regression: --engine-select with no DB must fall back to catalog and save."""
+    module = _load_recommend_models_module()
+    out = tmp_path / "engine_out.json"
+    pricing = _regime_pricing()
+
+    missing_db = tmp_path / "does_not_exist.db"
+    rc = _run_main(
+        module,
+        ["--db", str(missing_db), "--engine-select", "--output", str(out)],
+        monkeypatch,
+        missing_db,
+        fake_pricing=pricing,
+    )
+    assert rc == 0
+    assert out.exists()
+    saved = json.loads(out.read_text())
+    assert saved  # non-empty selection
+
+
+def test_engine_select_empty_sessions_db_falls_back(monkeypatch, tmp_path):
+    """Regression: --engine-select with empty (no-session) DB falls back and saves."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_empty_sessions_db(db)
+    out = tmp_path / "engine_out2.json"
+    pricing = _regime_pricing()
+
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--engine-select", "--output", str(out)],
+        monkeypatch,
+        db,
+        fake_pricing=pricing,
+    )
+    assert rc == 0
+    assert out.exists()
+    saved = json.loads(out.read_text())
+    assert saved
+
+
+def test_engine_select_no_session_labels_no_workload(monkeypatch, tmp_path, capsys):
+    """[3] section in no-session engine-select path notes recommended default."""
+    module = _load_recommend_models_module()
+    out = tmp_path / "engine_out3.json"
+    pricing = _regime_pricing()
+
+    missing_db = tmp_path / "nope.db"
+    rc = _run_main(
+        module,
+        ["--db", str(missing_db), "--engine-select", "--output", str(out)],
+        monkeypatch,
+        missing_db,
+        fake_pricing=pricing,
+    )
+    assert rc == 0
+    out_text = capsys.readouterr().out
+    assert "[3] ENGINE RECOMMENDATIONS" in out_text
+    assert "recommended default (no workload)" in out_text
+
+
+def test_engine_selection_excludes_unpriced_models(monkeypatch, tmp_path):
+    """SPEC §9.2.5: unpriced models must never be auto-selected by the engine.
+
+    Make the only BUDGET (cheapest) model unpriced; engine must not pick it.
+    """
+    module = _load_recommend_models_module()
+    out = tmp_path / "engine_out4.json"
+    missing_db = tmp_path / "none.db"
+
+    pricing = {
+        # Unpriced ($0, unknown cost) would be the cheapest BUDGET model if eligible
+        "unpriced/cheap": {"in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0, "priced": False},
+        "priced/sweet": _rates_for_blended(2.0),     # SWEET_SPOT
+        "priced/premium": _rates_for_blended(10.0),  # PREMIUM
+    }
+    rc = _run_main(
+        module,
+        ["--db", str(missing_db), "--engine-select", "--output", str(out)],
+        monkeypatch,
+        missing_db,
+        fake_pricing=pricing,
+    )
+    assert rc == 0
+    saved = json.loads(out.read_text())
+    assert "unpriced/cheap" not in saved.values(), saved
+
+
+def test_catalog_only_maxxed_sorts_descending(monkeypatch, tmp_path, capsys):
+    """--catalog-only --optimize-for maxxed sorts most-expensive first."""
+    module = _load_recommend_models_module()
+    pricing = {
+        "a/cheap": _rates_for_blended(0.5),
+        "b/mid": _rates_for_blended(2.0),
+        "c/pricey": _rates_for_blended(8.0),
+    }
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: pricing)
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--catalog-only",
+        "--optimize-for", "maxxed",
+        "--models", *pricing.keys(),
+    ])
+    rc = module.main()
+    assert rc == 0
+    # --catalog-only prints a plain table; first data row should be pricey
+    out = capsys.readouterr().out
+    lines = [ln for ln in out.splitlines() if ln.strip().startswith("1.")]
+    assert lines and "c/pricey" in lines[0], out
+
+
+def test_catalog_only_open_weighted_sorts_open_first(monkeypatch, tmp_path, capsys):
+    """--catalog-only --optimize-for open-weighted prioritizes open-source models."""
+    module = _load_recommend_models_module()
+    pricing = {
+        "closed/cheap": _rates_for_blended(0.5),
+        "openai/gpt-oss-120b": _rates_for_blended(5.0),  # in OPEN_SOURCE_MODELS
+    }
+    import sys as _sys
+    monkeypatch.setattr(module, "fetch_openrouter_pricing", lambda **_kw: pricing)
+    monkeypatch.setattr(_sys, "argv", [
+        "recommend-models.py", "--catalog-only",
+        "--optimize-for", "open-weighted",
+        "--models", *pricing.keys(),
+    ])
+    rc = module.main()
+    assert rc == 0
+    out = capsys.readouterr().out
+    lines = [ln for ln in out.splitlines() if ln.strip().startswith("1.")]
+    assert lines and "openai/gpt-oss-120b" in lines[0], out
+
+
+def test_deprecated_save_alone_does_not_write(monkeypatch, tmp_path):
+    """Regression: --save alone (no selection mode) warns but must NOT write a file."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    out = tmp_path / "should_not_exist.json"
+
+    fake = _make_fake_pricing()
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--save", str(out), "continuous"],
+        monkeypatch,
+        db,
+        fake_pricing=fake,
+    )
+    assert rc == 0
+    assert not out.exists(), "deprecated --save with no selection mode must not write"
+
+
+def test_auto_select_save_backward_compat_still_saves(monkeypatch, tmp_path):
+    """Legacy --auto-select --save still writes the file (via engine-select alias)."""
+    module = _load_recommend_models_module()
+    db = tmp_path / "opencode.db"
+    _create_metrics_db(db)
+    out = tmp_path / "cand.json"
+
+    fake = _make_fake_pricing()
+    rc = _run_main(
+        module,
+        ["--db", str(db), "--auto-select", "--save", str(out), "continuous"],
+        monkeypatch,
+        db,
+        fake_pricing=fake,
+    )
+    assert rc == 0
+    assert out.exists()

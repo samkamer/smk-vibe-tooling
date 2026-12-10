@@ -278,7 +278,20 @@ No full ranked table in this mode.
 
 ## 9. Changes to `recommend-models.py`
 
-New flags (all additive; defaults unchanged):
+### Model Evaluation Scope (v1.0.5+)
+
+By default, `recommend-models.py` now evaluates **all models in the ZDR-compliant OpenRouter catalog** rather than a pre-filtered subset. This enables:
+- **Discovery of new models** as they're added to OpenRouter
+- **Full-catalog pricing updates** on each refresh (Week 2+ recommendations capture pricing changes)
+- **Better mode divergence** (the five `--optimize-for` modes can pick from different regimes)
+
+**Backward compatibility:** Pass `--models <list>` to restrict evaluation to specific model IDs (useful for offline analysis or testing).
+
+**Workflow implications:**
+- **Week 1 (Bootstrap, no sessions):** `recommend-models.py --auto-select --save` ranks all catalog models by blended price
+- **Week 2+ (Refresh, with sessions):** `recommend-models.py --auto-select --refresh-catalog --save` ranks all catalog models by workload-simulated cost, discovering new models and pricing changes
+
+### New flags (all additive; defaults unchanged):
 - `--catalog-only`: skip the DB entirely; rank candidates by blended catalog price.
 - `--auto-select`: enable automatic assignment and no-session fallback:
   - **Internal fallback logic** (all in one pass):
@@ -346,6 +359,144 @@ The `--optimize-for` flag selects a model-selection strategy across three roles 
 - Prioritizes open-source models in target regime
 - If none found, cascades: Regime 3 → Regime 2 → Regime 1
 - Last resort: closed-source from target regime
+
+---
+
+## 9.2 Selection Output, Save Semantics & Unpriced Handling (v1.0.5+, IMPLEMENTED)
+
+> Status: **implemented** (`recommend-models.py`, `setup-vibe.sh`). Design rationale:
+> `recommendation-design.md` (§"Phase 2"). Test plan: `output-selection-testplan.md`.
+> `--save`/`--auto-select` remain as hidden deprecated aliases.
+
+### 9.2.1 Two selection philosophies (must be clearly distinguished in output)
+
+`recommend-models.py` presents two independent selection mechanisms. The output MUST label
+them so users can tell them apart:
+
+- **Cost ranking (workload-aware, cache-aware).** Every catalog model is scored with
+  `calc_bucket_cost()` using the *observed token mix* from recent sessions (fresh-in,
+  cache-read, cache-write, out+reason). Ordering therefore reflects the user's real spend
+  (cache-heavy profiles weight cache-read price heavily). Candidate set = full ZDR catalog
+  (or `--models` subset if given); it is **not** "models the user has used."
+- **Engine recommendations (regime-based, cache-blind, workload-independent).** Derived from
+  `selection_from_results()` → `recommend()` using
+  `blended_price = 0.25·in + 0.75·out`, bucketed into budget/sweet-spot/premium
+  (`MODE_CONFIG`, §9.1). This ignores cache and the user's token mix (only the sub-agent
+  ratio > 0.5 nudge applies).
+
+### 9.2.2 Output layout (all three sections always printed)
+
+A one-line prelude states the distinction. Then:
+
+**[1] Cost ranking table** — worth showing even when nothing is saved.
+- With session data:
+  `[1] COST RANKING — live catalog × YOUR workload (cache-aware)` — "All catalog models
+  (not only ones you've used), scored with the token mix from the last {N} root sessions.
+  Sorted by '{mode}'. Showing top {K} of {M} evaluated."
+- Without session data (DB missing/empty): switch the basis to blended price (workload zeros
+  are meaningless):
+  `[1] COST RANKING — live catalog, blended price (NO session data)` — note that
+  workload-weighted ranking needs sessions and that `[3]` is the recommended default.
+- **Unpriced models are listed separately, NOT ranked** (see §9.2.5).
+
+**[2] Rank choices (complex / routine / explore)** — table positions:
+`[2] RANK CHOICES — models at chosen positions in the cost ranking above`, showing
+`complex (rank m)`, `routine (rank n)`, `explore (cheapest, rank o)`, the source
+(explicit flags / `--rank-select` defaults / none), and save status.
+
+**[3] Engine recommendations (complex / routine / explore)** — always shown:
+`[3] ENGINE RECOMMENDATIONS — regime-based, current catalog blended price
+(workload-independent, cache-blind)`, listing each role → model `[regime] ~$x/M`, the basis
+(`0.25·in + 0.75·out` → budget/sweet-spot/premium), and save status. When no session data,
+append `— recommended default (no workload)`.
+
+### 9.2.3 Save semantics (replaces `--save`)
+
+- **Saving is triggered by a selection mode; `--save` is no longer required.**
+- New flag **`--output PATH`**: target file. **Default: `./candidate_models.json`
+  (current working directory).**
+- **`--save`** → hidden, deprecated alias for `--output` (still accepted; prints a
+  deprecation warning; omitted from `--help`). Removal deferred to a future version.
+- **`--auto-select`** → hidden, deprecated alias for `--engine-select` (still accepted;
+  prints a deprecation warning; omitted from `--help`). Removal deferred.
+- Preview without writing = pass **neither** selection mode; both `[2]` and `[3]` still print,
+  save status shows "NOT saved".
+
+Save-trigger matrix:
+
+| Invocation | Saves to `--output` |
+|---|---|
+| neither selection mode | nothing; print "Nothing saved" |
+| any rank flag (`--complex-model`/`--routine-model`/`--explore-model`) | rank picks (see defaults) |
+| `--rank-select` | rank picks with pure defaults |
+| `--engine-select` (or hidden `--auto-select`) | engine complex/routine/explore |
+| `--engine-select` + any rank flag / `--rank-select` | **error** |
+| `--output` with no selection mode | warn "nothing selected to save" |
+
+### 9.2.4 Rank selection & role-aware defaults
+
+- **Trigger:** `--rank-select` OR any explicit rank flag saves rank picks (they compose;
+  `--rank-select` alone persists the defaults).
+- **Defaults** (used for any role not explicitly given; computed over the **full evaluated
+  result set**, not just the displayed top-K):
+  - `complex` → rank **#1**
+  - `routine` → rank **#2**
+  - `explore` → **cheapest *priced* model** (see §9.2.5); reported as "cheapest, rank {o}"
+- Explicit values override the corresponding default; unspecified roles keep the default.
+- `explore` is **always written** to the saved file (drives `small_model` and
+  `agent.explore.model` in `setup-global-model-choices.sh`, which already falls back to
+  `routine` when absent). Because defaults use cheapest-*priced*, `explore` is always a sane,
+  priced model.
+
+### 9.2.5 Unpriced vs genuinely-free models (the `priced` flag)
+
+OpenRouter's `pricing.prompt`/`pricing.completion` are absent for models with no pricing
+metadata and present (possibly `"0"`) for real prices, including genuinely free models.
+Today both collapse to `in=0, out=0` and are indistinguishable.
+
+**Required change:** during catalog fetch, record a per-model **`priced`** boolean —
+`True` iff both `prompt` and `completion` keys are present and non-null in the raw pricing
+object. Carry it in the rates dict (`calc_bucket_cost`/`blended_price` ignore the extra key).
+
+Behaviour:
+- **Genuinely free** (`priced=True`, in/out = 0): eligible like any priced model; shows as
+  `$0.00 [free]`.
+- **Unpriced** (`priced=False`): shown in a separate **"[1] Unpriced (not ranked — unknown
+  cost)"** list (not in the ranking); **excluded from all defaulted picks**; if a user
+  **explicitly** selects one, **warn and omit that key** from the saved file (installer
+  falls back). Never auto-selected.
+- Keep the existing "no pricing metadata" warnings (not treated as spam); refine wording to
+  distinguish `[free]` vs `[unpriced]`.
+- **Validation required before relying on this:** confirm the `prompt`/`completion` presence
+  semantics against the **live OpenRouter `/api/v1/models` payload and the OpenCode v2 model
+  schema** in use. If the schema cannot reliably distinguish free from unpriced, fall back to
+  treating all `in=0,out=0` as unpriced (exclude from defaults) and document the limitation.
+
+### 9.2.6 No-session behaviour
+
+- `[1]` uses the blended-price basis (labeled "NO session data").
+- `[3]` is marked "recommended default (no workload)".
+- `--engine-select` works and is the first-run path; **`setup-vibe.sh` MUST be updated to
+  call `--engine-select --output <path>`** instead of `--auto-select --save <path>`.
+- `--rank-select` is still allowed; it saves blended-price rank picks **with a note** that no
+  workload data was available.
+
+### 9.2.7 `--help`
+
+Add an examples epilog covering `--engine-select` and `--rank-select` (with `--output`).
+Hide `--save` and `--auto-select` (still accepted, deprecation warnings).
+
+### 9.2.8 Acceptance criteria
+
+- All three sections print with the labels above, whether or not anything is saved.
+- Save-trigger matrix implemented exactly; conflicting select modes error with a clear message.
+- `priced` flag distinguishes free vs unpriced; unpriced never defaulted; explicit unpriced
+  warns + omits; unpriced shown in the separate not-ranked list; warnings retained.
+- No-session run switches `[1]` to blended price, marks `[3]` recommended, saves engine picks
+  under `--engine-select`; `setup-vibe.sh` updated.
+- `--save`/`--auto-select` hidden but functional with deprecation warnings.
+- **Line coverage of `recommend-models.py` stays ≥ 90%** (see test plan; measured with the
+  stdlib `sys.settrace` harness at `.scratch/tmp/cov_harness.py`).
 
 ---
 
