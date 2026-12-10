@@ -1204,13 +1204,21 @@ def main() -> int:
     if args.engine_select:
         try:
             conn = connect_readonly(args.db)
-        except FileNotFoundError:
+            with conn:
+                session_ids = args.session_ids if args.session_ids else fetch_recent_root_sessions(conn, args.recent)
+                if not session_ids:
+                    return _handle_auto_select(args, pricing, zdr)
+                buckets = extract_workload(conn, session_ids)
+        except (FileNotFoundError, sqlite3.Error) as exc:
+            # DB missing/unreadable (snap confinement, permissions, corruption, ...):
+            # degrade gracefully to catalog-only blended-price ranking instead of
+            # crashing (SPEC §7 graceful fallback, §9.2.6 no-session path).
+            print(
+                f"Note: session database unavailable ({exc}); "
+                f"using catalog-only blended price.",
+                file=sys.stderr,
+            )
             return _handle_auto_select(args, pricing, zdr)
-        with conn:
-            session_ids = args.session_ids if args.session_ids else fetch_recent_root_sessions(conn, args.recent)
-            if not session_ids:
-                return _handle_auto_select(args, pricing, zdr)
-            buckets = extract_workload(conn, session_ids)
 
     audit_status = 0
     if args.check_config:
@@ -1229,7 +1237,7 @@ def main() -> int:
 
     try:
         conn = connect_readonly(args.db)
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, sqlite3.Error) as exc:
         print(exc, file=sys.stderr)
         return 1
 
