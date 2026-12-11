@@ -729,3 +729,27 @@ Migrating from an older setup:
 4. To use the decoupled explore model, add an `"explore"` key (or regenerate with `--explore-model <rank>`); without it, `small_model` and `agent.explore.model` keep following `routine`.
 
 Rollback: follow the backup and restore steps in §7. For a first-time install, remove only the files you added; for an upgrade, restore the printed `.bak` and re-run `opencode debug config --pure`.
+
+## Default Behavior (zero arguments)
+
+The toolkit is opinionated: most tools produce a useful result with **no flags**. The governing doctrine (A2 hybrid):
+
+- Local, reversible, idempotent changes may be applied by default.
+- Overwrites of shared config and global/destructive changes require an explicit flag or confirmation.
+- Read-only analyzers orient you instead of erroring.
+- Cost-effective defaults to `balanced` (not bare cheapest); ZDR stays on.
+
+| Tool | Zero-arg behavior | Writes? |
+|------|-------------------|---------|
+| `setup-vibe.sh` | Interactive local setup (plan → confirm) | after confirm |
+| `setup-model-choices.sh` | Install models into project `opencode.jsonc` (local) | yes |
+| `setup-global-model-choices.sh` | Deprecated; installs global config | yes |
+| `setup-handoff.sh` | Install command templates into `./.opencode/commands/` | yes |
+| `global-handoff-setup.sh` | Install command templates globally | yes |
+| `guard-project.py` | Inside a project: apply hardened policy. Outside a project: `--dry-run` preview + guidance | in-project only |
+| `recommend-models.py` | Analyze last 20 sessions; `balanced` top-3 report (no save) | no |
+| `show-model-setup.py` | Show global + local + effective config (+ TUI hint) | no |
+| `compare_opencode_runs.py` | Read-only recent-sessions list | no |
+| `active_compute_time.py` | Measure the most recent root session (`--last N`) | no |
+| `zdrcompliant-model-search.sh` | List cheapest ZDR, tool-capable models | no (network) |
+| `select-openrouter-models-optimized-for-cost.py` | Deprecated; use the pinned two-step flow | yes |
