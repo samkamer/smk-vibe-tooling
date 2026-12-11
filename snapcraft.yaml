@@ -29,6 +29,7 @@ plugs:
   # read/write the opencode config. Requires manual connect after install:
   #   sudo snap connect vibe-toolkit:opencode-data
   #   sudo snap connect vibe-toolkit:opencode-config
+  #   sudo snap connect vibe-toolkit:opencode-state
   opencode-data:
     interface: personal-files
     write:
@@ -37,6 +38,10 @@ plugs:
     interface: personal-files
     write:
       - $HOME/.config/opencode
+  opencode-state:
+    interface: personal-files
+    read:
+      - $HOME/.local/state/opencode
 
 apps:
   setup-vibe:
@@ -58,6 +63,15 @@ apps:
       - home
       - system-bin
       - opencode-config
+
+  show-model-setup:
+    command: bin/show-model-setup.py
+    environment:
+      SNAP_REAL_HOME: $SNAP_REAL_HOME
+    plugs:
+      - home
+      - opencode-config
+      - opencode-state
 
   recommend-models:
     command: bin/recommend-models.py

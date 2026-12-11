@@ -4615,3 +4615,209 @@ def test_setup_global_model_choices_missing_value_errors(tmp_path):
     assert result.returncode != 0
     assert "requires a value" in result.stderr.lower()
     assert "unbound variable" not in result.stderr.lower()
+
+
+# ---------------------------------------------------------------------------
+# show-model-setup viewer + shared extract_configured_models
+# ---------------------------------------------------------------------------
+
+
+def _mss_write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+
+
+def test_snapcraft_defines_show_model_setup_app():
+    text = (REPO_ROOT / "snapcraft.yaml").read_text()
+    assert "show-model-setup:" in text
+    assert "command: bin/show-model-setup.py" in text
+    assert "opencode-state:" in text
+
+
+def test_opencode_config_extracts_configured_models(tmp_path):
+    module = _load_opencode_config_module()
+    cfg = tmp_path / "opencode.jsonc"
+    cfg.write_text(json.dumps({
+        "model": "openrouter/a/model",
+        "small_model": "openrouter/b/small",
+        "agent": {
+            "complex": {"model": "openrouter/c/complex"},
+            "build": {"disable": True, "model": "openrouter/d/disabled"},
+            "blank": {"model": "   "},
+        },
+    }))
+
+    entries = dict(module.extract_configured_models(cfg))
+    assert entries["model"] == "openrouter/a/model"
+    assert entries["small_model"] == "openrouter/b/small"
+    assert entries["agent.complex.model"] == "openrouter/c/complex"
+    assert "agent.build.model" not in entries  # disabled agents are skipped
+    assert "agent.blank.model" not in entries  # blank model ids are skipped
+
+
+def test_show_model_setup_default_lists_all_sections_with_hint(tmp_path):
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    project.mkdir()
+    _mss_write_json(home / ".config" / "opencode" / "opencode.jsonc",
+                    {"model": "openrouter/global/model"})
+    _mss_write_json(project / "opencode.jsonc", {"model": "openrouter/local/model"})
+
+    result = run(
+        "show-model-setup.py", "--project-root", str(project),
+        cwd=project, env=_mss_env(home),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "GLOBAL CONFIG:" in result.stdout
+    assert "LOCAL CONFIG:" in result.stdout
+    assert "EFFECTIVE CONFIG" in result.stdout
+    assert "TUI state: not checked (use --state)" in result.stdout
+
+
+def test_show_model_setup_effective_only_merges_both_configs(tmp_path):
+    # Regression for #1: --effective must load both configs for the merge.
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    project.mkdir()
+    _mss_write_json(home / ".config" / "opencode" / "opencode.jsonc", {
+        "model": "openrouter/global/model",
+        "agent": {"complex": {"model": "openrouter/global/complex"}},
+    })
+    _mss_write_json(project / "opencode.jsonc", {"small_model": "openrouter/local/small"})
+
+    result = run(
+        "show-model-setup.py", "--effective", "--project-root", str(project),
+        cwd=project, env=_mss_env(home),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "openrouter/global/model" in result.stdout
+    assert "openrouter/local/small" in result.stdout
+    assert "openrouter/global/complex" in result.stdout
+
+
+def test_show_model_setup_json_found_true_for_empty_config(tmp_path):
+    # Regression for #2: a valid config with no models is still "found".
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    project.mkdir()
+    _mss_write_json(project / "opencode.jsonc", {"$schema": "x"})
+
+    result = run(
+        "show-model-setup.py", "--local", "--json", "--project-root", str(project),
+        cwd=project, env=_mss_env(home),
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["local"]["found"] is True
+    assert payload["local"]["entries"] == []
+
+
+def test_show_model_setup_default_does_not_read_state(tmp_path):
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    project.mkdir()
+    _mss_write_json(project / "opencode.jsonc", {"model": "openrouter/local/model"})
+    state_file = home / ".local" / "state" / "opencode" / "model.json"
+    state_file.parent.mkdir(parents=True)
+    state_file.write_text("{ not valid json")
+
+    result = run(
+        "show-model-setup.py", "--project-root", str(project),
+        cwd=project, env=_mss_env(home),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "TUI state: not checked (use --state)" in result.stdout
+    assert "TUI STATE:" not in result.stdout
+
+
+def test_show_model_setup_state_reads_state_file(tmp_path):
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    project.mkdir()
+    state_file = home / ".local" / "state" / "opencode" / "model.json"
+    state_file.parent.mkdir(parents=True)
+    state_file.write_text(json.dumps({"recent": ["openrouter/x/model"]}))
+
+    result = run(
+        "show-model-setup.py", "--state", "--json", "--project-root", str(project),
+        cwd=project, env=_mss_env(home),
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["state"]["checked"] is True
+    assert payload["state"]["found"] is True
+    assert payload["state"]["data"]["recent"] == ["openrouter/x/model"]
+
+
+def test_show_model_setup_honors_xdg_config_home(tmp_path):
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    project.mkdir()
+    custom_config = tmp_path / "custom-config"
+    _mss_write_json(custom_config / "opencode" / "opencode.jsonc",
+                    {"model": "openrouter/xdg/model"})
+
+    env = _mss_env(home)
+    env["XDG_CONFIG_HOME"] = str(custom_config)
+    result = run(
+        "show-model-setup.py", "--global", "--project-root", str(project),
+        cwd=project, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "openrouter/xdg/model" in result.stdout
+
+
+def test_show_model_setup_state_is_additive(tmp_path):
+    # #8: --state adds the state section without hiding config sections.
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    project.mkdir()
+    _mss_write_json(home / ".config" / "opencode" / "opencode.jsonc",
+                    {"model": "openrouter/global/model"})
+    state_file = home / ".local" / "state" / "opencode" / "model.json"
+    state_file.parent.mkdir(parents=True)
+    state_file.write_text(json.dumps({"recent": ["openrouter/x/model"]}))
+
+    result = run(
+        "show-model-setup.py", "--state", "--project-root", str(project),
+        cwd=project, env=_mss_env(home),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "GLOBAL CONFIG:" in result.stdout
+    assert "TUI STATE:" in result.stdout
+    assert "TUI state: not checked (use --state)" not in result.stdout
+
+
+def test_show_model_setup_rejects_missing_project_root(tmp_path):
+    # #12: an explicit but nonexistent --project-root is a hard error.
+    home = tmp_path / "home"
+    result = run(
+        "show-model-setup.py", "--local",
+        "--project-root", str(tmp_path / "does-not-exist"),
+        cwd=tmp_path, env=_mss_env(home),
+    )
+    assert result.returncode == 1
+    assert "not found" in result.stderr.lower()
+
+
+def test_show_model_setup_reports_malformed_config(tmp_path):
+    # #14: parse errors are surfaced instead of collapsed into "not found".
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "opencode.jsonc").write_text("{ not valid json")
+
+    text_result = run(
+        "show-model-setup.py", "--local", "--project-root", str(project),
+        cwd=project, env=_mss_env(home),
+    )
+    assert text_result.returncode == 0, text_result.stderr
+    assert "malformed" in text_result.stdout.lower()
+
+    json_result = run(
+        "show-model-setup.py", "--local", "--json", "--project-root", str(project),
+        cwd=project, env=_mss_env(home),
+    )
+    assert json_result.returncode == 0, json_result.stderr
+    payload = json.loads(json_result.stdout)
+    assert "error" in payload["local"]

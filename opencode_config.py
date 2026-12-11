@@ -3,7 +3,9 @@ Shared configuration utilities for Vibe toolkit.
 
 Exports:
   - get_opencode_home: Get the OpenCode config home dir (snap-aware)
+  - get_opencode_config_home: Get the OpenCode config dir (snap-aware)
   - strip_jsonc: Remove comments and trailing commas from JSONC
+  - extract_configured_models: Extract configured model entries from a config file
   - deep_merge: Recursively merge dictionaries
   - backup_file: Create timestamped backup of a file
   - validate_config_with_opencode_cli: Validate JSONC with installed CLI
@@ -122,6 +124,35 @@ def strip_jsonc(text: str) -> str:
     no_comments = pattern.sub(lambda m: m.group(1) if m.group(1) else "", text)
     no_trailing_commas = re.sub(r",(\s*[}\]])", r"\1", no_comments)
     return no_trailing_commas
+
+
+def extract_configured_models(config_path: Path) -> list[tuple[str, str]]:
+    """Return list of (config_key_path, model_id) tuples from opencode.jsonc.
+
+    Raises FileNotFoundError if the config file does not exist.
+    Raises json.JSONDecodeError if the config is malformed.
+    """
+    if not config_path.exists():
+        raise FileNotFoundError(f"Config file not found at: {config_path}")
+
+    raw = config_path.read_text(encoding="utf-8")
+    cfg = json.loads(strip_jsonc(raw))
+    found: list[tuple[str, str]] = []
+
+    for top_key in ("model", "small_model"):
+        val = cfg.get(top_key)
+        if isinstance(val, str) and val.strip():
+            found.append((top_key, val.strip()))
+
+    agents = cfg.get("agent")
+    if isinstance(agents, dict):
+        for agent_name, agent_cfg in agents.items():
+            if isinstance(agent_cfg, dict) and not agent_cfg.get("disable", False):
+                m = agent_cfg.get("model")
+                if isinstance(m, str) and m.strip():
+                    found.append((f"agent.{agent_name}.model", m.strip()))
+
+    return found
 
 
 def deep_merge(base: dict, overlay: dict) -> dict:
