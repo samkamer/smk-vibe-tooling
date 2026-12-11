@@ -6,3 +6,4 @@ __pycache__/
 /opencode.jsonc
 /.scratch/
 /.opencode/commands/
+*.snap
