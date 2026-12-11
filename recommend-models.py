@@ -30,6 +30,10 @@ from opencode_sessions import connect_readonly, expand_with_subagents, fetch_rec
 
 DEFAULT_SAVE_PATH = Path("candidate_models.json")
 
+# Per-model catalog record. Numeric rates plus optional open-weight metadata.
+ModelRates = dict[str, float | bool | str | None]
+PricingMap = dict[str, ModelRates]
+
 
 # ============================================================================
 # Phase 1: Data Classes & Regime Classifier
@@ -86,7 +90,9 @@ class RegimeClassifier:
         Regime.PREMIUM: (3.0, float('inf')),
     }
 
-    # Open-source model indicators (by slug pattern or exact name)
+    # Legacy fallback for catalogs/caches that lack open-weight metadata.
+    # Prefer the OpenRouter `is_open_weight` field; this set only covers old
+    # schema-2 caches, offline caches, and direct-provider models.
     OPEN_SOURCE_MODELS = {
         "deepseek/deepseek-v3.2",
         "deepseek/deepseek-v4.1-flash",
@@ -98,7 +104,21 @@ class RegimeClassifier:
         "openai/gpt-oss-120b",
     }
 
-    def __init__(self, pricing: dict[str, dict[str, float]]):
+    @staticmethod
+    def is_open_source_model(model_id: str, rates: ModelRates) -> bool:
+        """Return open-weight status, preferring catalog metadata over the allowlist.
+
+        Precedence: explicit ``is_open_weight`` -> ``hugging_face_id`` -> legacy
+        ``OPEN_SOURCE_MODELS`` allowlist (for caches/models without metadata).
+        """
+        flag = rates.get("is_open_weight")
+        if isinstance(flag, bool):
+            return flag
+        if rates.get("hugging_face_id"):
+            return True
+        return model_id in RegimeClassifier.OPEN_SOURCE_MODELS
+
+    def __init__(self, pricing: PricingMap):
         """
         Initialize classifier with live pricing data.
         
@@ -120,7 +140,7 @@ class RegimeClassifier:
         rates = self.pricing[model_id]
         blended = blended_price_per_million(rates)
         regime = self._classify_regime(blended)
-        is_open = model_id in self.OPEN_SOURCE_MODELS
+        is_open = self.is_open_source_model(model_id, rates)
 
         metadata = ModelMetadata(
             model_id=model_id,
@@ -248,7 +268,7 @@ def extract_configured_models(config_path: Path) -> list[tuple[str, str]]:
     return found
 
 
-def check_config_models(config_path: Path, pricing: dict[str, dict[str, float]], zdr: bool = False) -> int:
+def check_config_models(config_path: Path, pricing: PricingMap, zdr: bool = False) -> int:
     try:
         entries = extract_configured_models(config_path)
     except (FileNotFoundError, json.JSONDecodeError) as exc:
@@ -308,7 +328,7 @@ def load_models_file(path: Path) -> dict[str, str]:
     }
 
 
-def check_models_file(path: Path, pricing: dict[str, dict[str, float]], zdr: bool = False) -> int:
+def check_models_file(path: Path, pricing: PricingMap, zdr: bool = False) -> int:
     try:
         entries = load_models_file(path)
     except FileNotFoundError:
@@ -433,7 +453,7 @@ def fetch_zdr_model_ids() -> set[str]:
     return {mid for mid in ids if mid}
 
 
-def fetch_openrouter_pricing(zdr: bool = True) -> dict[str, dict[str, float | bool]]:
+def fetch_openrouter_pricing(zdr: bool = True) -> PricingMap:
     api_key = resolve_openrouter_key()
     headers = {"User-Agent": USER_AGENT}
     if api_key:
@@ -444,7 +464,7 @@ def fetch_openrouter_pricing(zdr: bool = True) -> dict[str, dict[str, float | bo
 
     payload = _fetch_json(url, headers)
 
-    pricing_map: dict[str, dict[str, float | bool]] = {}
+    pricing_map: PricingMap = {}
     for item in payload.get("data", []):
         mid = item.get("id")
         p = item.get("pricing") or {}
@@ -456,12 +476,18 @@ def fetch_openrouter_pricing(zdr: bool = True) -> dict[str, dict[str, float | bo
         out_price = float(p.get("completion") or 0.0)
         c_read = float(p.get("input_cache_read") or (in_price * 0.1))
         c_write = float(p.get("input_cache_write") or in_price)
+        open_flag = item.get("is_open_weight")
+        hf_id = item.get("hugging_face_id")
         pricing_map[mid] = {
             "in": in_price,
             "out": out_price,
             "cache_read": c_read,
             "cache_write": c_write,
             "priced": priced,
+            "is_open_weight": open_flag if isinstance(open_flag, bool) else None,
+            "hugging_face_id": (
+                hf_id.strip() if isinstance(hf_id, str) and hf_id.strip() else None
+            ),
         }
 
     if zdr:
@@ -473,7 +499,7 @@ def fetch_openrouter_pricing(zdr: bool = True) -> dict[str, dict[str, float | bo
     return pricing_map
 
 
-CATALOG_CACHE_SCHEMA_VERSION = 2
+CATALOG_CACHE_SCHEMA_VERSION = 3
 
 
 def default_catalog_cache_path() -> Path:
@@ -487,14 +513,16 @@ def load_cached_catalog(
     zdr: bool,
     account: bool,
     max_age_hours: float,
-) -> tuple[dict[str, dict[str, float | bool]], float, str] | None:
+) -> tuple[PricingMap, float, str] | None:
     """Return (pricing, age_hours, source) for a fresh compatible cache, else None."""
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
 
-    if payload.get("schema_version") != CATALOG_CACHE_SCHEMA_VERSION:
+    # Schema 2 caches lack open-weight metadata; accept them and fall back to
+    # the legacy allowlist rather than forcing an online refetch.
+    if payload.get("schema_version") not in (2, CATALOG_CACHE_SCHEMA_VERSION):
         print(f"Catalog cache ignored: schema mismatch at {path}", file=sys.stderr)
         return None
     if bool(payload.get("zdr")) != zdr:
@@ -528,7 +556,7 @@ def load_cached_catalog(
 
 def write_catalog_cache(
     path: Path,
-    pricing: dict[str, dict[str, float | bool]],
+    pricing: PricingMap,
     zdr: bool,
     account: bool,
     source: str,
@@ -553,7 +581,7 @@ def resolve_catalog_pricing(
     offline: bool,
     max_age_hours: float,
     refresh: bool,
-) -> dict[str, dict[str, float | bool]]:
+) -> PricingMap:
     """Return pricing from a fresh cache or the live catalog, recording source and age."""
     account = bool(resolve_openrouter_key())
 
@@ -648,7 +676,7 @@ MODE_CONFIG = {
 def recommend(
     mode: str,
     classifier: RegimeClassifier,
-    pricing: dict[str, dict[str, float]],
+    pricing: PricingMap,
 ) -> dict[ModelRole, Recommendation]:
     """
     Generate model recommendations for all roles based on optimization mode.
@@ -737,7 +765,7 @@ def recommend(
 def selection_from_results(
     mode: str,
     results: list[tuple[float, float, float, str, dict[str, float]]],
-    pricing: dict[str, dict[str, float]],
+    pricing: PricingMap,
     sub_agent_ratio: float | None = None,
 ) -> dict[ModelRole, Recommendation]:
     """
@@ -814,8 +842,8 @@ def _sort_results(results: list, args) -> None:
         results.sort(key=sort_key)
     elif args.optimize_for == "open-weighted":
         def sort_key(x):
-            total_cost, _, _, mid, _ = x
-            is_open = mid in RegimeClassifier.OPEN_SOURCE_MODELS
+            total_cost, _, _, mid, rates = x
+            is_open = RegimeClassifier.is_open_source_model(mid, rates)
             return (0 if is_open else 1, total_cost)
 
         results.sort(key=sort_key)
@@ -1014,7 +1042,7 @@ def _render_selection(args, results: list, pricing, has_sessions: bool, scope: s
     return 0
 
 
-def _handle_auto_select(args, pricing: dict[str, dict[str, float]], zdr: bool) -> int:
+def _handle_auto_select(args, pricing: PricingMap, zdr: bool) -> int:
     """
     Handle the catalog-only / no-session path for --catalog-only, selection
     modes, and graceful DB fallback.

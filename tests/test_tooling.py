@@ -6,6 +6,7 @@ import stat
 import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -619,6 +620,42 @@ def test_fetch_openrouter_pricing_zdr_on_by_default(monkeypatch, tmp_path):
     assert any(call.full_url == module.OPENROUTER_ZDR_URL for call in calls)
 
 
+def test_fetch_openrouter_pricing_captures_open_weight_metadata(monkeypatch, tmp_path):
+    """#16: the catalog fetch records is_open_weight and hugging_face_id."""
+    module = _load_recommend_models_module()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    fake = _fake_catalog(
+        [
+            {
+                "id": "open/model",
+                "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+                "is_open_weight": True,
+                "hugging_face_id": "org/model",
+            },
+            {
+                "id": "closed/model",
+                "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+                "is_open_weight": False,
+            },
+            {
+                "id": "unknown/model",
+                "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+            },
+        ],
+        [{"model_id": "open/model"}, {"model_id": "closed/model"}, {"model_id": "unknown/model"}],
+    )
+    monkeypatch.setattr(module.urllib.request, "urlopen", fake)
+
+    pricing = module.fetch_openrouter_pricing(zdr=True)
+
+    assert pricing["open/model"]["is_open_weight"] is True
+    assert pricing["open/model"]["hugging_face_id"] == "org/model"
+    assert pricing["closed/model"]["is_open_weight"] is False
+    assert pricing["unknown/model"]["is_open_weight"] is None
+    assert pricing["unknown/model"]["hugging_face_id"] is None
+
+
 def test_catalog_cache_roundtrip_records_source_and_age(monkeypatch, tmp_path):
     module = _load_recommend_models_module()
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -629,7 +666,7 @@ def test_catalog_cache_roundtrip_records_source_and_age(monkeypatch, tmp_path):
     module.write_catalog_cache(cache, pricing, zdr=True, account=False, source="https://example/api")
 
     payload = json.loads(cache.read_text())
-    assert payload["schema_version"] == 2  # Incremented for priced flag support
+    assert payload["schema_version"] == 3  # Incremented for open-weight metadata
     assert payload["zdr"] is True
     assert payload["account"] is False
     assert payload["source"] == "https://example/api"
@@ -2415,6 +2452,71 @@ def test_regime_classifier_has_open_source_set():
     assert "qwen/qwen3.5-397b-a17b" in classifier.OPEN_SOURCE_MODELS
 
 
+def test_is_open_source_model_prefers_catalog_metadata():
+    """#16: explicit is_open_weight wins over the legacy allowlist."""
+    module = _load_recommend_models_module()
+
+    assert module.RegimeClassifier.is_open_source_model(
+        "vendor/open-new", {"is_open_weight": True}
+    ) is True
+    assert module.RegimeClassifier.is_open_source_model(
+        "vendor/closed-new", {"is_open_weight": False}
+    ) is False
+    # Metadata can also override an allowlisted slug.
+    assert module.RegimeClassifier.is_open_source_model(
+        "deepseek/deepseek-v3.2", {"is_open_weight": False}
+    ) is False
+
+
+def test_is_open_source_model_falls_back_to_hugging_face_id():
+    """#16: a Hugging Face id marks a model open when is_open_weight is absent."""
+    module = _load_recommend_models_module()
+
+    assert module.RegimeClassifier.is_open_source_model(
+        "vendor/weights", {"hugging_face_id": "org/weights"}
+    ) is True
+
+
+def test_is_open_source_model_falls_back_to_allowlist():
+    """#16: schema-2/offline entries without metadata use the legacy allowlist."""
+    module = _load_recommend_models_module()
+
+    assert module.RegimeClassifier.is_open_source_model(
+        "qwen/qwen3.5-397b-a17b", {}
+    ) is True
+    assert module.RegimeClassifier.is_open_source_model("vendor/closed", {}) is False
+
+
+def test_recommend_open_weighted_uses_catalog_metadata():
+    """#16: open-weighted picks non-allowlisted models flagged open by the catalog."""
+    module = _load_recommend_models_module()
+    pricing = {
+        "vendor/open-sweet": {**_rates_for_blended(1.5), "is_open_weight": True},
+        "vendor/closed-sweet": {**_rates_for_blended(1.0), "is_open_weight": False},
+        "vendor/open-budget": {**_rates_for_blended(0.5), "is_open_weight": True},
+    }
+
+    recs = module.recommend("open-weighted", module.RegimeClassifier(pricing), pricing)
+
+    assert recs[module.ModelRole.COMPLEX].model_id == "vendor/open-sweet"
+    assert recs[module.ModelRole.ROUTINE].model_id == "vendor/open-sweet"
+    assert recs[module.ModelRole.EXPLORE].model_id == "vendor/open-budget"
+
+
+def test_sort_results_open_weighted_uses_catalog_metadata():
+    """#16: open-weighted table ordering honors catalog metadata, not just the allowlist."""
+    module = _load_recommend_models_module()
+    results = [
+        (10.0, 0.0, 0.0, "vendor/closed", {"is_open_weight": False}),
+        (20.0, 0.0, 0.0, "vendor/open", {"is_open_weight": True}),
+    ]
+    args = SimpleNamespace(optimize_for="open-weighted")
+
+    module._sort_results(results, args)
+
+    assert [row[3] for row in results] == ["vendor/open", "vendor/closed"]
+
+
 def test_recommend_modes_exist():
     """All five modes are defined in MODE_CONFIG."""
     module = _load_recommend_models_module()
@@ -2960,6 +3062,25 @@ def test_load_cached_catalog_rejects_invalid_payloads(monkeypatch, tmp_path, cap
     assert "missing timestamp" in err
     assert "stale" in err
     assert "missing pricing map" in err
+
+
+def test_load_cached_catalog_accepts_schema_2_without_metadata(tmp_path):
+    """#16: schema-2 caches still load; missing open-weight fields fall back later."""
+    module = _load_recommend_models_module()
+    cache = tmp_path / "catalog.json"
+    cache.write_text(
+        json.dumps(_cache_payload(module, schema_version=2)),
+        encoding="utf-8",
+    )
+
+    loaded = module.load_cached_catalog(cache, zdr=True, account=False, max_age_hours=24)
+
+    assert loaded is not None
+    pricing, _, _ = loaded
+    assert "is_open_weight" not in pricing["a/b"]
+    assert module.RegimeClassifier.is_open_source_model(
+        "openai/gpt-oss-120b", pricing["a/b"]
+    ) is True
 
 
 def test_load_cached_catalog_missing_file_returns_none(tmp_path):

@@ -568,7 +568,7 @@ Run these commands from your toolkit directory to inspect session costs and keep
 
   **Sub-agent adaptation:** If historical sessions show heavy sub-agent usage (> 50% sub-agent turns), `balanced` and `optimal` modes automatically downgrade the `explore` model to the cheapest option in Regime 1 to reduce sub-agent cost amplification. This adaptation reads `~/.local/share/opencode/opencode.db` and gracefully skips if unavailable.
 
-  **Open-weighted fallback cascade:** `open-weighted` mode prioritizes open-source models in the target regime. If no open-source is available, it cascades through lower regimes (Regime 3 → 2 → 1) until it finds one, or falls back to closed-source as a last resort.
+  **Open-weighted fallback cascade:** `open-weighted` mode prioritizes open-source models in the target regime. Open-source status is detected from catalog metadata (`is_open_weight`, then `hugging_face_id`) with the legacy slug allowlist as a fallback for old/offline caches. If no open-source is available, it cascades through lower regimes (Regime 3 → 2 → 1) until it finds one, or falls back to closed-source as a last resort.
 
 - **Cache the catalog for repeat or offline runs:**
 
