@@ -4949,3 +4949,65 @@ def test_show_model_setup_reports_malformed_config(tmp_path):
     assert json_result.returncode == 0, json_result.stderr
     payload = json.loads(json_result.stdout)
     assert "error" in payload["local"]
+
+
+# ---------------------------------------------------------------------------
+# regression: string-form permission values (bash/read as bare effects)
+# ---------------------------------------------------------------------------
+
+
+def test_guard_v1_hardens_string_permission_values():
+    module = _load_guard_project_module()
+    out = module.apply_policy({"permission": {"bash": "allow", "read": "allow"}}, "v1")
+    bash = out["permission"]["bash"]
+    read = out["permission"]["read"]
+    assert isinstance(bash, dict) and bash.get("sudo *") == "deny"
+    assert isinstance(read, dict) and read.get("$HOME/.ssh/*") == "deny"
+    # Verification must accept the merged result (not fail on old string form).
+    assert module.semantic_problems(
+        {
+            "instructions": ["docs/agent-policy.md"],
+            "permission": out["permission"],
+            "agent": out["agent"],
+        },
+        "v1",
+    ) == []
+
+
+def test_guard_v1_preserves_string_deny_all():
+    module = _load_guard_project_module()
+    out = module.apply_policy({"permission": {"bash": "deny"}}, "v1")
+    bash = out["permission"]["bash"]
+    assert module._perm_effect(bash, "*") == "deny"        # deny-all kept
+    assert module._perm_effect(bash, "sudo *") == "deny"   # sudo stays denied
+
+
+def test_guard_semantic_accepts_string_forms():
+    module = _load_guard_project_module()
+    resolved = {
+        "instructions": ["docs/agent-policy.md"],
+        "permission": {
+            "external_directory": "ask",
+            "read": "deny",
+            "bash": "deny",
+        },
+        "agent": {"explore": {"permission": {"bash": "deny"}}},
+    }
+    assert module.semantic_problems(resolved, "v1") == []
+
+
+def test_guard_project_handles_string_permission_values(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _init_env(tmp_path)
+    config = project / "opencode.jsonc"
+    config.write_text('{"permission": {"bash": "allow", "read": "allow"}}\n')
+
+    result = run(
+        "guard-project.py", "--project-root", str(project),
+        "--permission-format", "v1", cwd=project, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    cfg = json.loads(config.read_text())
+    assert cfg["permission"]["bash"]["sudo *"] == "deny"
+    assert cfg["permission"]["read"]["$HOME/.ssh/*"] == "deny"

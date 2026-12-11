@@ -139,10 +139,26 @@ def merge_permission(base: dict, desired: dict) -> dict:
             merged[key] = merge_permission(have, want)
         elif isinstance(have, str) and isinstance(want, str):
             merged[key] = _stronger_effect(have, want)
+        elif isinstance(have, str) and isinstance(want, dict):
+            # Normalize a bare effect into a wildcard rule, then merge specifics.
+            merged[key] = merge_permission({"*": have}, want)
+        elif isinstance(have, dict) and isinstance(want, str):
+            merged[key] = merge_permission(have, {"*": want})
         else:
-            # Type mismatch: keep the existing value rather than risk weakening it.
+            # Unknown types: keep the existing value rather than risk weakening it.
             merged[key] = have
     return merged
+
+
+def _perm_effect(value, resource: str):
+    """Effective effect for a resource given a bare string or a rule map."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        if resource in value:
+            return value[resource]
+        return value.get("*")
+    return None
 
 
 def add_policy_instruction(cfg: dict) -> dict:
@@ -277,21 +293,17 @@ def semantic_problems(resolved: dict, permission_format: str) -> list[str]:
         perm = resolved.get("permission") if isinstance(resolved.get("permission"), dict) else {}
         if perm.get("external_directory") not in ("ask", "deny"):
             problems.append("external_directory is not ask/deny")
-        read = perm.get("read") if isinstance(perm.get("read"), dict) else {}
+        read = perm.get("read")
         for secret in secrets:
-            if read.get(secret) != "deny":
+            if _perm_effect(read, secret) != "deny":
                 problems.append(f"read {secret} not denied")
-        bash = perm.get("bash") if isinstance(perm.get("bash"), dict) else {}
-        if bash.get("sudo *") != "deny":
+        bash = perm.get("bash")
+        if _perm_effect(bash, "sudo *") != "deny":
             problems.append("bash 'sudo *' not denied")
         agents = resolved.get("agent") if isinstance(resolved.get("agent"), dict) else {}
         explore = agents.get("explore") if isinstance(agents.get("explore"), dict) else {}
         eperm = explore.get("permission") if isinstance(explore.get("permission"), dict) else {}
-        explore_bash = eperm.get("bash")
-        if not (
-            explore_bash == "deny"
-            or (isinstance(explore_bash, dict) and explore_bash.get("*") == "deny")
-        ):
+        if _perm_effect(eperm.get("bash"), "*") != "deny":
             problems.append("agent.explore bash not denied")
 
     return problems
