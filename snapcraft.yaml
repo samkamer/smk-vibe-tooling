@@ -49,7 +49,16 @@ apps:
       - system-bin
       - opencode-data
       - opencode-config
-  
+
+  setup-model-choices:
+    command: bin/setup-model-choices.sh
+    environment:
+      SNAP_REAL_HOME: $SNAP_REAL_HOME
+    plugs:
+      - home
+      - system-bin
+      - opencode-config
+
   recommend-models:
     command: bin/recommend-models.py
     environment:

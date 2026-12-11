@@ -6,9 +6,15 @@ OVERWRITE=0
 STRICT_MERGE=0
 MODELS_FILE=""
 CONFIG_PATH=""
+SCOPE=""
+PROJECT_ROOT=""
 
 usage() {
   cat <<'EOF'
+DEPRECATED:
+  setup-global-model-choices.sh is deprecated and will be removed in a future
+  release. Use setup-model-choices.sh instead (defaults to local project scope).
+
 Usage: setup-global-model-choices.sh [OPTIONS]
 
 Install or merge OpenCode model choices into a configuration file.
@@ -16,9 +22,12 @@ Default target: ~/.config/opencode/opencode.jsonc (global).
 With --config, target a project-local or custom path.
 
 Options:
+  --local                  Target project-local opencode.jsonc (default: <project-root>/opencode.jsonc)
+  --global                 Target global config (default: ~/.config/opencode/opencode.jsonc)
+  --project-root <path>    Project root directory (default: git top-level or cwd)
   -n, --dry-run            Validate and show planned changes without modifying files
-  --config <path>          Target configuration file (default: ~/.config/opencode/opencode.jsonc).
-                           Useful for project-local setup: --config ./opencode.jsonc
+  --config <path>          Target configuration file (deprecated; use --local/--global instead).
+                           If provided, overrides --local/--global.
   --overwrite              Replace existing config instead of merging
   --strict                 Fail if template values would override different existing values
   --models-file <path>     JSON file with "complex" and "routine" model IDs to substitute
@@ -79,13 +88,24 @@ while [ "$#" -gt 0 ]; do
     --strict)
       STRICT_MERGE=1
       ;;
-    --config)
-      shift
-      CONFIG_PATH="$1"
+    --local)
+      SCOPE="local"
       ;;
-    --models-file)
+    --global)
+      SCOPE="global"
+      ;;
+    --project-root|--config|--models-file)
+      if [ "$#" -lt 2 ]; then
+        echo "Error: $1 requires a value." >&2
+        usage >&2
+        exit 1
+      fi
+      case "$1" in
+        --project-root) PROJECT_ROOT="$2" ;;
+        --config) CONFIG_PATH="$2" ;;
+        --models-file) MODELS_FILE="$2" ;;
+      esac
       shift
-      MODELS_FILE="$1"
       ;;
     -h|--help)
       usage
@@ -100,16 +120,41 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-# Determine config paths: use --config if provided, else default to global
+# Emit deprecation warning unless called from wrapper
+if [ "${SETUP_MODEL_CHOICES_FROM_WRAPPER:-0}" != "1" ]; then
+  echo "Warning: setup-global-model-choices.sh is deprecated; use setup-model-choices.sh instead." >&2
+fi
+
+# Determine config paths: use --config if provided, else apply scope logic
 if [ -n "$CONFIG_PATH" ]; then
+  # Legacy --config path, existing behavior
   TARGET_FILE="$(cd "$(dirname "$CONFIG_PATH")" && pwd)/$(basename "$CONFIG_PATH")"
   CONFIG_DIR="$(dirname "$TARGET_FILE")"
+elif [ "$SCOPE" = "local" ]; then
+  # Local project scope
+  if [ -n "$PROJECT_ROOT" ]; then
+    requested_root="$PROJECT_ROOT"
+    if ! PROJECT_ROOT="$(cd "$requested_root" 2>/dev/null && pwd)"; then
+      echo "Error: --project-root '$requested_root' not found." >&2
+      exit 1
+    fi
+  else
+    PROJECT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  fi
+  CONFIG_DIR="$PROJECT_ROOT"
+  TARGET_FILE="$PROJECT_ROOT/opencode.jsonc"
 else
+  # Global scope (default if no scope or --global specified)
   CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
   TARGET_FILE="$CONFIG_DIR/opencode.jsonc"
 fi
 
-BACKUP_DIR="$CONFIG_DIR/backups"
+# Keep local backups out of the project tree (scratch is disposable/gitignored).
+if [ "$SCOPE" = "local" ] && [ -z "$CONFIG_PATH" ]; then
+  BACKUP_DIR="$PROJECT_ROOT/.scratch/cache/model-choices-backups"
+else
+  BACKUP_DIR="$CONFIG_DIR/backups"
+fi
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 
 WORK_DIR="$(mktemp -d)"
@@ -387,9 +432,11 @@ fi
 
 if command -v opencode >/dev/null 2>&1; then
   VAL_HOME="$WORK_DIR/val-home"
-  mkdir -p "$VAL_HOME/.config/opencode"
+  VAL_PROJECT="$WORK_DIR/val-project"
+  mkdir -p "$VAL_HOME/.config/opencode" "$VAL_PROJECT"
   cp "$CANDIDATE_FILE" "$VAL_HOME/.config/opencode/opencode.jsonc"
-  if ! HOME="$VAL_HOME" XDG_CONFIG_HOME="$VAL_HOME/.config" XDG_DATA_HOME="$VAL_HOME/.local/share" XDG_CACHE_HOME="$VAL_HOME/.cache" XDG_STATE_HOME="$VAL_HOME/.local/state" opencode debug config --pure >/dev/null; then
+  # Run from an empty project dir so a cwd opencode.jsonc cannot leak into validation.
+  if ! ( cd "$VAL_PROJECT" && HOME="$VAL_HOME" XDG_CONFIG_HOME="$VAL_HOME/.config" XDG_DATA_HOME="$VAL_HOME/.local/share" XDG_CACHE_HOME="$VAL_HOME/.cache" XDG_STATE_HOME="$VAL_HOME/.local/state" opencode debug config --pure >/dev/null ); then
     echo "Error: candidate OpenCode configuration failed schema validation; no files were modified." >&2
     exit 1
   fi

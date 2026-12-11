@@ -107,7 +107,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 # Check required files
-for file in recommend-models.py setup-global-model-choices.sh guard-project.py; do
+for file in recommend-models.py setup-model-choices.sh setup-global-model-choices.sh guard-project.py; do
   if [ ! -f "$TOOLKIT_DIR/$file" ]; then
     echo "Error: Missing required file: $TOOLKIT_DIR/$file" >&2
     exit 1
@@ -170,18 +170,18 @@ fi
 
 # Dry-run model setup
 echo ""
-echo "2. Model choices (setup-global-model-choices.sh):"
+echo "2. Model choices (setup-model-choices.sh):"
 if [ "$GLOBAL_MODELS" -eq 1 ]; then
   if [ "$VERBOSE" -eq 1 ]; then
-    "$TOOLKIT_DIR/setup-global-model-choices.sh" --models-file "$CANDIDATE_TEMP" --dry-run 2>&1 | sed 's/^/   /'
+    "$TOOLKIT_DIR/setup-model-choices.sh" --global --models-file "$CANDIDATE_TEMP" --dry-run 2>&1 | sed 's/^/   /'
   else
-    "$TOOLKIT_DIR/setup-global-model-choices.sh" --models-file "$CANDIDATE_TEMP" --dry-run 2>/dev/null | sed 's/^/   /'
+    "$TOOLKIT_DIR/setup-model-choices.sh" --global --models-file "$CANDIDATE_TEMP" --dry-run 2>/dev/null | sed 's/^/   /'
   fi
 else
   if [ "$VERBOSE" -eq 1 ]; then
-    "$TOOLKIT_DIR/setup-global-model-choices.sh" --config "$PROJECT_ROOT/opencode.jsonc" --models-file "$CANDIDATE_TEMP" --dry-run 2>&1 | sed 's/^/   /'
+    "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --models-file "$CANDIDATE_TEMP" --dry-run 2>&1 | sed 's/^/   /'
   else
-    "$TOOLKIT_DIR/setup-global-model-choices.sh" --config "$PROJECT_ROOT/opencode.jsonc" --models-file "$CANDIDATE_TEMP" --dry-run 2>/dev/null | sed 's/^/   /'
+    "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --models-file "$CANDIDATE_TEMP" --dry-run 2>/dev/null | sed 's/^/   /'
   fi
 fi
 
@@ -233,15 +233,15 @@ fi
 # 3. Apply models
 if [ "$GLOBAL_MODELS" -eq 1 ]; then
   if [ "$VERBOSE" -eq 1 ]; then
-    "$TOOLKIT_DIR/setup-global-model-choices.sh" --models-file "$PROJECT_ROOT/candidate_models.json" 2>&1
+    "$TOOLKIT_DIR/setup-model-choices.sh" --global --models-file "$PROJECT_ROOT/candidate_models.json" 2>&1
   else
-    "$TOOLKIT_DIR/setup-global-model-choices.sh" --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null
+    "$TOOLKIT_DIR/setup-model-choices.sh" --global --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null
   fi
 else
   if [ "$VERBOSE" -eq 1 ]; then
-    "$TOOLKIT_DIR/setup-global-model-choices.sh" --config "$PROJECT_ROOT/opencode.jsonc" --models-file "$PROJECT_ROOT/candidate_models.json" 2>&1
+    "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --models-file "$PROJECT_ROOT/candidate_models.json" 2>&1
   else
-    "$TOOLKIT_DIR/setup-global-model-choices.sh" --config "$PROJECT_ROOT/opencode.jsonc" --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null
+    "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null
   fi
 fi
 
