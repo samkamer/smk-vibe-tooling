@@ -4,8 +4,9 @@ Initialize or refresh a project for safe agent work.
 
 Re-runnable at any time: creates a single gitignored `.scratch/` workspace,
 merges an OpenCode permission policy into the project config (V1 `permission`
-now, V2 `permissions` when the installed CLI supports it), and writes an agent
-policy document. Command templates are installed only with `--install-commands`.
+now, V2 `permissions` when the installed CLI supports it), references the agent
+policy via `instructions`, and semantically verifies the written config. Command
+templates are installed only with `--install-commands`.
 """
 
 import argparse
@@ -23,7 +24,22 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 POLICY_VERSION = 1
 SCRATCH_SUBDIRS = ("tmp", "cache", "toolchains", "logs")
 GITIGNORE_ENTRY = "/.scratch/"
+POLICY_INSTRUCTION = "docs/agent-policy.md"
 COMMAND_FILES = ("handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md")
+
+# Effects ordered weakest -> strongest; used to never downgrade an existing rule.
+EFFECT_RANK = {"allow": 1, "ask": 2, "deny": 3}
+
+SUDO_DENY_PATTERNS = (
+    "sudo",
+    "sudo *",
+    "sudo -*",
+    "sudo -* *",
+    "env sudo *",
+    "command sudo *",
+    "/usr/bin/sudo *",
+    "/bin/sudo *",
+)
 
 V1_PERMISSION = {
     "external_directory": "ask",
@@ -32,18 +48,27 @@ V1_PERMISSION = {
         "$HOME/.aws/*": "deny",
         "$HOME/.gnupg/*": "deny",
     },
-    "bash": {
-        "sudo *": "deny",
-    },
+    "bash": {pattern: "deny" for pattern in SUDO_DENY_PATTERNS},
     "task": {"*": "ask", "explore": "allow", "general": "deny"},
 }
 
+# Ordered broad->narrow: V2 evaluates rules last-match-wins, so denies lead and
+# the toolkit dir + live opencode DB are re-allowed afterwards.
 V2_PERMISSIONS = [
-    {"action": "external_directory", "resource": "*", "effect": "ask"},
+    {"action": "external_directory", "resource": "*", "effect": "deny"},
+    {"action": "external_directory", "resource": f"{SCRIPT_DIR}/*", "effect": "allow"},
+    {
+        "action": "external_directory",
+        "resource": "$HOME/.local/share/opencode/opencode.db*",
+        "effect": "allow",
+    },
     {"action": "read", "resource": "$HOME/.ssh/*", "effect": "deny"},
     {"action": "read", "resource": "$HOME/.aws/*", "effect": "deny"},
     {"action": "read", "resource": "$HOME/.gnupg/*", "effect": "deny"},
-    {"action": "shell", "resource": "sudo *", "effect": "deny"},
+    *(
+        {"action": "shell", "resource": pattern, "effect": "deny"}
+        for pattern in SUDO_DENY_PATTERNS
+    ),
     {"action": "subagent", "resource": "*", "effect": "ask"},
     {"action": "subagent", "resource": "explore", "effect": "allow"},
     {"action": "subagent", "resource": "general", "effect": "deny"},
@@ -53,12 +78,17 @@ POLICY_DOC = """# Agent Access & Environment Policy
 
 policy_version: {policy_version}
 
+This policy is loaded through the project's `instructions` setting.
+
 ## Workspace boundary
 - Treat the project root as the trust boundary. Do not read, write, or execute
   against paths outside it without explicit user approval.
 - Before any external access, state the absolute path/command, read vs write,
   why the workspace cannot satisfy it, the scope/duration, and the local
   alternative you rejected. Only then request approval.
+- OpenCode enforces the boundary: V1 sets `external_directory: ask`; V2 denies
+  outside access and re-allows only the toolkit directory and the live
+  `~/.local/share/opencode/opencode.db*` database.
 - Never access `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config`, `~/.local/share`,
   other repositories, `/etc`, or `/var` without approval (secrets stay denied).
 
@@ -73,16 +103,17 @@ policy_version: {policy_version}
 ## System tools and toolchains
 - Read/execute system-installed tools needed for build, test, and lint
   (for example `python3`, `node`, `git`, `rg`, `make`, compilers).
-- Do not install packages globally, run `sudo`, modify shell startup files, or
-  edit the global OpenCode configuration without explicit approval.
+- Do not install packages globally, modify shell startup files, or edit the
+  global OpenCode configuration without explicit approval.
+- `sudo` is denied, including `env sudo`, `command sudo`, and absolute paths.
 - Prefer project-local pinned toolchains under `.scratch/toolchains` only when
   version compatibility requires it.
 
 ## Sub-agents
 - Sub-agents inherit these constraints; do not delegate an external-access
   decision to a sub-agent.
-- Keep `explore` read-only. Do not let sub-agents edit or launch further
-  sub-agents without approval.
+- Keep `explore` read-only: its shell/bash is denied. Do not let sub-agents
+  edit or launch further sub-agents without approval.
 """
 
 
@@ -92,14 +123,45 @@ def strip_jsonc(text: str) -> str:
     return re.sub(r",(\s*[}\]])", r"\1", no_comments)
 
 
-def merge_dict(base: dict, overlay: dict) -> dict:
+def _stronger_effect(a: str, b: str) -> str:
+    """Return the stronger of two effects (deny > ask > allow)."""
+    return a if EFFECT_RANK.get(a, 0) >= EFFECT_RANK.get(b, 0) else b
+
+
+def merge_permission(base: dict, desired: dict) -> dict:
+    """Merge desired permission rules into base without weakening existing values."""
     merged = dict(base)
-    for key, value in overlay.items():
-        if isinstance(merged.get(key), dict) and isinstance(value, dict):
-            merged[key] = merge_dict(merged[key], value)
+    for key, want in desired.items():
+        have = merged.get(key)
+        if have is None:
+            merged[key] = want
+        elif isinstance(have, dict) and isinstance(want, dict):
+            merged[key] = merge_permission(have, want)
+        elif isinstance(have, str) and isinstance(want, str):
+            merged[key] = _stronger_effect(have, want)
         else:
-            merged[key] = value
+            # Type mismatch: keep the existing value rather than risk weakening it.
+            merged[key] = have
     return merged
+
+
+def add_policy_instruction(cfg: dict) -> dict:
+    """Ensure the agent policy doc is referenced by the project's instructions."""
+    existing = cfg.get("instructions")
+    if existing is None:
+        cfg["instructions"] = [POLICY_INSTRUCTION]
+    elif isinstance(existing, str):
+        if existing != POLICY_INSTRUCTION:
+            cfg["instructions"] = [existing, POLICY_INSTRUCTION]
+    elif isinstance(existing, list):
+        if POLICY_INSTRUCTION not in existing:
+            cfg["instructions"] = existing + [POLICY_INSTRUCTION]
+    else:
+        print(
+            "Warning: 'instructions' is neither a string nor a list; leaving as-is.",
+            file=sys.stderr,
+        )
+    return cfg
 
 
 def isolated_env(home: Path) -> dict:
@@ -137,6 +199,124 @@ def validate_config_text(config_text: str) -> tuple[bool, str]:
     return True, "valid"
 
 
+def resolve_config_text(config_text: str) -> tuple[dict | None, str]:
+    """Return the CLI-resolved config (isolated HOME + empty cwd), or (None, detail)."""
+    opencode = shutil.which("opencode")
+    if not opencode:
+        return None, "opencode CLI unavailable"
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp)
+        project = home / "project"
+        project.mkdir()
+        config_dir = home / ".config" / "opencode"
+        config_dir.mkdir(parents=True)
+        (config_dir / "opencode.jsonc").write_text(config_text, encoding="utf-8")
+        result = subprocess.run(
+            [opencode, "debug", "config", "--pure"],
+            cwd=project,
+            env=isolated_env(home),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            return None, (result.stderr or result.stdout or "").strip()
+        try:
+            return json.loads(result.stdout), ""
+        except json.JSONDecodeError as exc:
+            return None, f"could not parse resolved config: {exc}"
+
+
+def _last_rule_effect(rules: list, action: str, resource: str) -> str | None:
+    effect = None
+    for rule in rules:
+        if (
+            isinstance(rule, dict)
+            and rule.get("action") == action
+            and rule.get("resource") == resource
+        ):
+            effect = rule.get("effect", effect)
+    return effect
+
+
+def semantic_problems(resolved: dict, permission_format: str) -> list[str]:
+    """Return a list of policy expectations the resolved config fails to meet."""
+    problems: list[str] = []
+
+    instructions = resolved.get("instructions")
+    if isinstance(instructions, list):
+        has_policy = POLICY_INSTRUCTION in instructions
+    else:
+        has_policy = instructions == POLICY_INSTRUCTION
+    if not has_policy:
+        problems.append(f"instructions missing {POLICY_INSTRUCTION}")
+
+    secrets = ("$HOME/.ssh/*", "$HOME/.aws/*", "$HOME/.gnupg/*")
+
+    if permission_format == "v2":
+        rules = resolved.get("permissions")
+        if not isinstance(rules, list):
+            problems.append("missing 'permissions' ruleset")
+            return problems
+        if _last_rule_effect(rules, "external_directory", "*") != "deny":
+            problems.append("external_directory '*' is not denied")
+        for resource in (f"{SCRIPT_DIR}/*", "$HOME/.local/share/opencode/opencode.db*"):
+            if _last_rule_effect(rules, "external_directory", resource) != "allow":
+                problems.append(f"external_directory allow missing for {resource}")
+        for secret in secrets:
+            if _last_rule_effect(rules, "read", secret) != "deny":
+                problems.append(f"read {secret} not denied")
+        if _last_rule_effect(rules, "shell", "sudo *") != "deny":
+            problems.append("shell 'sudo *' not denied")
+        agents = resolved.get("agents") if isinstance(resolved.get("agents"), dict) else {}
+        explore = agents.get("explore") if isinstance(agents.get("explore"), dict) else {}
+        eperms = explore.get("permissions") if isinstance(explore.get("permissions"), list) else []
+        if _last_rule_effect(eperms, "shell", "*") != "deny":
+            problems.append("agents.explore shell not denied")
+    else:
+        perm = resolved.get("permission") if isinstance(resolved.get("permission"), dict) else {}
+        if perm.get("external_directory") not in ("ask", "deny"):
+            problems.append("external_directory is not ask/deny")
+        read = perm.get("read") if isinstance(perm.get("read"), dict) else {}
+        for secret in secrets:
+            if read.get(secret) != "deny":
+                problems.append(f"read {secret} not denied")
+        bash = perm.get("bash") if isinstance(perm.get("bash"), dict) else {}
+        if bash.get("sudo *") != "deny":
+            problems.append("bash 'sudo *' not denied")
+        agents = resolved.get("agent") if isinstance(resolved.get("agent"), dict) else {}
+        explore = agents.get("explore") if isinstance(agents.get("explore"), dict) else {}
+        eperm = explore.get("permission") if isinstance(explore.get("permission"), dict) else {}
+        explore_bash = eperm.get("bash")
+        if not (
+            explore_bash == "deny"
+            or (isinstance(explore_bash, dict) and explore_bash.get("*") == "deny")
+        ):
+            problems.append("agent.explore bash not denied")
+
+    return problems
+
+
+def verify_written_config(config_text: str, permission_format: str) -> bool:
+    """Post-write semantic check. Missing CLI is non-fatal; mismatches are fatal."""
+    resolved, detail = resolve_config_text(config_text)
+    if resolved is None:
+        if "unavailable" in detail:
+            return True
+        print(
+            f"Error: could not resolve written config for verification: {detail}",
+            file=sys.stderr,
+        )
+        return False
+    problems = semantic_problems(resolved, permission_format)
+    if problems:
+        print("Error: written config failed semantic verification:", file=sys.stderr)
+        for problem in problems:
+            print(f"  - {problem}", file=sys.stderr)
+        return False
+    return True
+
+
 def detect_permission_format() -> str:
     """Return 'v2' when the CLI accepts the ordered permissions ruleset, else 'v1'."""
     if not shutil.which("opencode"):
@@ -163,14 +343,69 @@ def apply_policy(cfg: dict, permission_format: str) -> dict:
     out = dict(cfg)
     if permission_format == "v2":
         existing = out.get("permissions")
-        rules = list(existing) if isinstance(existing, list) else []
-        missing = [dict(rule) for rule in V2_PERMISSIONS if rule not in rules]
-        out["permissions"] = rules + missing
+        rules = [dict(rule) for rule in existing] if isinstance(existing, list) else []
+        for desired in V2_PERMISSIONS:
+            same = [
+                rule
+                for rule in rules
+                if isinstance(rule, dict)
+                and rule.get("action") == desired["action"]
+                and rule.get("resource") == desired["resource"]
+            ]
+            # Never append a rule weaker than one already present (last-match-wins).
+            if any(
+                EFFECT_RANK.get(rule.get("effect"), 0)
+                >= EFFECT_RANK.get(desired["effect"], 0)
+                for rule in same
+            ):
+                continue
+            rules.append(dict(desired))
+        out["permissions"] = rules
+
+        agents = out.get("agents") if isinstance(out.get("agents"), dict) else {}
+        explore = agents.get("explore") if isinstance(agents.get("explore"), dict) else {}
+        perms = (
+            list(explore["permissions"])
+            if isinstance(explore.get("permissions"), list)
+            else []
+        )
+        deny_shell = {"action": "shell", "resource": "*", "effect": "deny"}
+        if not any(
+            isinstance(rule, dict)
+            and rule.get("action") == "shell"
+            and rule.get("resource") == "*"
+            and EFFECT_RANK.get(rule.get("effect"), 0) >= EFFECT_RANK["deny"]
+            for rule in perms
+        ):
+            perms.append(deny_shell)
+        explore["permissions"] = perms
+        agents["explore"] = explore
+        out["agents"] = agents
     else:
         existing = out.get("permission")
         base = existing if isinstance(existing, dict) else {}
-        out["permission"] = merge_dict(base, V1_PERMISSION)
-    return out
+        out["permission"] = merge_permission(base, V1_PERMISSION)
+
+        agents = out.get("agent") if isinstance(out.get("agent"), dict) else {}
+        explore = agents.get("explore") if isinstance(agents.get("explore"), dict) else {}
+        perm = (
+            explore.get("permission")
+            if isinstance(explore.get("permission"), dict)
+            else {}
+        )
+        bash_perm = perm.get("bash")
+        if isinstance(bash_perm, dict):
+            bash_perm = merge_permission(bash_perm, {"*": "deny"})
+        elif isinstance(bash_perm, str):
+            bash_perm = _stronger_effect(bash_perm, "deny")
+        else:
+            bash_perm = {"*": "deny"}
+        perm["bash"] = bash_perm
+        explore["permission"] = perm
+        agents["explore"] = explore
+        out["agent"] = agents
+
+    return add_policy_instruction(out)
 
 
 def ensure_scratch(root: Path, dry_run: bool, changes: list[str]) -> None:
@@ -254,6 +489,9 @@ def write_config(
 
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(new_text, encoding="utf-8")
+
+    if not verify_written_config(new_text, permission_format):
+        return False
     return True
 
 

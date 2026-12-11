@@ -53,7 +53,7 @@ required (verified in the prior planning session).
    - `tools/` has 12 scripts + 4 templates + `candidate_models.example.json`.
    - No `tests/`, `.scratch/`, `.git/`, `.github/`, `snapcraft.yaml`.
 5. `export PATH="$EXTRACT_DIR/tools:$PATH"`.
-6. From at least 3 dirs (`~`, `/tmp`, a fresh `git init` project):
+6. From at least 3 dirs (`~`, `.scratch/tmp`, a fresh `git init` project):
    `setup-vibe.sh --help`, `recommend-models.py --help`, `guard-project.py --help`,
    and `setup-vibe.sh --dry-run` in the temp project → exit 0, no errors.
 7. Confirm no absolute-path breakage from running outside the extracted dir.
