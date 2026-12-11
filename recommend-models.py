@@ -1102,7 +1102,14 @@ def _print_cost_ranking_section(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Simulate USD cost of OpenCode sessions and audit opencode.jsonc models."
+        description="Simulate USD cost of OpenCode sessions and audit opencode.jsonc models.",
+        epilog=(
+            "Examples:\n"
+            "  %(prog)s --engine-select --output candidate_models.json\n"
+            "  %(prog)s --rank-select --output candidate_models.json\n"
+            "  %(prog)s --complex-model 1 --routine-model 2 --output candidate_models.json\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--db",
