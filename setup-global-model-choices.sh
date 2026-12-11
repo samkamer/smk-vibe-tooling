@@ -8,6 +8,7 @@ MODELS_FILE=""
 CONFIG_PATH=""
 SCOPE=""
 PROJECT_ROOT=""
+TOOLKIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
   cat <<'EOF'
@@ -208,11 +209,20 @@ if [ "$CLI_VERSION" = "v2" ]; then
     }
   },
   "permissions": [
-    {"action": "external_directory", "resource": "*", "effect": "ask"},
+    {"action": "external_directory", "resource": "*", "effect": "deny"},
+    {"action": "external_directory", "resource": "__TOOLKIT_DIR__/*", "effect": "allow"},
+    {"action": "external_directory", "resource": "$HOME/.local/share/opencode/opencode.db*", "effect": "allow"},
     {"action": "read", "resource": "$HOME/.ssh/*", "effect": "deny"},
     {"action": "read", "resource": "$HOME/.aws/*", "effect": "deny"},
     {"action": "read", "resource": "$HOME/.gnupg/*", "effect": "deny"},
+    {"action": "shell", "resource": "sudo", "effect": "deny"},
     {"action": "shell", "resource": "sudo *", "effect": "deny"},
+    {"action": "shell", "resource": "sudo -*", "effect": "deny"},
+    {"action": "shell", "resource": "sudo -* *", "effect": "deny"},
+    {"action": "shell", "resource": "env sudo *", "effect": "deny"},
+    {"action": "shell", "resource": "command sudo *", "effect": "deny"},
+    {"action": "shell", "resource": "/usr/bin/sudo *", "effect": "deny"},
+    {"action": "shell", "resource": "/bin/sudo *", "effect": "deny"},
     {"action": "subagent", "resource": "*", "effect": "ask"},
     {"action": "subagent", "resource": "explore", "effect": "allow"},
     {"action": "subagent", "resource": "general", "effect": "deny"}
@@ -262,7 +272,12 @@ else
     },
     "explore": {
       "mode": "subagent",
-      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017"
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+      "permission": {
+        "bash": {
+          "*": "deny"
+        }
+      }
     },
     "build": {
       "disable": true
@@ -277,7 +292,14 @@ else
       "$HOME/.config/*": "ask"
     },
     "bash": {
-      "sudo *": "deny"
+      "sudo": "deny",
+      "sudo *": "deny",
+      "sudo -*": "deny",
+      "sudo -* *": "deny",
+      "env sudo *": "deny",
+      "command sudo *": "deny",
+      "/usr/bin/sudo *": "deny",
+      "/bin/sudo *": "deny"
     },
     "task": {
       "*": "ask",
@@ -292,6 +314,12 @@ else
   }
 }
 EOF
+fi
+
+# Inject the toolkit path into the V2 allow rule (heredoc is single-quoted).
+if [ "$CLI_VERSION" = "v2" ]; then
+  escaped_toolkit=$(printf '%s' "$TOOLKIT_DIR" | sed 's/[&|\\]/\\&/g')
+  sed -i "s|__TOOLKIT_DIR__|$escaped_toolkit|g" "$TEMPLATE_FILE"
 fi
 
 # Apply --models-file substitutions to the template before merging
