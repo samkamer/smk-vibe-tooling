@@ -645,7 +645,9 @@ Also required to pass: `bash -n ./*.sh`, `python3 -m py_compile ./*.py`, optiona
 ## 19. Backward Compatibility
 
 - All new CLI flags are additive; existing invocations and defaults are unchanged.
-- `setup-global-model-choices.sh` remains global-first when `--config` is omitted.
+- `setup-global-model-choices.sh` remains global-first when `--config` is omitted. It will be
+  deprecated in favor of `setup-model-choices.sh` (§24.1), kept as a compatibility wrapper
+  until a future release removes it.
 - `recommend-models.py` session/audit/`--save`-with-rank behavior is unchanged when new
   flags are absent.
 - No changes to file formats except the already-supported `candidate_models.json` shape
@@ -751,3 +753,36 @@ setup-vibe.sh --help
   path across upgrades.
 - Prerequisites and deep troubleshooting remain centralized in
   `opencode_toolkit_getting_started_guide.md`; install guides stay minimal.
+
+---
+
+## 24. Planned Follow-Up Features (tracked issues)
+
+> Status: **planned**; tracked as issues #22, #23, #24 and draft PRs #19, #20, #21.
+> Implementation order: #22 (local model setup) → #23 (show model setup) → #24 (guard hardening).
+
+### 24.1 Local project model setup (#22 / PR #19)
+- Add `--local`/`--global` to `setup-global-model-choices.sh`; `--local` targets
+  `<project-root>/opencode.jsonc` (default: git top-level or cwd).
+- New `setup-model-choices.sh` wrapper (default `--local`) forwarding the existing flags.
+- Deprecate `setup-global-model-choices.sh`: help banner plus a stderr warning when invoked
+  directly, suppressed when called by the wrapper. Remove in a future release.
+- `setup-vibe.sh` uses the wrapper; add a snap app.
+- Acceptance: local/global targets work; the wrapper emits no deprecation warning; direct use warns.
+
+### 24.2 Model visibility (#23 / PR #20)
+- New `show-model-setup.py`: `--global`, `--local`, `--effective` (default all), `--state`,
+  `--json`, `--project-root`.
+- Shows `model`, `small_model`, and `agent.*.model` with source and effective values.
+- Default prints a TUI-state hint without reading the state file; `--state` reads
+  `${XDG_STATE_HOME:-~/.local/state}/opencode/model.json`.
+- Honor `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `SNAP_REAL_HOME`.
+- Acceptance: read-only, no network, XDG-aware, graceful missing/malformed state.
+
+### 24.3 Guardrail hardening (#24 / PR #21)
+- Merge project-only `instructions: ["docs/agent-policy.md"]`.
+- V1 keeps `external_directory: ask`; V2 emits `deny` with allows for the toolkit dir and
+  `$HOME/.local/share/opencode/opencode.db*`.
+- Broader sudo patterns; per-agent bash (`explore` deny); semantic post-write verification.
+- Align installer templates; replace `/tmp` with `.scratch/tmp` in templates/docs.
+- Acceptance: policy loaded, active schema verified, stronger existing values not weakened.
