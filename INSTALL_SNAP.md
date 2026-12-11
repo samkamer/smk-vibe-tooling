@@ -25,19 +25,22 @@ Snap namespaces every command under the snap name. Commands are run as
 
 Strict confinement cannot see hidden directories such as `~/.local` or
 `~/.config` through the `home` interface. To let the toolkit read the live
-OpenCode database and read/write the OpenCode config, connect the two
-`personal-files` plugs **once** after installing:
+OpenCode database, read/write the OpenCode config, and read the TUI model
+state, connect the `personal-files` plugs **once** after installing:
 
 ```bash
 sudo snap connect vibe-toolkit:opencode-data
 sudo snap connect vibe-toolkit:opencode-config
+sudo snap connect vibe-toolkit:opencode-state
 ```
 
 - `opencode-data` grants access to `~/.local/share/opencode` (session DB).
 - `opencode-config` grants access to `~/.config/opencode` (global config).
+- `opencode-state` grants read access to `~/.local/state/opencode` (TUI model
+  state, used by `show-model-setup --state`).
 
 Connections persist across `snap refresh` and normal command runs. Re-run the
-two commands only after `snap remove vibe-toolkit` and a fresh install.
+connections only after `snap remove vibe-toolkit` and a fresh install.
 
 Without the connections, `recommend-models` falls back to catalog-only pricing
 (it cannot read session history), and global setup cannot write
@@ -62,6 +65,8 @@ vibe-toolkit.setup-vibe
 ```bash
 vibe-toolkit.setup-vibe               # One-command greenfield setup
 vibe-toolkit.recommend-models         # Model selection and cost analysis
+vibe-toolkit.setup-model-choices      # Install model choices (project-local by default)
+vibe-toolkit.show-model-setup         # Show global/local/effective model config
 vibe-toolkit.guard-project            # Project guardrails setup
 vibe-toolkit.compare-opencode-runs    # Compare session costs
 vibe-toolkit.active-compute-time      # Report assistant message timing
@@ -129,8 +134,8 @@ separately.
 
 **Snap confinement / permission errors**
 - The snap uses strict confinement with `home`, `network`, and a read-only
-  `/usr/bin` plug. Hidden paths under `~/.local` and `~/.config` need the
-  one-time `personal-files` connections described in
+  `/usr/bin` plug. Hidden paths under `~/.local`, `~/.local/state`, and
+  `~/.config` need the one-time `personal-files` connections described in
   [One-time snap connections](#one-time-snap-connections-strict-confinement).
   For other paths outside these, prefer the
   [tar.gz install guide](INSTALL_TARBALL.md), which runs under your own user

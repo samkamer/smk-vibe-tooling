@@ -26,7 +26,7 @@ vibe-toolkit.setup-vibe
 ### tar.gz (quick)
 
 ```bash
-VERSION=1.0.5
+VERSION=1.1.0
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
 mkdir -p ~/.local/opt/vibe-toolkit
@@ -44,11 +44,16 @@ name (`<command>`). Each supports `--help`.
 ```bash
 setup-vibe                # One-command greenfield setup
 recommend-models          # Model selection and cost analysis
+setup-model-choices       # Install model choices (project-local by default)
+show-model-setup          # Show global/local/effective model config
 guard-project             # Project guardrails setup
 compare-opencode-runs     # Compare session costs
 active-compute-time       # Report assistant message timing
 zdrcompliant-model-search # Search ZDR-compliant models
 ```
+
+`setup-global-model-choices` is deprecated: it still works, but prefer
+`setup-model-choices` (pass `--global` for the old global-config behavior).
 
 ## Scenarios
 

@@ -32,10 +32,16 @@ External-directory access defaults to **ask**: the agent must state the absolute
 Run from the toolkit directory:
 
 ```bash
-chmod +x setup-global-model-choices.sh global-handoff-setup.sh \
+chmod +x setup-model-choices.sh setup-global-model-choices.sh global-handoff-setup.sh \
          recommend-models.py compare_opencode_runs.py active_compute_time.py \
-         guard-project.py zdrcompliant-model-search.sh
+         guard-project.py zdrcompliant-model-search.sh show-model-setup.py
 ```
+
+> **Deprecated:** `setup-global-model-choices.sh` still works (a deprecation
+> warning is printed) but is superseded by `setup-model-choices.sh`, which is
+> **project-local by default**; pass `--global` for the old global behavior.
+> Examples below that use the old name remain valid during the deprecation
+> window.
 
 Recommended first: let `recommend-models.py` analyze your recent sessions. With no session IDs it uses the **20 most recent root sessions** (use `--recent N` for a different count, or `--recent 0` for all):
 
@@ -108,7 +114,9 @@ Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/
 | File | Category | Purpose |
 | ----- | ----- | ----- |
 | `setup-vibe.sh` | Setup | One-command greenfield setup for new projects. Auto-selects models (frontier/cheap tiers), installs guardrails, installs optional commands, and validates the final config. No flags needed for first-time use; supports `--dry-run`, `--yes-apply`, `--global-models`, `--global-commands`, and other options for repeat runs. Gracefully falls back from session metrics → catalog → hardcoded defaults if network is unavailable. **Recommended for first-time users.** |
-| `setup-global-model-choices.sh` | Installer | Safely deep-merges (or overwrites with `--overwrite`) the `complex` / `routine` Tab profiles, cheap `@explore` sub-agent pinning, and `@general` restrictions into `~/.config/opencode/opencode.jsonc` with schema pre-validation and backups. Pass `--models-file candidate_models.json` to substitute model slugs saved by `recommend-models.py`. Pass `--config <path>` to target a project-local `opencode.jsonc` instead of the global config. |
+| `setup-model-choices.sh` | Installer | **Recommended** wrapper that installs model choices into the **project-local** `opencode.jsonc` by default (pass `--global` for `~/.config/opencode/opencode.jsonc`). Forwards `--models-file`, `--dry-run`, `--overwrite`, `--strict`, and `--project-root`; rejects `--config` (use the deprecated script for a custom path). |
+| `setup-global-model-choices.sh` | Installer (deprecated) | Legacy installer. Safely deep-merges (or overwrites with `--overwrite`) the `complex` / `routine` Tab profiles, cheap `@explore` sub-agent pinning, and `@general` restrictions into `~/.config/opencode/opencode.jsonc` with schema pre-validation and backups. Supports `--local`/`--global`/`--project-root` and `--config <path>`. Prints a deprecation warning; use `setup-model-choices.sh` instead. |
+| `show-model-setup.py` | Viewer | Read-only report of configured models: global, project-local, and merged effective config, plus optional TUI state. Flags: `--global`, `--local`, `--effective`, `--state` (additive), `--json`, and `--project-root`. Honors `XDG_CONFIG_HOME`/`XDG_STATE_HOME`/`SNAP_REAL_HOME`. |
 | `global-handoff-setup.sh` | Installer | Installs `handoff.md`, `resume.md`, `handoff-auto.md`, `resume-auto.md`, and `guard-project.md` into `~/.config/opencode/commands/` with `644` permissions and timestamped backups. |
 | `handoff.md` & `resume.md` | Slash Commands | Standard checkpoint pair (< 350 words) with an explicit `Active File Map` (`path:start-end`) so fresh sessions read target files directly without `@explore` scans. |
 | `handoff-auto.md` & `resume-auto.md` | Slash Commands | Variants that add a `## Routing Hint` (`ROUTINE` vs. `COMPLEX`) for sessions using `openrouter/auto` or `openrouter/auto-code`. |
