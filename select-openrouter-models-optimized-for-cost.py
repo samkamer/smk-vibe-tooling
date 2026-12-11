@@ -240,6 +240,13 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    print(
+        "Warning: select-openrouter-models-optimized-for-cost.py is deprecated; "
+        "use 'recommend-models.py --engine-select --output candidate_models.json' "
+        "then 'setup-model-choices.sh' instead.",
+        file=sys.stderr,
+    )
+
     if args.no_validate and args.require_validation:
         parser.error("--no-validate and --require-validation are mutually exclusive.")
 

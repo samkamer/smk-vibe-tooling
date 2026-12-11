@@ -5060,3 +5060,42 @@ def test_active_compute_time_last_flag(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "root2" in result.stdout and "root1" in result.stdout
     assert "TOTAL (ALL LISTED)" in result.stdout
+
+
+def test_guard_project_dry_runs_outside_git_worktree(tmp_path):
+    # #33: outside a project (no git work tree), default to preview, write nothing.
+    work = tmp_path / "notproject"
+    work.mkdir()
+    env = _init_env(tmp_path)
+
+    result = run("guard-project.py", cwd=work, env=env)  # no --project-root
+
+    assert result.returncode == 0, result.stderr
+    assert "[dry-run]" in result.stdout
+    assert not (work / "opencode.jsonc").exists()
+    assert not (work / ".scratch").exists()
+
+
+def test_guard_project_applies_inside_git_worktree(tmp_path):
+    # #33: inside a git work tree, no --project-root still applies.
+    work = tmp_path / "proj"
+    work.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=work, check=True)
+    env = _init_env(tmp_path)
+
+    result = run("guard-project.py", cwd=work, env=env)  # no --project-root
+
+    assert result.returncode == 0, result.stderr
+    assert (work / "opencode.jsonc").exists()
+
+
+def test_select_script_prints_deprecation_warning(monkeypatch, tmp_path, capsys):
+    # #34: deprecated script points users at the pinned two-step flow.
+    module = _load_select_module()
+    monkeypatch.setattr(module, "fetch_models", lambda: _fake_select_catalog())
+    monkeypatch.setattr(module.shutil, "which", lambda _name: None)
+
+    rc, _ = _run_select(module, monkeypatch, tmp_path, ["--no-validate"])
+
+    assert rc == 0
+    assert "deprecated" in capsys.readouterr().err.lower()

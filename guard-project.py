@@ -540,6 +540,21 @@ def install_commands(root: Path, dry_run: bool, changes: list[str]) -> None:
         target.chmod(0o644)
 
 
+def _inside_git_worktree(root: Path) -> bool:
+    """True when root is inside a git work tree (used to gate apply vs dry-run)."""
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except (OSError, FileNotFoundError):
+        return False
+    return result.returncode == 0 and result.stdout.strip() == "true"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Initialize or refresh project directories, OpenCode permissions, and agent policy."
@@ -547,8 +562,11 @@ def main() -> int:
     parser.add_argument(
         "--project-root",
         type=Path,
-        default=Path.cwd(),
-        help="Project root to initialize (default: current directory).",
+        default=None,
+        help=(
+            "Project root to initialize (default: current directory). Outside a "
+            "git work tree, the run defaults to --dry-run (preview only)."
+        ),
     )
     parser.add_argument(
         "--config",
@@ -574,10 +592,22 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    root = args.project_root.expanduser().resolve()
+    explicit_root = args.project_root is not None
+    root = (args.project_root or Path.cwd()).expanduser().resolve()
     if not root.is_dir():
         print(f"Error: project root not found: {root}", file=sys.stderr)
         return 1
+
+    # Safe default: outside a project, preview instead of mutating an arbitrary dir.
+    dry_run = args.dry_run
+    if not explicit_root and not dry_run and not _inside_git_worktree(root):
+        print(
+            f"Notice: {root} is not inside a project (git work tree); "
+            "running as --dry-run. Re-run inside your project, pass "
+            "--project-root, or 'git init' to apply.",
+            file=sys.stderr,
+        )
+        dry_run = True
 
     config_path = args.config or (root / "opencode.jsonc")
     permission_format = (
@@ -587,15 +617,15 @@ def main() -> int:
     )
 
     changes: list[str] = []
-    ensure_scratch(root, args.dry_run, changes)
-    update_gitignore(root, args.dry_run, changes)
-    write_policy_doc(root, args.dry_run, changes)
-    if not write_config(config_path, permission_format, args.dry_run, changes):
+    ensure_scratch(root, dry_run, changes)
+    update_gitignore(root, dry_run, changes)
+    write_policy_doc(root, dry_run, changes)
+    if not write_config(config_path, permission_format, dry_run, changes):
         return 1
     if args.install_commands:
-        install_commands(root, args.dry_run, changes)
+        install_commands(root, dry_run, changes)
 
-    prefix = "[dry-run] " if args.dry_run else ""
+    prefix = "[dry-run] " if dry_run else ""
     print(f"{prefix}Initialized or refreshed {root} (permission format: {permission_format}, policy_version: {POLICY_VERSION})")
     for change in changes:
         print(f"{prefix}- {change}")
