@@ -12,7 +12,7 @@ import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-COMMAND_FILES = ["handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md"]
+COMMAND_FILES = ["handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md", "adopt-best-practices.md"]
 
 
 def run(script, *args, cwd, env=None):
@@ -5123,5 +5123,5 @@ def test_release_tarball_includes_all_command_templates(tmp_path):
     archive = dist / "vibe-toolkit-0.0.0-test.tar.gz"
     with tarfile.open(archive) as tar:
         names = set(tar.getnames())
-    for name in ("handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md"):
+    for name in ("handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md", "adopt-best-practices.md"):
         assert f"vibe-toolkit-0.0.0-test/tools/{name}" in names

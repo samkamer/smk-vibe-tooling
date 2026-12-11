@@ -31,7 +31,7 @@ The guard is idempotent and will:
   now, V2 `permissions` when the installed CLI supports it);
 - write `docs/agent-policy.md` with the external-access reason protocol;
 - with `--install-commands`, install/update `handoff`, `resume`, `handoff-auto`,
-  `resume-auto`, and `guard-project` command templates.
+  `resume-auto`, `guard-project`, and `adopt-best-practices` command templates.
 
 Do not weaken existing permissions or overwrite unrelated config keys. Report
 the permission format emitted, files created, and any validation warning.
