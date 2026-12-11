@@ -356,6 +356,10 @@ The `--optimize-for` flag selects a model-selection strategy across three roles 
 - Graceful fallback if DB unavailable
 
 **Open-Weighted Fallback Cascade:**
+- Open-source status comes from catalog metadata: OpenRouter's
+  `is_open_weight` flag, then `hugging_face_id`, then the legacy
+  `OPEN_SOURCE_MODELS` slug allowlist (for schema-2 caches, offline caches, and
+  direct-provider models).
 - Prioritizes open-source models in target regime
 - If none found, cascades: Regime 3 → Regime 2 → Regime 1
 - Last resort: closed-source from target regime
