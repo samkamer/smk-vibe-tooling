@@ -2,6 +2,27 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [1.1.1] - 2026-12-12
+
+### Added
+- Opinionated zero-arg defaults: `compare_opencode_runs.py` lists recent sessions;
+  `active_compute_time.py` measures the most recent root session (`--last N`).
+
+### Changed
+- `recommend-models.py`: default `--optimize-for` is now `balanced` (was `cheapest`),
+  matching the documented cost/capability default.
+- `guard-project.py`: outside a git work tree (and without `--project-root`) it runs
+  as `--dry-run` with guidance instead of mutating an arbitrary directory.
+- Docs: added a "Default Behavior (zero arguments)" doctrine section.
+
+### Deprecated
+- `select-openrouter-models-optimized-for-cost.py`: prints a deprecation warning and
+  points to `recommend-models.py --engine-select --output` + `setup-model-choices.sh`.
+
+### Fixed
+- Guard: string-form `permission.bash`/`read` values (e.g. `"bash": "allow"`) are now
+  normalized and hardened instead of failing semantic verification.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added
