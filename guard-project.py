@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-POLICY_VERSION = 1
+POLICY_VERSION = 2
 SCRATCH_SUBDIRS = ("tmp", "cache", "toolchains", "logs")
 GITIGNORE_ENTRY = "/.scratch/"
 POLICY_INSTRUCTION = "docs/agent-policy.md"
@@ -117,20 +117,33 @@ This policy is loaded through the project's `instructions` setting.
 
 ## Engineering Practices & Human-in-the-Loop
 
-This section is project-agnostic. It defines minimum guarantees and where a
+Core invariant: automation may TIGHTEN guarantees; any LOOSENING (removing a
+check, skipping a review, loosening a permission, disabling a gate) requires
+explicit human approval.
+
+The full project-agnostic engineering-practices and HITL doctrine is written to
+`docs/engineering-practices.md` (kept out of always-loaded context). Use
+`/adopt-best-practices` for project-specific recommendations.
+"""
+
+PRACTICES_DOC = """# Engineering Practices & Human-in-the-Loop
+
+policy_version: {policy_version}
+
+This document is project-agnostic. It defines minimum guarantees and where a
 human must be in the loop. Language- or stack-specific tools and owners are
 proposed per project by `/adopt-best-practices`; they are not hardcoded here.
 
-How this is enforced: this document is loaded via `instructions` (instructed
-behavior). Runtime/sandbox constraints live in the `permission`/`permissions`
-block. Human merge/tag gates are enforced by the platform's branch-protection
-rules and CODEOWNERS (see "Recommended platform settings").
+How this is enforced: `docs/agent-policy.md` is loaded via `instructions`
+(instructed behavior); runtime/sandbox constraints live in the
+`permission`/`permissions` block; human merge/tag gates SHOULD be enforced by the
+platform's branch-protection rules and CODEOWNERS (see below).
 
-### Core invariant
+## Core invariant
 Automation may TIGHTEN guarantees; any LOOSENING (removing a check, skipping a
 review, loosening a permission, disabling a gate) requires explicit human approval.
 
-### Automated guarantees (must pass)
+## Automated guarantees (must pass)
 - Change discipline: small single-purpose changes; meaningful commits; PR flow;
   linear/protected default branch.
 - Build and tests pass before merge.
@@ -144,7 +157,7 @@ review, loosening a permission, disabling a gate) requires explicit human approv
 - Safe defaults: least privilege; external access asked/denied; destructive
   actions preview by default; overwrites backed up.
 
-### Human-in-the-loop checkpoints
+## Human-in-the-loop checkpoints
 Who approves is defined by the project's branch-protection rules and CODEOWNERS,
 not hardcoded here.
 - Merge approval (a human reviews the diff before merge).
@@ -159,7 +172,7 @@ not hardcoded here.
 - Incident and rollback sign-off.
 - Session-handoff QA: a human confirms `/handoff` and `/resume` match workspace state.
 
-### Recommended platform settings (manual; not enforceable in-repo)
+## Recommended platform settings (manual; not enforceable in-repo)
 - Require an approving review and passing status checks before merge.
 - Require linear history; block force-push and deletion on the default branch.
 - Protect release tags; require human sign-off before publishing.
@@ -493,15 +506,43 @@ def update_gitignore(root: Path, dry_run: bool, changes: list[str]) -> None:
     path.write_text(existing + prefix + GITIGNORE_ENTRY + "\n", encoding="utf-8")
 
 
-def write_policy_doc(root: Path, dry_run: bool, changes: list[str]) -> None:
-    path = root / "docs" / "agent-policy.md"
-    content = POLICY_DOC.format(policy_version=POLICY_VERSION)
-    if path.exists() and path.read_text(encoding="utf-8") == content:
+def _write_doc(path: Path, content: str, dry_run: bool, changes: list[str]) -> None:
+    """Write a generated doc, backing up an existing differing copy (never silent)."""
+    existing = path.read_text(encoding="utf-8") if path.exists() else None
+    if existing == content:
         return
     changes.append(f"write {path}")
-    if not dry_run:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+    if dry_run:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if existing is not None:
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = path.with_name(f"{path.name}.{timestamp}.bak")
+        n = 1
+        while backup.exists():
+            backup = path.with_name(f"{path.name}.{timestamp}.{n}.bak")
+            n += 1
+        backup.write_text(existing, encoding="utf-8")
+        changes.append(f"backup {path} -> {backup}")
+    path.write_text(content, encoding="utf-8")
+
+
+def write_policy_doc(root: Path, dry_run: bool, changes: list[str]) -> None:
+    _write_doc(
+        root / "docs" / "agent-policy.md",
+        POLICY_DOC.format(policy_version=POLICY_VERSION),
+        dry_run,
+        changes,
+    )
+
+
+def write_practices_doc(root: Path, dry_run: bool, changes: list[str]) -> None:
+    _write_doc(
+        root / "docs" / "engineering-practices.md",
+        PRACTICES_DOC.format(policy_version=POLICY_VERSION),
+        dry_run,
+        changes,
+    )
 
 
 def write_config(
@@ -670,6 +711,7 @@ def main() -> int:
     ensure_scratch(root, dry_run, changes)
     update_gitignore(root, dry_run, changes)
     write_policy_doc(root, dry_run, changes)
+    write_practices_doc(root, dry_run, changes)
     if not write_config(config_path, permission_format, dry_run, changes):
         return 1
     if args.install_commands:

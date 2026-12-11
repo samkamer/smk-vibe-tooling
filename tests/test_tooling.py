@@ -1612,7 +1612,8 @@ def test_guard_project_scaffolds_project(tmp_path):
     assert "$HOME/.ssh/*" in cfg["permission"]["read"]
 
     policy = (project / "docs" / "agent-policy.md").read_text()
-    assert "policy_version: 1" in policy
+    assert "policy_version: 2" in policy
+    assert (project / "docs" / "engineering-practices.md").is_file()
     assert not (project / ".opencode" / "commands").exists()
 
 
@@ -5125,3 +5126,32 @@ def test_release_tarball_includes_all_command_templates(tmp_path):
         names = set(tar.getnames())
     for name in ("handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md", "adopt-best-practices.md"):
         assert f"vibe-toolkit-0.0.0-test/tools/{name}" in names
+    assert "vibe-toolkit-0.0.0-test/docs/engineering-practices.md" in names
+
+
+def test_guard_generated_policy_docs_match_embedded_constants():
+    # Keep POLICY_DOC/PRACTICES_DOC byte-identical to the checked-in docs.
+    module = _load_guard_project_module()
+    assert module.POLICY_DOC.format(policy_version=module.POLICY_VERSION) == (
+        REPO_ROOT / "docs" / "agent-policy.md"
+    ).read_text(encoding="utf-8")
+    assert module.PRACTICES_DOC.format(policy_version=module.POLICY_VERSION) == (
+        REPO_ROOT / "docs" / "engineering-practices.md"
+    ).read_text(encoding="utf-8")
+
+
+def test_guard_backs_up_customized_policy_doc(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "docs").mkdir()
+    (project / "docs" / "agent-policy.md").write_text("CUSTOM POLICY\n")
+    env = _init_env(tmp_path)
+
+    result = run(
+        "guard-project.py", "--project-root", str(project),
+        "--permission-format", "v1", cwd=project, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    backups = list((project / "docs").glob("agent-policy.md.*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text() == "CUSTOM POLICY\n"
