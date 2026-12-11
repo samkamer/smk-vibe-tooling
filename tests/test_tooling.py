@@ -2780,7 +2780,8 @@ def test_auto_select_no_models_evaluates_full_catalog(monkeypatch, tmp_path, cap
     }
     rc = _run_main_raw(
         module,
-        ["--db", str(db), "--auto-select", "--save", str(tmp_path / "cand.json")],
+        ["--db", str(db), "--auto-select", "--optimize-for", "cheapest",
+         "--save", str(tmp_path / "cand.json")],
         monkeypatch,
         pricing,
     )
@@ -2838,7 +2839,7 @@ def test_catalog_only_auto_select_saves(monkeypatch, tmp_path):
     save = tmp_path / "cand.json"
     rc = _run_main_raw(
         module,
-        ["--catalog-only", "--auto-select", "--save", str(save)],
+        ["--catalog-only", "--auto-select", "--optimize-for", "cheapest", "--save", str(save)],
         monkeypatch,
         _regime_pricing(),
     )
@@ -5011,3 +5012,51 @@ def test_guard_project_handles_string_permission_values(tmp_path):
     cfg = json.loads(config.read_text())
     assert cfg["permission"]["bash"]["sudo *"] == "deny"
     assert cfg["permission"]["read"]["$HOME/.ssh/*"] == "deny"
+
+
+# ---------------------------------------------------------------------------
+# 1.1.1 opinionated-defaults batch (#30, #31, #32)
+# ---------------------------------------------------------------------------
+
+
+def test_recommend_models_default_optimize_for_is_balanced():
+    module = _load_recommend_models_module()
+    assert module.DEFAULT_OPTIMIZE_FOR == "balanced"
+
+
+def test_compare_opencode_runs_defaults_to_list(tmp_path):
+    db = tmp_path / "opencode.db"
+    _create_empty_sessions_db(db)
+    default = subprocess.run(
+        ["python3", str(REPO_ROOT / "compare_opencode_runs.py"), "--db", str(db)],
+        text=True, capture_output=True, check=False,
+    )
+    explicit = subprocess.run(
+        ["python3", str(REPO_ROOT / "compare_opencode_runs.py"), "--db", str(db), "--list"],
+        text=True, capture_output=True, check=False,
+    )
+    assert default.returncode == 0, default.stderr
+    assert default.stdout == explicit.stdout
+
+
+def test_active_compute_time_defaults_to_latest_session(tmp_path):
+    db = tmp_path / "opencode.db"
+    _create_hierarchy_db(db)
+    result = subprocess.run(
+        ["python3", str(REPO_ROOT / "active_compute_time.py"), "--db", str(db)],
+        text=True, capture_output=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "root" in result.stdout
+
+
+def test_active_compute_time_last_flag(tmp_path):
+    db = tmp_path / "opencode.db"
+    _create_many_sessions_db(db, num_roots=3, num_children=0)
+    result = subprocess.run(
+        ["python3", str(REPO_ROOT / "active_compute_time.py"), "--db", str(db), "--last", "2"],
+        text=True, capture_output=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "root2" in result.stdout and "root1" in result.stdout
+    assert "TOTAL (ALL LISTED)" in result.stdout

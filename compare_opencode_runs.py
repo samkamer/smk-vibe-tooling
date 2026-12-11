@@ -630,6 +630,10 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    # With no mode requested, default to a read-only recent-sessions listing.
+    if not args.list and not args.continuous and not args.handoff:
+        args.list = True
+
     since_ms = None
     if args.days is not None:
         if args.days <= 0:

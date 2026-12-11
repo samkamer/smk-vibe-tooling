@@ -34,6 +34,8 @@ from opencode_config import (
 from opencode_sessions import connect_readonly, expand_with_subagents, fetch_recent_root_sessions
 
 DEFAULT_SAVE_PATH = Path("candidate_models.json")
+# Cost-effective default: best cost/capability trade-off (not absolute cheapest).
+DEFAULT_OPTIMIZE_FOR = "balanced"
 
 # Per-model catalog record. Numeric rates plus optional open-weight metadata.
 ModelRates = dict[str, float | bool | str | None]
@@ -1276,7 +1278,7 @@ def main() -> int:
     parser.add_argument(
         "--optimize-for",
         choices=["cheapest", "balanced", "optimal", "open-weighted", "maxxed"],
-        default="cheapest",
+        default=DEFAULT_OPTIMIZE_FOR,
         metavar="MODE",
         help=(
             "Model selection strategy: "
