@@ -35,7 +35,7 @@ Write `.handoff.md` using these exact Markdown sections:
     - Never: ~/.ssh, ~/.aws, ~/.gnupg, ~/.config, other repos, /etc, /var
     - System tools: read/execute allowed; no installs/sudo without approval
     - Sub-agents: same rules; explore read-only
-    - policy_version: 1
+    - policy_version: 2
 
     ## Active File Map (Read Directly on Resume)
     - `path/to/file.ext:10-85` — <key functions/classes & role>

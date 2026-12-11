@@ -11,7 +11,7 @@ required (verified in the prior planning session).
   handoff-auto, resume-auto) so `SCRIPT_DIR`/`TOOLKIT_DIR` resolve unchanged.
 - `tools/` also includes `candidate_models.example.json`.
 - `docs/` holds `INSTALL_TARBALL.md`, the getting-started guide, `guard-project.md`,
-  and reference copies of the 4 templates.
+  and reference copies of the command templates.
 - EXCLUDE from tar.gz: `tests/`, `.scratch/`, `.git/`, `.github/`,
   `snapcraft.yaml`, `SPEC.md`, `INSTALL_SNAP.md`, `enhancement.md`, `fixplan.md`.
 - Root `README.md` becomes a distribution-agnostic choice page.
@@ -50,7 +50,7 @@ required (verified in the prior planning session).
    `~/.local/opt` during verification without approval).
 4. Assert structure:
    - `docs/` has INSTALL_TARBALL.md + guide; NO SPEC/INSTALL_SNAP/enhancement/fixplan.
-   - `tools/` has 12 scripts + 4 templates + `candidate_models.example.json`.
+   - `tools/` has 12 scripts + command templates + `candidate_models.example.json`.
    - No `tests/`, `.scratch/`, `.git/`, `.github/`, `snapcraft.yaml`.
 5. `export PATH="$EXTRACT_DIR/tools:$PATH"`.
 6. From at least 3 dirs (`~`, `.scratch/tmp`, a fresh `git init` project):

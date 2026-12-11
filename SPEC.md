@@ -132,7 +132,7 @@ Rules:
 2. Require `python3`.
 3. Require these files in `TOOLKIT_DIR`: `recommend-models.py`,
    `setup-global-model-choices.sh`, `guard-project.py`. If `--local-commands` also
-   require the five command templates (`handoff.md`, `resume.md`, `handoff-auto.md`,
+   require the command templates (`handoff.md`, `resume.md`, `handoff-auto.md`,
    `resume-auto.md`, `guard-project.md`). If `--global-commands` also require
    `global-handoff-setup.sh`. Missing → exit `1` with the exact path.
 4. `opencode` CLI optional (used only for final validation).
@@ -589,7 +589,7 @@ where specified). To use *only* the global config, the project must have no loca
   `--global-*`, to `~/.config/opencode/` and `~/.config/opencode/commands/`.
 - No reads/writes to `~/.ssh`, `~/.aws`, `~/.gnupg`, other repos, `/etc`, `/var`.
 - Network is read-only (catalog fetch) and only used for model auditing.
-- Respects the repo `docs/agent-policy.md` (`policy_version: 1`).
+- Respects the repo `docs/agent-policy.md` (`policy_version: 2`).
 
 ---
 

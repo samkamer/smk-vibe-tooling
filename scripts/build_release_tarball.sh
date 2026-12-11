@@ -23,7 +23,7 @@ cp "${ROOT}/handoff.md" "${ROOT}/resume.md" "${ROOT}/handoff-auto.md" "${ROOT}/r
 cp "${ROOT}/candidate_models.example.json" "${BUILD}/tools/"
 
 # User-facing docs bundled in the archive.
-cp "${ROOT}/INSTALL_TARBALL.md" "${ROOT}/opencode_toolkit_getting_started_guide.md" "${ROOT}/guard-project.md" "${BUILD}/docs/"
+cp "${ROOT}/INSTALL_TARBALL.md" "${ROOT}/opencode_toolkit_getting_started_guide.md" "${ROOT}/guard-project.md" "${ROOT}/docs/engineering-practices.md" "${BUILD}/docs/"
 # Reference copies of the templates alongside the docs.
 cp "${ROOT}/handoff.md" "${ROOT}/resume.md" "${ROOT}/handoff-auto.md" "${ROOT}/resume-auto.md" "${ROOT}/adopt-best-practices.md" "${BUILD}/docs/"
 
