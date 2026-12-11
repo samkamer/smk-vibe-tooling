@@ -13,6 +13,7 @@ from opencode_sessions import (
     assistant_intervals,
     connect_readonly,
     expand_with_subagents,
+    fetch_recent_root_sessions,
     summed_interval_ms,
     union_interval_ms,
 )
@@ -57,11 +58,27 @@ def main() -> int:
         help="union: merge overlapping intervals (default); sum: add intervals independently.",
     )
     parser.add_argument(
+        "--last",
+        type=int,
+        default=1,
+        metavar="N",
+        help=(
+            "With no session IDs, measure the N most recent root sessions "
+            "(default: 1)."
+        ),
+    )
+    parser.add_argument(
         "session_ids",
-        nargs="+",
-        help="One or more OpenCode session IDs (ses_...).",
+        nargs="*",
+        help=(
+            "OpenCode session IDs (ses_...). Defaults to the most recent root "
+            "session(s) when omitted."
+        ),
     )
     args = parser.parse_args()
+
+    if args.last < 1:
+        parser.error("--last must be a positive integer.")
 
     try:
         conn = connect_readonly(args.db)
@@ -70,13 +87,22 @@ def main() -> int:
         return 1
 
     with conn:
+        session_ids = args.session_ids
+        if not session_ids:
+            session_ids = fetch_recent_root_sessions(conn, args.last)
+            if not session_ids:
+                print(
+                    "No root sessions found in the database; nothing to measure.",
+                    file=sys.stderr,
+                )
+                return 0
         print(f"DURATION MODE: {args.mode}")
         print(f"{'SESSION ID':<30} {'TURNS':>7} {'ACTIVE MINUTES':>16} {'FORMATTED':>14}")
         print("-" * 71)
         grand_ms = 0
         grand_turns = 0
         grand_intervals = []
-        for sid in args.session_ids:
+        for sid in session_ids:
             ms, turns, intervals = measure_session(conn, sid, not args.no_subs, args.mode)
             grand_turns += turns
             grand_intervals.extend(intervals)
@@ -87,7 +113,7 @@ def main() -> int:
         if args.mode == "union":
             grand_ms = union_interval_ms(grand_intervals)
 
-        if len(args.session_ids) > 1:
+        if len(session_ids) > 1:
             print("-" * 71)
             print(f"{'TOTAL (ALL LISTED)':<30} {grand_turns:>7} {grand_ms / 60000.0:>15.1f}m {format_duration(grand_ms):>14}")
 
