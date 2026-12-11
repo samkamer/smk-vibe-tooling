@@ -4463,3 +4463,155 @@ def test_engine_select_fallback_prints_labeled_sections(monkeypatch, tmp_path, c
     assert "[2] RANK CHOICES" in out_text
     assert "[3] ENGINE RECOMMENDATIONS" in out_text
     assert "recommended default (no workload)" in out_text
+
+
+# ---------------------------------------------------------------------------
+# setup-model-choices wrapper + setup-global-model-choices deprecation
+# ---------------------------------------------------------------------------
+
+
+def _mss_env(home):
+    home.mkdir(exist_ok=True)
+    return {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_STATE_HOME": str(home / ".local" / "state"),
+        "SNAP_REAL_HOME": "",
+    }
+
+
+def test_snapcraft_defines_setup_model_choices_app():
+    text = (REPO_ROOT / "snapcraft.yaml").read_text()
+    assert "setup-model-choices:" in text
+    assert "command: bin/setup-model-choices.sh" in text
+
+
+def test_setup_global_model_choices_help_has_deprecation_banner(tmp_path):
+    result = run("setup-global-model-choices.sh", "--help", cwd=tmp_path)
+    assert result.returncode == 0
+    assert "deprecated" in result.stdout.lower()
+    assert "setup-model-choices.sh" in result.stdout
+    # --help exits before the runtime warning is emitted.
+    assert "deprecated" not in result.stderr.lower()
+
+
+def test_setup_global_model_choices_warns_on_direct_invocation(tmp_path):
+    env = _mss_env(tmp_path / "home")
+    result = run("setup-global-model-choices.sh", "--dry-run", cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+    assert "deprecated" in result.stderr.lower()
+
+
+def test_setup_global_model_choices_warning_suppressed_by_env(tmp_path):
+    env = _mss_env(tmp_path / "home")
+    env["SETUP_MODEL_CHOICES_FROM_WRAPPER"] = "1"
+    result = run("setup-global-model-choices.sh", "--dry-run", cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+    assert "deprecated" not in result.stderr.lower()
+
+
+def test_setup_model_choices_defaults_to_local(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _mss_env(tmp_path / "home")
+
+    result = run("setup-model-choices.sh", cwd=project, env=env)
+    assert result.returncode == 0, result.stderr
+    assert (project / "opencode.jsonc").exists()
+    assert not (tmp_path / "home" / ".config" / "opencode" / "opencode.jsonc").exists()
+    assert "deprecated" not in result.stderr.lower()
+
+
+def test_setup_model_choices_global_target(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _mss_env(tmp_path / "home")
+
+    result = run("setup-model-choices.sh", "--global", cwd=project, env=env)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "home" / ".config" / "opencode" / "opencode.jsonc").exists()
+    assert not (project / "opencode.jsonc").exists()
+
+
+def test_setup_model_choices_project_root_and_models_file(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _mss_env(tmp_path / "home")
+    models = tmp_path / "candidate_models.json"
+    models.write_text(json.dumps({
+        "complex": "anthropic/claude-opus-4.6",
+        "routine": "deepseek/deepseek-v3.2",
+    }))
+
+    result = run(
+        "setup-model-choices.sh",
+        "--project-root", str(project),
+        "--models-file", str(models),
+        cwd=tmp_path,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    installed = json.loads((project / "opencode.jsonc").read_text())
+    assert installed["model"] == "openrouter/anthropic/claude-opus-4.6"
+    assert installed["small_model"] == "openrouter/deepseek/deepseek-v3.2"
+
+
+def test_setup_model_choices_rejects_config(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _mss_env(tmp_path / "home")
+    custom = tmp_path / "custom.jsonc"
+
+    result = run(
+        "setup-model-choices.sh",
+        "--config", str(custom),
+        cwd=project,
+        env=env,
+    )
+    assert result.returncode != 0
+    assert "config" in result.stderr.lower()
+    assert not custom.exists()
+
+
+def test_setup_model_choices_accepts_equals_form(tmp_path):
+    # #11: --project-root=VALUE is accepted and split before forwarding.
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _mss_env(tmp_path / "home")
+
+    result = run(
+        "setup-model-choices.sh",
+        f"--project-root={project}",
+        cwd=tmp_path,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (project / "opencode.jsonc").exists()
+
+
+def test_setup_model_choices_local_backups_under_scratch(tmp_path):
+    # #10: local backups must not create <project>/backups.
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _mss_env(tmp_path / "home")
+
+    assert run("setup-model-choices.sh", "--project-root", str(project),
+               cwd=tmp_path, env=env).returncode == 0
+    (project / "opencode.jsonc").write_text("{}\n")
+
+    result = run("setup-model-choices.sh", "--project-root", str(project),
+                 cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+    backups = list((project / ".scratch" / "cache" / "model-choices-backups").glob(
+        "opencode.jsonc.*.bak"))
+    assert len(backups) >= 1
+    assert not (project / "backups").exists()
+
+
+def test_setup_global_model_choices_missing_value_errors(tmp_path):
+    # #13: a trailing --config must fail cleanly, not raise "unbound variable".
+    env = _mss_env(tmp_path / "home")
+    result = run("setup-global-model-choices.sh", "--config", cwd=tmp_path, env=env)
+    assert result.returncode != 0
+    assert "requires a value" in result.stderr.lower()
+    assert "unbound variable" not in result.stderr.lower()
