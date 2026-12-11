@@ -4466,6 +4466,134 @@ def test_engine_select_fallback_prints_labeled_sections(monkeypatch, tmp_path, c
 
 
 # ---------------------------------------------------------------------------
+# #21 guard hardening: instructions, V1/V2 rules, no-weakening, verification
+# ---------------------------------------------------------------------------
+
+
+def test_guard_v1_asks_and_hardens():
+    module = _load_guard_project_module()
+    cfg = module.apply_policy({}, "v1")
+
+    perm = cfg["permission"]
+    assert perm["external_directory"] == "ask"
+    for pattern in ("sudo", "sudo *", "env sudo *", "/bin/sudo *"):
+        assert perm["bash"][pattern] == "deny"
+    assert cfg["agent"]["explore"]["permission"]["bash"] == {"*": "deny"}
+    assert cfg["instructions"] == ["docs/agent-policy.md"]
+
+
+def test_guard_v2_denies_then_allows():
+    module = _load_guard_project_module()
+    cfg = module.apply_policy({}, "v2")
+
+    rules = cfg["permissions"]
+    assert rules[0] == {
+        "action": "external_directory", "resource": "*", "effect": "deny"
+    }
+    resources = {
+        rule["resource"]: rule["effect"]
+        for rule in rules
+        if rule["action"] == "external_directory"
+    }
+    assert resources[f"{module.SCRIPT_DIR}/*"] == "allow"
+    assert resources["$HOME/.local/share/opencode/opencode.db*"] == "allow"
+    assert cfg["agents"]["explore"]["permissions"][0] == {
+        "action": "shell", "resource": "*", "effect": "deny"
+    }
+    assert cfg["instructions"] == ["docs/agent-policy.md"]
+
+
+def test_guard_v1_does_not_weaken_existing():
+    module = _load_guard_project_module()
+    existing = {
+        "permission": {
+            "external_directory": "deny",
+            "bash": {"sudo *": "allow"},
+            "read": {"$HOME/.ssh/*": "allow"},
+        }
+    }
+    out = module.apply_policy(existing, "v1")
+    assert out["permission"]["external_directory"] == "deny"  # kept strong
+    assert out["permission"]["bash"]["sudo *"] == "deny"      # upgraded
+    assert out["permission"]["read"]["$HOME/.ssh/*"] == "deny"  # upgraded
+
+
+def test_guard_v2_does_not_append_weaker_rule():
+    module = _load_guard_project_module()
+    existing = {
+        "permissions": [
+            {"action": "external_directory", "resource": "*", "effect": "deny"}
+        ]
+    }
+    out = module.apply_policy(existing, "v2")
+    ext_star = [
+        r for r in out["permissions"]
+        if r["action"] == "external_directory" and r["resource"] == "*"
+    ]
+    # Exactly one rule for the wildcard, and it stays deny (never weaker).
+    assert len(ext_star) == 1
+    assert ext_star[0]["effect"] == "deny"
+
+
+def test_guard_instructions_merge_preserves_existing():
+    module = _load_guard_project_module()
+    out = module.apply_policy({"instructions": ["docs/keep.md"]}, "v1")
+    assert out["instructions"] == ["docs/keep.md", "docs/agent-policy.md"]
+    # Idempotent: no duplicate policy entry on re-run.
+    again = module.apply_policy(out, "v1")
+    assert again["instructions"].count("docs/agent-policy.md") == 1
+
+
+def test_guard_semantic_verification_fails_on_mismatch(monkeypatch):
+    module = _load_guard_project_module()
+    monkeypatch.setattr(module, "resolve_config_text", lambda text: ({}, ""))
+    assert module.verify_written_config("{}", "v1") is False
+
+
+def test_guard_semantic_verification_passes_and_skips(monkeypatch):
+    module = _load_guard_project_module()
+    resolved = {
+        "instructions": ["docs/agent-policy.md"],
+        "permission": {
+            "external_directory": "ask",
+            "read": {
+                "$HOME/.ssh/*": "deny",
+                "$HOME/.aws/*": "deny",
+                "$HOME/.gnupg/*": "deny",
+            },
+            "bash": {"sudo *": "deny"},
+        },
+        "agent": {"explore": {"permission": {"bash": {"*": "deny"}}}},
+    }
+    monkeypatch.setattr(module, "resolve_config_text", lambda text: (resolved, ""))
+    assert module.verify_written_config("x", "v1") is True
+    # Missing CLI is non-fatal.
+    monkeypatch.setattr(
+        module, "resolve_config_text", lambda text: (None, "opencode CLI unavailable")
+    )
+    assert module.verify_written_config("x", "v1") is True
+
+
+def test_guard_project_merges_instructions_and_denies_explore(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _init_env(tmp_path)
+    config = project / "opencode.jsonc"
+    config.write_text('{"instructions": ["docs/keep.md"]}\n')
+
+    result = run(
+        "guard-project.py", "--project-root", str(project),
+        "--permission-format", "v1", cwd=project, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    cfg = json.loads(config.read_text())
+    assert cfg["instructions"] == ["docs/keep.md", "docs/agent-policy.md"]
+    assert cfg["permission"]["external_directory"] == "ask"
+    assert cfg["permission"]["bash"]["env sudo *"] == "deny"
+    assert cfg["agent"]["explore"]["permission"]["bash"] == {"*": "deny"}
+
+
+# ---------------------------------------------------------------------------
 # setup-model-choices wrapper + setup-global-model-choices deprecation
 # ---------------------------------------------------------------------------
 
