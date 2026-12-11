@@ -25,7 +25,7 @@ POLICY_VERSION = 1
 SCRATCH_SUBDIRS = ("tmp", "cache", "toolchains", "logs")
 GITIGNORE_ENTRY = "/.scratch/"
 POLICY_INSTRUCTION = "docs/agent-policy.md"
-COMMAND_FILES = ("handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md")
+COMMAND_FILES = ("handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md", "adopt-best-practices.md")
 
 # Effects ordered weakest -> strongest; used to never downgrade an existing rule.
 EFFECT_RANK = {"allow": 1, "ask": 2, "deny": 3}
