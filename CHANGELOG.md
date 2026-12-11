@@ -2,6 +2,16 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [1.1.2] - 2026-12-12
+
+### Fixed
+- Release tarball now packages all command templates that the installers read
+  from `tools/`. `guard-project.md` was previously only under `docs/`, so
+  `setup-vibe.sh --local-commands` / `--global-commands` and
+  `guard-project.py --install-commands` warned and skipped installing the
+  `/guard-project` slash command. Added a regression test that builds the
+  tarball and asserts every template is present in `tools/`.
+
 ## [1.1.1] - 2026-12-12
 
 ### Added

@@ -5099,3 +5099,29 @@ def test_select_script_prints_deprecation_warning(monkeypatch, tmp_path, capsys)
 
     assert rc == 0
     assert "deprecated" in capsys.readouterr().err.lower()
+
+
+def test_release_tarball_includes_all_command_templates(tmp_path):
+    # Regression: every template the installers read from SCRIPT_DIR (tools/)
+    # must be packaged there — guard-project.md was missing from 1.1.0/1.1.1.
+    import tarfile
+
+    dist = tmp_path / "dist"
+    result = subprocess.run(
+        [
+            "bash",
+            str(REPO_ROOT / "scripts" / "build_release_tarball.sh"),
+            "0.0.0-test",
+            str(dist),
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+    archive = dist / "vibe-toolkit-0.0.0-test.tar.gz"
+    with tarfile.open(archive) as tar:
+        names = set(tar.getnames())
+    for name in ("handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md"):
+        assert f"vibe-toolkit-0.0.0-test/tools/{name}" in names
