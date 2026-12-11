@@ -18,7 +18,7 @@ mkdir -p "${BUILD}/docs" "${BUILD}/tools"
 # All commands + shared modules go in tools/ so SCRIPT_DIR/TOOLKIT_DIR resolve.
 cp "${ROOT}"/*.sh "${ROOT}"/*.py "${BUILD}/tools/"
 # Working copies of the command templates (installers read them from SCRIPT_DIR).
-cp "${ROOT}/handoff.md" "${ROOT}/resume.md" "${ROOT}/handoff-auto.md" "${ROOT}/resume-auto.md" "${BUILD}/tools/"
+cp "${ROOT}/handoff.md" "${ROOT}/resume.md" "${ROOT}/handoff-auto.md" "${ROOT}/resume-auto.md" "${ROOT}/guard-project.md" "${BUILD}/tools/"
 # Example candidate file for reference.
 cp "${ROOT}/candidate_models.example.json" "${BUILD}/tools/"
 
