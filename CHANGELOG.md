@@ -2,6 +2,28 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [1.2.0] - 2026-12-12
+
+### Added
+- `/adopt-best-practices` command: model-driven, project-specific SWE best-practices
+  and human-in-the-loop recommendations, grounded in the doctrine. Advisory only —
+  writes a report to `.scratch/`, drafts GitHub issues, and files them via `gh` only
+  after explicit batch approval (existing labels only; deduped by an
+  `[adopt-best-practices]` title prefix).
+- Project-agnostic engineering-practices & HITL doctrine in
+  `docs/engineering-practices.md`. The always-injected `docs/agent-policy.md` now holds
+  only the core invariant + a pointer, keeping per-session context lean. `guard-project`
+  writes both docs.
+
+### Changed
+- `policy_version` → 2; `handoff`/`handoff-auto` templates and `SPEC.md` updated.
+- `guard-project` now backs up a differing `docs/agent-policy.md` /
+  `docs/engineering-practices.md` before overwriting (no silent loss of customization).
+
+### Fixed
+- `/adopt-best-practices`: clarified network use (only `gh` for approved issues);
+  dedupe via title prefix; label existence via `gh label list`; `.scratch/` create/fallback.
+
 ## [1.1.2] - 2026-12-12
 
 ### Fixed
