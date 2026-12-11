@@ -2494,6 +2494,24 @@ def test_recommend_models_optimize_for_new_modes():
     assert "maxxed" in result.stdout
 
 
+def test_recommend_models_help_shows_selection_examples():
+    """#10: --help includes an examples epilog for selection flags with --output."""
+    result = run("recommend-models.py", "--help", cwd=REPO_ROOT)
+    assert result.returncode == 0
+    assert "Examples:" in result.stdout
+    assert "--engine-select --output" in result.stdout
+    assert "--rank-select --output" in result.stdout
+    assert "--complex-model 1 --routine-model 2 --output" in result.stdout
+
+
+def test_recommend_models_help_hides_deprecated_flags():
+    """#10: deprecated --save/--auto-select stay hidden from --help."""
+    result = run("recommend-models.py", "--help", cwd=REPO_ROOT)
+    assert result.returncode == 0
+    assert "--save" not in result.stdout
+    assert "--auto-select" not in result.stdout
+
+
 def _rates_for_blended(per_million: float) -> dict:
     """Build a rates dict whose blended price (0.25*in + 0.75*out) == per_million ($/M)."""
     out_per_token = (per_million / 1_000_000.0) / 0.75
