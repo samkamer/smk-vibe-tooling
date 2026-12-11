@@ -25,7 +25,12 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from opencode_config import MODEL_TIERS, get_opencode_home, get_opencode_config_home, strip_jsonc
+from opencode_config import (
+    MODEL_TIERS,
+    get_opencode_config_home,
+    get_opencode_home,
+    extract_configured_models,
+)
 from opencode_sessions import connect_readonly, expand_with_subagents, fetch_recent_root_sessions
 
 DEFAULT_SAVE_PATH = Path("candidate_models.json")
@@ -243,29 +248,6 @@ class RegimeClassifier:
         return None, None, True
 
 
-def extract_configured_models(config_path: Path) -> list[tuple[str, str]]:
-    """Return list of (config_key_path, model_id) tuples from opencode.jsonc."""
-    if not config_path.exists():
-        raise FileNotFoundError(f"Config file not found at: {config_path}")
-
-    raw = config_path.read_text(encoding="utf-8")
-    cfg = json.loads(strip_jsonc(raw))
-    found: list[tuple[str, str]] = []
-
-    for top_key in ("model", "small_model"):
-        val = cfg.get(top_key)
-        if isinstance(val, str) and val.strip():
-            found.append((top_key, val.strip()))
-
-    agents = cfg.get("agent")
-    if isinstance(agents, dict):
-        for agent_name, agent_cfg in agents.items():
-            if isinstance(agent_cfg, dict) and not agent_cfg.get("disable", False):
-                m = agent_cfg.get("model")
-                if isinstance(m, str) and m.strip():
-                    found.append((f"agent.{agent_name}.model", m.strip()))
-
-    return found
 
 
 def check_config_models(config_path: Path, pricing: PricingMap, zdr: bool = False) -> int:
