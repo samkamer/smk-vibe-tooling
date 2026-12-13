@@ -119,6 +119,13 @@ for file in recommend-models.py setup-model-choices.sh setup-global-model-choice
   fi
 done
 
+OPENCODE_MAJOR="$(python3 "$SCRIPT_DIR/toolkit_version.py" --major 2>/dev/null || true)"
+if [ "$OPENCODE_MAJOR" = "2" ] && [ "$DRY_RUN" -eq 0 ]; then
+  echo "Error: vibe-toolkit 1.x targets OpenCode v1, but OpenCode v2 was detected." >&2
+  echo "Upgrade to vibe-toolkit 2.x to set up projects on OpenCode v2, or re-run with --dry-run to preview." >&2
+  exit 1
+fi
+
 if [ "$GLOBAL_COMMANDS" -eq 1 ]; then
   if [ ! -f "$TOOLKIT_DIR/global-handoff-setup.sh" ]; then
     echo "Error: Missing required file for --global-commands: $TOOLKIT_DIR/global-handoff-setup.sh" >&2

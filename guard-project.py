@@ -21,10 +21,10 @@ from datetime import datetime
 from pathlib import Path
 
 try:
-    from toolkit_version import TOOLKIT_VERSION
+    from toolkit_version import TOOLKIT_VERSION, detect_opencode
 except ModuleNotFoundError:  # loaded via importlib without the repo root on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from toolkit_version import TOOLKIT_VERSION
+    from toolkit_version import TOOLKIT_VERSION, detect_opencode
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 POLICY_VERSION = 2
@@ -556,6 +556,7 @@ def write_config(
     permission_format: str,
     dry_run: bool,
     changes: list[str],
+    skip_validation: bool = False,
 ) -> bool:
     existing_cfg = {}
     original_text = ""
@@ -576,7 +577,9 @@ def write_config(
         changes.append(f"unchanged {config_path}")
         return True
 
-    ok, detail = validate_config_text(new_text)
+    ok, detail = (True, "skipped (OpenCode v2: v1 line preview only)")
+    if not skip_validation:
+        ok, detail = validate_config_text(new_text)
     if not ok:
         print(f"Error: candidate config failed OpenCode validation: {detail}", file=sys.stderr)
         return False
@@ -694,6 +697,16 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    opcode = detect_opencode()
+    if opcode.is_v2 and not args.dry_run:
+        print(
+            "Error: vibe-toolkit 1.x targets OpenCode v1, but OpenCode v2 was detected.\n"
+            "Upgrade to vibe-toolkit 2.x to apply guardrails on OpenCode v2, or "
+            "re-run with --dry-run to preview.",
+            file=sys.stderr,
+        )
+        return 1
+
     explicit_root = args.project_root is not None
     root = (args.project_root or Path.cwd()).expanduser().resolve()
     if not root.is_dir():
@@ -712,18 +725,26 @@ def main() -> int:
         dry_run = True
 
     config_path = args.config or (root / "opencode.jsonc")
-    permission_format = (
-        detect_permission_format()
-        if args.permission_format == "auto"
-        else args.permission_format
-    )
+    if args.permission_format != "auto":
+        permission_format = args.permission_format
+    elif opcode.is_v2:
+        # v1 line emits v1 rules only; never probe --pure on OpenCode v2.
+        permission_format = "v1"
+    else:
+        permission_format = detect_permission_format()
 
     changes: list[str] = []
     ensure_scratch(root, dry_run, changes)
     update_gitignore(root, dry_run, changes)
     write_policy_doc(root, dry_run, changes)
     write_practices_doc(root, dry_run, changes)
-    if not write_config(config_path, permission_format, dry_run, changes):
+    if not write_config(
+        config_path,
+        permission_format,
+        dry_run,
+        changes,
+        skip_validation=opcode.is_v2,
+    ):
         return 1
     if args.install_commands:
         install_commands(root, dry_run, changes)

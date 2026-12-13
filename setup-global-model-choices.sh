@@ -39,43 +39,9 @@ Options:
 EOF
 }
 
-detect_cli_version() {
-    # Detect if CLI supports V2 "permissions" or only V1 "permission"
-    # Returns "v2" or "v1"
-    if ! command -v opencode &>/dev/null; then
-        echo "v1"
-        return
-    fi
-    
-    # Try to validate a V2 config probe in isolated environment
-    local tmpdir=$(mktemp -d)
-    local home_dir="$tmpdir/home"
-    mkdir -p "$home_dir/.config/opencode"
-    
-    cat > "$home_dir/.config/opencode/opencode.jsonc" <<'PROBE'
-{
-  "$schema": "https://opencode.ai/config.json",
-  "permissions": [
-    {"action": "external_directory", "resource": "*", "effect": "ask"}
-  ]
-}
-PROBE
-    
-    # Test with isolated HOME
-    local output
-    output=$(HOME="$home_dir" XDG_CONFIG_HOME="$home_dir/.config" opencode debug config --pure 2>&1 || true)
-    rm -rf "$tmpdir"
-    
-    # Check if error message mentions V2 not being supported
-    if echo "$output" | grep -q "V2 permissions are not supported"; then
-        echo "v1"
-    elif [ -z "$output" ] || ! echo "$output" | grep -q "Error"; then
-        # No error or empty output = V2 is supported
-        echo "v2"
-    else
-        # Some other error; default to v1
-        echo "v1"
-    fi
+detect_opencode_major() {
+    # Version-based detection only; OpenCode v2 removed `debug config --pure`.
+    python3 "$TOOLKIT_DIR/toolkit_version.py" --major 2>/dev/null || true
 }
 
 
@@ -182,66 +148,15 @@ if [ -n "$MODELS_FILE" ]; then
   fi
 fi
 
-# Detect CLI version and emit appropriate template
-CLI_VERSION=$(detect_cli_version)
+OPENCODE_MAJOR="$(detect_opencode_major)"
+if [ "$OPENCODE_MAJOR" = "2" ] && [ "$DRY_RUN" -eq 0 ]; then
+  echo "Error: vibe-toolkit 1.x targets OpenCode v1, but OpenCode v2 was detected." >&2
+  echo "Upgrade to vibe-toolkit 2.x to install models on OpenCode v2, or re-run with --dry-run to preview." >&2
+  exit 1
+fi
 
-if [ "$CLI_VERSION" = "v2" ]; then
-    # V2 template with "permissions" array
-    cat <<'EOF' > "$TEMPLATE_FILE"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "model": "openrouter/anthropic/claude-sonnet-4.6",
-  "small_model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-  "agent": {
-    "complex": {
-      "mode": "primary",
-      "description": "Frontier model for multi-file refactors, architecture, and complex debugging",
-      "model": "openrouter/anthropic/claude-sonnet-4.6",
-      "color": "warning"
-    },
-    "routine": {
-      "mode": "primary",
-      "description": "Fast, low-cost model for single-file edits, tests, and routine tasks",
-      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-      "color": "success"
-    },
-    "explore": {
-      "mode": "subagent",
-      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017"
-    },
-    "build": {
-      "disable": true
-    }
-  },
-  "permissions": [
-    {"action": "external_directory", "resource": "*", "effect": "deny"},
-    {"action": "external_directory", "resource": "__TOOLKIT_DIR__/*", "effect": "allow"},
-    {"action": "external_directory", "resource": "$HOME/.local/share/opencode/opencode.db*", "effect": "allow"},
-    {"action": "read", "resource": "$HOME/.ssh/*", "effect": "deny"},
-    {"action": "read", "resource": "$HOME/.aws/*", "effect": "deny"},
-    {"action": "read", "resource": "$HOME/.gnupg/*", "effect": "deny"},
-    {"action": "shell", "resource": "sudo", "effect": "deny"},
-    {"action": "shell", "resource": "sudo *", "effect": "deny"},
-    {"action": "shell", "resource": "sudo -*", "effect": "deny"},
-    {"action": "shell", "resource": "sudo -* *", "effect": "deny"},
-    {"action": "shell", "resource": "env sudo *", "effect": "deny"},
-    {"action": "shell", "resource": "command sudo *", "effect": "deny"},
-    {"action": "shell", "resource": "/usr/bin/sudo *", "effect": "deny"},
-    {"action": "shell", "resource": "/bin/sudo *", "effect": "deny"},
-    {"action": "subagent", "resource": "*", "effect": "ask"},
-    {"action": "subagent", "resource": "explore", "effect": "allow"},
-    {"action": "subagent", "resource": "general", "effect": "deny"}
-  ],
-  "compaction": {
-    "auto": true,
-    "keep": { "tokens": 15000 },
-    "buffer": "20%"
-  }
-}
-EOF
-else
-    # V1 template with "permission" object
-    cat <<'EOF' > "$TEMPLATE_FILE"
+# This line emits only the OpenCode v1 schema.
+cat <<'EOF' > "$TEMPLATE_FILE"
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "openrouter/anthropic/claude-sonnet-4.6",
@@ -319,13 +234,6 @@ else
   }
 }
 EOF
-fi
-
-# Inject the toolkit path into the V2 allow rule (heredoc is single-quoted).
-if [ "$CLI_VERSION" = "v2" ]; then
-  escaped_toolkit=$(printf '%s' "$TOOLKIT_DIR" | sed 's/[&|\\]/\\&/g')
-  sed -i "s|__TOOLKIT_DIR__|$escaped_toolkit|g" "$TEMPLATE_FILE"
-fi
 
 # Apply --models-file substitutions to the template before merging
 if [ -n "$MODELS_FILE" ]; then
@@ -463,7 +371,9 @@ else
   fi
 fi
 
-if command -v opencode >/dev/null 2>&1; then
+if [ "$OPENCODE_MAJOR" = "2" ]; then
+  echo "Warning: skipping schema validation on OpenCode v2 (v1 line preview only)." >&2
+elif command -v opencode >/dev/null 2>&1; then
   VAL_HOME="$WORK_DIR/val-home"
   VAL_PROJECT="$WORK_DIR/val-project"
   mkdir -p "$VAL_HOME/.config/opencode" "$VAL_PROJECT"

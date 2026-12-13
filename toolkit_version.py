@@ -100,9 +100,17 @@ def summary() -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Show toolkit and OpenCode compatibility.")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
+    parser.add_argument(
+        "--major",
+        action="store_true",
+        help="Print only the detected OpenCode major version (empty when unknown).",
+    )
     args = parser.parse_args(argv)
 
     info = detect_opencode()
+    if args.major:
+        print(info.major if info.major is not None else "")
+        return 0
     if args.json:
         print(
             json.dumps(

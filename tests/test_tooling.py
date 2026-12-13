@@ -5245,3 +5245,120 @@ def test_version_flags_across_entrypoints(tmp_path):
         result = run(script, "--version", cwd=REPO_ROOT, env=env)
         assert result.returncode == 0, f"{script}: {result.stderr}"
         assert "vibe-toolkit" in (result.stdout + result.stderr), script
+
+
+def _fake_opencode_v2(tmp_path, output="opencode v2.5.1"):
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir()
+    _write_version_binary(bindir / "opencode", output)
+    return bindir
+
+
+def _env_with_fake_opencode(tmp_path, path_to):
+    env = _init_env(tmp_path)
+    env["PATH"] = f"{path_to}:{os.environ.get('PATH', '')}"
+    return env
+
+
+def test_toolkit_version_major_cli(tmp_path):
+    bindir = _fake_opencode_v2(tmp_path)
+    env = os.environ.copy()
+    env["PATH"] = f"{bindir}:{env.get('PATH', '')}"
+    result = subprocess.run(
+        [str(REPO_ROOT / "toolkit_version.py"), "--major"],
+        cwd=REPO_ROOT,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "2"
+
+
+def test_v1_line_guard_blocks_writes_on_opencode_v2(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _env_with_fake_opencode(tmp_path, _fake_opencode_v2(tmp_path))
+
+    result = run(
+        "guard-project.py", "--project-root", str(project), cwd=project, env=env
+    )
+    assert result.returncode == 1
+    assert "Upgrade to vibe-toolkit 2.x" in result.stderr
+    assert not (project / "opencode.jsonc").exists()
+    assert not (project / ".scratch").exists()
+
+
+def test_v1_line_guard_allows_dry_run_on_opencode_v2(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _env_with_fake_opencode(tmp_path, _fake_opencode_v2(tmp_path))
+
+    result = run(
+        "guard-project.py", "--project-root", str(project), "--dry-run",
+        cwd=project, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "permission format: v1" in result.stdout
+    assert not (project / "opencode.jsonc").exists()
+
+
+def test_v1_line_model_setup_blocks_writes_on_opencode_v2(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _env_with_fake_opencode(tmp_path, _fake_opencode_v2(tmp_path))
+
+    result = run(
+        "setup-global-model-choices.sh", "--local",
+        "--project-root", str(project), cwd=project, env=env,
+    )
+    assert result.returncode == 1
+    assert "Upgrade to vibe-toolkit 2.x" in result.stderr
+    assert not (project / "opencode.jsonc").exists()
+
+
+def test_v1_line_model_setup_dry_run_skips_v2_validation(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _env_with_fake_opencode(tmp_path, _fake_opencode_v2(tmp_path))
+
+    result = run(
+        "setup-global-model-choices.sh", "--local",
+        "--project-root", str(project), "--dry-run", cwd=project, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "skipping schema validation on OpenCode v2" in result.stderr
+    assert not (project / "opencode.jsonc").exists()
+
+
+def test_v1_line_setup_vibe_blocks_on_opencode_v2(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _env_with_fake_opencode(tmp_path, _fake_opencode_v2(tmp_path))
+
+    result = run("setup-vibe.sh", "--project-root", str(project), cwd=project, env=env)
+    assert result.returncode == 1
+    assert "Upgrade to vibe-toolkit 2.x" in result.stderr
+
+
+def test_release_version_audit_checks_version_file(tmp_path):
+    root = tmp_path / "release"
+    root.mkdir()
+    (root / "VERSION").write_text("1.3.0\n", encoding="utf-8")
+    (root / "snapcraft.yaml").write_text("name: vibe-toolkit\nversion: '1.3.0'\n", encoding="utf-8")
+    script = REPO_ROOT / ".github" / "scripts" / "check_release_version.py"
+
+    ok = subprocess.run(
+        [str(script), "v1.3.0", "--root", str(root)],
+        text=True, capture_output=True, check=False,
+    )
+    assert ok.returncode == 0, ok.stderr
+
+    (root / "VERSION").write_text("1.2.5\n", encoding="utf-8")
+    mismatch = subprocess.run(
+        [str(script), "v1.2.5", "--root", str(root)],
+        text=True, capture_output=True, check=False,
+    )
+    assert mismatch.returncode == 1
+    assert "does not match snapcraft version" in mismatch.stderr

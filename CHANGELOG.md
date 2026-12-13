@@ -2,6 +2,22 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [1.3.0] - 2026-12-13
+
+### Added
+- `toolkit_version.py`, a single `VERSION` source, and `--version` on the setup
+  and guard entry points.
+- `docs/compatibility.md` describing the toolkit 1.x/2.x and OpenCode v1/v2 matrix.
+
+### Changed
+- This line targets OpenCode v1. On OpenCode v2 it now refuses real writes,
+  allows read-only and `--dry-run` previews, and directs users to upgrade to
+  vibe-toolkit 2.x.
+- The release audit now checks `VERSION` against `snapcraft.yaml`.
+
+### Fixed
+- Avoid probing schema support with `opencode debug config --pure` on v2.
+
 ## [1.2.0] - 2026-12-12
 
 ### Added
