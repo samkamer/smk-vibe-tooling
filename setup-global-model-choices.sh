@@ -34,6 +34,7 @@ Options:
   --models-file <path>     JSON file with "complex" and "routine" model IDs to substitute
                            into the template (e.g. candidate_models.json from recommend-models.py).
                            Optional "explore" key overrides small_model and the explore sub-agent.
+  --version                Show toolkit and OpenCode versions
   -h, --help               Show this help message
 EOF
 }
@@ -110,6 +111,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     -h|--help)
       usage
+      exit 0
+      ;;
+    --version)
+      python3 "$TOOLKIT_DIR/toolkit_version.py"
       exit 0
       ;;
     *)

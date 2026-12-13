@@ -23,6 +23,7 @@ Options:
   --overwrite              Replace instead of merging
   --strict                 Fail if template values would override existing values
   --models-file <path>     JSON with "complex", "routine", optional "explore"
+  --version                Show toolkit and OpenCode versions
   -h, --help               Show this help
 
 --config is not supported by this wrapper. Invoke the deprecated
@@ -56,6 +57,9 @@ while [ "$#" -gt 0 ]; do
     -h|--help)
       usage
       exit 0
+      ;;
+    --version)
+      exec python3 "$SCRIPT_DIR/toolkit_version.py"
       ;;
     *)
       echo "Unknown option: $1" >&2

@@ -124,6 +124,7 @@ parts:
     organize:
       "*.sh": bin/
       "*.py": bin/
+      "VERSION": bin/VERSION
       "*.md": share/doc/
       "docs/*.md": share/doc/
       "tests": share/tests/

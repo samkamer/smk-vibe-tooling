@@ -32,6 +32,7 @@ from opencode_config import (
     extract_configured_models,
 )
 from opencode_sessions import connect_readonly, expand_with_subagents, fetch_recent_root_sessions
+from toolkit_version import TOOLKIT_VERSION
 
 DEFAULT_SAVE_PATH = Path("candidate_models.json")
 # Cost-effective default: best cost/capability trade-off (not absolute cheapest).
@@ -1122,6 +1123,11 @@ def main() -> int:
             "  %(prog)s --complex-model 1 --routine-model 2 --output candidate_models.json\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"vibe-toolkit {TOOLKIT_VERSION}",
     )
     parser.add_argument(
         "--db",
