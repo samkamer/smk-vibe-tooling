@@ -62,6 +62,10 @@ while [ $# -gt 0 ]; do
     -h|--help)
       HELP=1
       ;;
+    --version)
+      python3 "$SCRIPT_DIR/toolkit_version.py"
+      exit 0
+      ;;
     *)
       echo "Unknown option: $1" >&2
       exit 1
@@ -87,6 +91,7 @@ Options:
   --no-zdr-ok              Include non-ZDR models
   --project-root PATH      Project root (default: git top-level or cwd)
   --toolkit-dir PATH       Toolkit location (default: script directory)
+  --version                Show toolkit and OpenCode versions
   -v, --verbose            Stream sub-tool output
   -h, --help               Show this help
 USAGE

@@ -5155,3 +5155,93 @@ def test_guard_backs_up_customized_policy_doc(tmp_path):
     backups = list((project / "docs").glob("agent-policy.md.*.bak"))
     assert len(backups) == 1
     assert backups[0].read_text() == "CUSTOM POLICY\n"
+
+
+# ---------------------------------------------------------------------------
+# M0: toolkit versioning + OpenCode version detection
+# ---------------------------------------------------------------------------
+
+
+def _load_toolkit_version_module():
+    import sys
+
+    spec = importlib.util.spec_from_file_location(
+        "toolkit_version", REPO_ROOT / "toolkit_version.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_version_binary(path, output):
+    path.write_text(f"#!/bin/sh\necho '{output}'\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def test_toolkit_version_matches_version_file():
+    module = _load_toolkit_version_module()
+    expected = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").splitlines()[0].strip()
+    assert module.TOOLKIT_VERSION == expected
+    assert module.read_toolkit_version(REPO_ROOT / "VERSION") == expected
+    assert module.read_toolkit_version(REPO_ROOT / "does-not-exist") == "0.0.0-dev"
+
+
+def test_detect_opencode_v1_and_v2(tmp_path):
+    module = _load_toolkit_version_module()
+
+    v1 = _write_version_binary(tmp_path / "oc-v1", "1.19.6")
+    info = module.detect_opencode(executable=str(v1))
+    assert info.available is True
+    assert info.version == "1.19.6"
+    assert info.major == 1
+    assert info.is_v1 is True and info.is_v2 is False
+
+    v2 = _write_version_binary(tmp_path / "oc-v2", "opencode v2.5.1")
+    info = module.detect_opencode(executable=str(v2))
+    assert info.version == "2.5.1"
+    assert info.major == 2
+    assert info.is_v2 is True and info.is_v1 is False
+
+
+def test_detect_opencode_missing_and_unparseable(tmp_path):
+    module = _load_toolkit_version_module()
+
+    missing = module.detect_opencode(executable=str(tmp_path / "nope"))
+    assert missing.available is False
+    assert missing.major is None
+
+    weird = _write_version_binary(tmp_path / "oc-weird", "not a version")
+    info = module.detect_opencode(executable=str(weird))
+    assert info.available is True
+    assert info.version is None
+    assert info.major is None
+
+
+def test_toolkit_version_cli_json():
+    result = subprocess.run(
+        [str(REPO_ROOT / "toolkit_version.py"), "--json"],
+        cwd=REPO_ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["toolkit_version"]
+    assert "opencode" in payload
+
+
+def test_version_flags_across_entrypoints(tmp_path):
+    env = _init_env(tmp_path)
+    for script in (
+        "guard-project.py",
+        "recommend-models.py",
+        "setup-model-choices.sh",
+        "setup-vibe.sh",
+        "setup-global-model-choices.sh",
+    ):
+        result = run(script, "--version", cwd=REPO_ROOT, env=env)
+        assert result.returncode == 0, f"{script}: {result.stderr}"
+        assert "vibe-toolkit" in (result.stdout + result.stderr), script

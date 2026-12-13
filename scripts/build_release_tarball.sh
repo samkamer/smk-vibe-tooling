@@ -17,13 +17,14 @@ mkdir -p "${BUILD}/docs" "${BUILD}/tools"
 
 # All commands + shared modules go in tools/ so SCRIPT_DIR/TOOLKIT_DIR resolve.
 cp "${ROOT}"/*.sh "${ROOT}"/*.py "${BUILD}/tools/"
+cp "${ROOT}/VERSION" "${BUILD}/tools/"
 # Working copies of the command templates (installers read them from SCRIPT_DIR).
 cp "${ROOT}/handoff.md" "${ROOT}/resume.md" "${ROOT}/handoff-auto.md" "${ROOT}/resume-auto.md" "${ROOT}/guard-project.md" "${ROOT}/adopt-best-practices.md" "${BUILD}/tools/"
 # Example candidate file for reference.
 cp "${ROOT}/candidate_models.example.json" "${BUILD}/tools/"
 
 # User-facing docs bundled in the archive.
-cp "${ROOT}/INSTALL_TARBALL.md" "${ROOT}/opencode_toolkit_getting_started_guide.md" "${ROOT}/guard-project.md" "${ROOT}/docs/engineering-practices.md" "${BUILD}/docs/"
+cp "${ROOT}/INSTALL_TARBALL.md" "${ROOT}/opencode_toolkit_getting_started_guide.md" "${ROOT}/guard-project.md" "${ROOT}/docs/engineering-practices.md" "${ROOT}/docs/compatibility.md" "${BUILD}/docs/"
 # Reference copies of the templates alongside the docs.
 cp "${ROOT}/handoff.md" "${ROOT}/resume.md" "${ROOT}/handoff-auto.md" "${ROOT}/resume-auto.md" "${ROOT}/adopt-best-practices.md" "${BUILD}/docs/"
 

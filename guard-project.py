@@ -20,6 +20,12 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+try:
+    from toolkit_version import TOOLKIT_VERSION
+except ModuleNotFoundError:  # loaded via importlib without the repo root on sys.path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from toolkit_version import TOOLKIT_VERSION
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 POLICY_VERSION = 2
 SCRATCH_SUBDIRS = ("tmp", "cache", "toolchains", "logs")
@@ -649,6 +655,11 @@ def _inside_git_worktree(root: Path) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Initialize or refresh project directories, OpenCode permissions, and agent policy."
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"vibe-toolkit {TOOLKIT_VERSION}",
     )
     parser.add_argument(
         "--project-root",
