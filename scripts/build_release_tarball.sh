@@ -17,6 +17,7 @@ mkdir -p "${BUILD}/docs" "${BUILD}/tools"
 
 # All commands + shared modules go in tools/ so SCRIPT_DIR/TOOLKIT_DIR resolve.
 cp "${ROOT}"/*.sh "${ROOT}"/*.py "${BUILD}/tools/"
+cp -R "${ROOT}/vibe_toolkit" "${BUILD}/tools/vibe_toolkit"
 cp "${ROOT}/VERSION" "${BUILD}/tools/"
 # Working copies of the command templates (installers read them from SCRIPT_DIR).
 cp "${ROOT}/handoff.md" "${ROOT}/resume.md" "${ROOT}/handoff-auto.md" "${ROOT}/resume-auto.md" "${ROOT}/guard-project.md" "${ROOT}/adopt-best-practices.md" "${BUILD}/tools/"

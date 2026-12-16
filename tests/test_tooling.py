@@ -5126,6 +5126,7 @@ def test_release_tarball_includes_all_command_templates(tmp_path):
         names = set(tar.getnames())
     for name in ("handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md", "adopt-best-practices.md"):
         assert f"vibe-toolkit-0.0.0-test/tools/{name}" in names
+    assert "vibe-toolkit-0.0.0-test/tools/vibe_toolkit/__init__.py" in names
     assert "vibe-toolkit-0.0.0-test/docs/engineering-practices.md" in names
 
 
@@ -5245,3 +5246,65 @@ def test_version_flags_across_entrypoints(tmp_path):
         result = run(script, "--version", cwd=REPO_ROOT, env=env)
         assert result.returncode == 0, f"{script}: {result.stderr}"
         assert "vibe-toolkit" in (result.stdout + result.stderr), script
+
+
+def test_toolkit_version_major_cli(tmp_path):
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir()
+    _write_version_binary(bindir / "opencode", "opencode v2.5.1")
+    env = os.environ.copy()
+    env["PATH"] = f"{bindir}:{env.get('PATH', '')}"
+    result = subprocess.run(
+        [str(REPO_ROOT / "toolkit_version.py"), "--major"],
+        cwd=REPO_ROOT,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "2"
+
+
+def test_release_version_audit_checks_version_file(tmp_path):
+    root = tmp_path / "release"
+    root.mkdir()
+    (root / "VERSION").write_text("2.0.0\n", encoding="utf-8")
+    (root / "snapcraft.yaml").write_text("name: vibe-toolkit\nversion: '2.0.0'\n", encoding="utf-8")
+    script = REPO_ROOT / ".github" / "scripts" / "check_release_version.py"
+
+    ok = subprocess.run(
+        [str(script), "v2.0.0", "--root", str(root)],
+        text=True, capture_output=True, check=False,
+    )
+    assert ok.returncode == 0, ok.stderr
+
+    (root / "VERSION").write_text("2.0.1\n", encoding="utf-8")
+    mismatch = subprocess.run(
+        [str(script), "v2.0.1", "--root", str(root)],
+        text=True, capture_output=True, check=False,
+    )
+    assert mismatch.returncode == 1
+    assert "does not match snapcraft version" in mismatch.stderr
+
+
+def test_vibe_toolkit_skeleton_modules_importable():
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT))
+    try:
+        for name in (
+            "__init__",
+            "version",
+            "config_io",
+            "fsutil",
+            "catalogs",
+            "sessions",
+            "guard",
+            "models",
+            "commands",
+            "setup",
+        ):
+            __import__("vibe_toolkit" if name == "__init__" else f"vibe_toolkit.{name}")
+    finally:
+        sys.path.remove(str(REPO_ROOT))

@@ -1,5 +1,5 @@
 name: vibe-toolkit
-version: '1.2.0'
+version: '2.0.0'
 base: core22
 summary: OpenCode cost & context optimization toolkit
 description: |
@@ -124,6 +124,7 @@ parts:
     organize:
       "*.sh": bin/
       "*.py": bin/
+      "vibe_toolkit": bin/vibe_toolkit
       "VERSION": bin/VERSION
       "*.md": share/doc/
       "docs/*.md": share/doc/
