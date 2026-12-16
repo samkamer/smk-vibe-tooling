@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import sys
 from pathlib import Path
 
@@ -63,6 +64,13 @@ V2_PERMISSIONS = [
 def _stronger_effect(a: str, b: str) -> str:
     """Return the stronger of two effects (deny > ask > allow)."""
     return a if EFFECT_RANK.get(a, 0) >= EFFECT_RANK.get(b, 0) else b
+
+
+def _effect_meets(actual: str | None, desired: str) -> bool:
+    """True when actual is at least as strong as desired (unknown effects fail)."""
+    if actual not in EFFECT_RANK or desired not in EFFECT_RANK:
+        return False
+    return EFFECT_RANK[actual] >= EFFECT_RANK[desired]
 
 
 def merge_permission(base: dict, desired: dict) -> dict:
@@ -136,16 +144,51 @@ def add_policy_instruction(cfg: dict) -> dict:
     return cfg
 
 
+def _rule_matches_resource(rule: dict, resource: str) -> bool:
+    pattern = rule.get("resource")
+    return isinstance(pattern, str) and fnmatch.fnmatchcase(resource, pattern)
+
+
 def _last_rule_effect(rules: list, action: str, resource: str) -> str | None:
     effect = None
     for rule in rules:
         if (
             isinstance(rule, dict)
             and rule.get("action") == action
-            and rule.get("resource") == resource
+            and _rule_matches_resource(rule, resource)
         ):
             effect = rule.get("effect", effect)
     return effect
+
+
+def _ensure_v2_rule(rules: list, action: str, resource: str, want: str) -> None:
+    """Ensure a V2 rule wins under last-match semantics without weakening stronger rules."""
+    exact_effects = [
+        rule.get("effect")
+        for rule in rules
+        if isinstance(rule, dict)
+        and rule.get("action") == action
+        and rule.get("resource") == resource
+    ]
+    if any(
+        EFFECT_RANK.get(effect, 0) > EFFECT_RANK.get(want, 0)
+        for effect in exact_effects
+    ):
+        return
+    if _last_rule_effect(rules, action, resource) == want:
+        return
+    for index in range(len(rules) - 1, -1, -1):
+        rule = rules[index]
+        if (
+            isinstance(rule, dict)
+            and rule.get("action") == action
+            and rule.get("resource") == resource
+            and rule.get("effect") == want
+        ):
+            del rules[index]
+            rules.append(rule)
+            return
+    rules.append({"action": action, "resource": resource, "effect": want})
 
 
 def semantic_problems(resolved: dict, permission_format: str) -> list[str]:
@@ -190,10 +233,29 @@ def semantic_problems(resolved: dict, permission_format: str) -> list[str]:
         for secret in secrets:
             if _perm_effect(read, secret) != "deny":
                 problems.append(f"read {secret} not denied")
+        if not _effect_meets(_perm_effect(read, "$HOME/.config/*"), "ask"):
+            problems.append("read '$HOME/.config/*' is not ask/deny")
         bash = perm.get("bash")
         if _perm_effect(bash, "sudo *") != "deny":
             problems.append("bash 'sudo *' not denied")
         agents = resolved.get("agent") if isinstance(resolved.get("agent"), dict) else {}
+        for name in ("complex", "routine"):
+            agent = agents.get(name)
+            if not isinstance(agent, dict):
+                continue
+            raw_aperms = agent.get("permission")
+            aperms = raw_aperms if isinstance(raw_aperms, dict) else {}
+            for action, want in V1_AGENT_PROFILE_PERMISSION.items():
+                checks = want.items() if isinstance(want, dict) else (("*", want),)
+                for resource, effect in checks:
+                    if isinstance(raw_aperms, str):
+                        actual = raw_aperms
+                    else:
+                        actual = _perm_effect(aperms.get(action), resource)
+                    if not _effect_meets(actual, effect):
+                        problems.append(
+                            f"agent.{name} {action} '{resource}' is not {effect}"
+                        )
         explore = agents.get("explore") if isinstance(agents.get("explore"), dict) else {}
         eperm = explore.get("permission") if isinstance(explore.get("permission"), dict) else {}
         if _perm_effect(eperm.get("bash"), "*") != "deny":
@@ -208,20 +270,12 @@ def apply_policy(cfg: dict, permission_format: str) -> dict:
         existing = out.get("permissions")
         rules = [dict(rule) for rule in existing] if isinstance(existing, list) else []
         for desired in V2_PERMISSIONS:
-            same = [
-                rule
-                for rule in rules
-                if isinstance(rule, dict)
-                and rule.get("action") == desired["action"]
-                and rule.get("resource") == desired["resource"]
-            ]
-            if any(
-                EFFECT_RANK.get(rule.get("effect"), 0)
-                >= EFFECT_RANK.get(desired["effect"], 0)
-                for rule in same
-            ):
-                continue
-            rules.append(dict(desired))
+            _ensure_v2_rule(
+                rules,
+                desired["action"],
+                desired["resource"],
+                desired["effect"],
+            )
         out["permissions"] = rules
 
         agents = out.get("agents") if isinstance(out.get("agents"), dict) else {}
@@ -231,15 +285,7 @@ def apply_policy(cfg: dict, permission_format: str) -> dict:
             if isinstance(explore.get("permissions"), list)
             else []
         )
-        deny_shell = {"action": "shell", "resource": "*", "effect": "deny"}
-        if not any(
-            isinstance(rule, dict)
-            and rule.get("action") == "shell"
-            and rule.get("resource") == "*"
-            and EFFECT_RANK.get(rule.get("effect"), 0) >= EFFECT_RANK["deny"]
-            for rule in perms
-        ):
-            perms.append(deny_shell)
+        _ensure_v2_rule(perms, "shell", "*", "deny")
         explore["permissions"] = perms
         agents["explore"] = explore
         out["agents"] = agents
@@ -250,6 +296,8 @@ def apply_policy(cfg: dict, permission_format: str) -> dict:
         raw_agents = out.get("agent")
         agents = dict(raw_agents) if isinstance(raw_agents, dict) else {}
         for name in ("complex", "routine"):
+            if name not in agents:
+                continue
             raw_agent = agents.get(name)
             agent_cfg = dict(raw_agent) if isinstance(raw_agent, dict) else {}
             agent_cfg["permission"] = _merge_permission_value(

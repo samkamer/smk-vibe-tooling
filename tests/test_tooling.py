@@ -4562,6 +4562,7 @@ def test_guard_semantic_verification_passes_and_skips(monkeypatch):
                 "$HOME/.ssh/*": "deny",
                 "$HOME/.aws/*": "deny",
                 "$HOME/.gnupg/*": "deny",
+                "$HOME/.config/*": "ask",
             },
             "bash": {"sudo *": "deny"},
         },
@@ -5453,7 +5454,9 @@ def test_guard_policy_owner_moved_and_v1_preserves_profile_permissions():
     from vibe_toolkit import guard as guard_lib
 
     module = _load_guard_project_module()
-    cfg = module.apply_policy({}, "v1")
+    cfg = module.apply_policy(
+        {"agent": {"complex": {}, "routine": {}}}, "v1"
+    )
     assert module.apply_policy is guard_lib.apply_policy
     assert cfg["permission"]["read"]["$HOME/.config/*"] == "ask"
     strict_task = {"*": "deny", "explore": "allow"}
@@ -5635,3 +5638,107 @@ def test_show_model_setup_reads_v2_agents_effective(tmp_path):
     assert "openrouter/local/complex" in result.stdout
     assert "openrouter/global/routine" in result.stdout
     assert "agents.build.model" not in result.stdout
+
+
+def test_guard_v1_omits_phantom_complex_routine_stubs():
+    module = _load_guard_project_module()
+    cfg = module.apply_policy({"agent": {"custom": {}}}, "v1")
+    assert "custom" in cfg["agent"]
+    assert "complex" not in cfg["agent"]
+    assert "routine" not in cfg["agent"]
+    assert "explore" in cfg["agent"]
+
+
+def test_guard_v1_semantic_checks_agent_profiles_and_config_ask():
+    module = _load_guard_project_module()
+    valid = {
+        "instructions": ["docs/agent-policy.md"],
+        "permission": {
+            "external_directory": "ask",
+            "read": {
+                "$HOME/.ssh/*": "deny",
+                "$HOME/.aws/*": "deny",
+                "$HOME/.gnupg/*": "deny",
+                "$HOME/.config/*": "ask",
+            },
+            "bash": {"sudo *": "deny"},
+        },
+        "agent": {
+            "complex": {
+                "permission": {
+                    "edit": "allow",
+                    "bash": "allow",
+                    "task": {"*": "deny", "explore": "allow"},
+                }
+            },
+            "explore": {"permission": {"bash": {"*": "deny"}}},
+        },
+    }
+    assert module.semantic_problems(valid, "v1") == []
+
+    string_deny = json.loads(json.dumps(valid))
+    string_deny["agent"]["complex"]["permission"] = "deny"
+    assert module.semantic_problems(string_deny, "v1") == []
+
+    broken_agent = json.loads(json.dumps(valid))
+    broken_agent["agent"]["complex"]["permission"] = {"edit": "allow"}
+    problems = module.semantic_problems(broken_agent, "v1")
+    assert any("agent.complex bash" in p for p in problems)
+    assert any("agent.complex task" in p for p in problems)
+
+    missing_config_ask = json.loads(json.dumps(valid))
+    del missing_config_ask["permission"]["read"]["$HOME/.config/*"]
+    problems = module.semantic_problems(missing_config_ask, "v1")
+    assert any("$HOME/.config/*" in p for p in problems)
+
+
+def test_guard_v2_last_match_order_and_verification():
+    module = _load_guard_project_module()
+    toolkit_allow = {
+        "action": "external_directory",
+        "resource": f"{module.SCRIPT_DIR}/*",
+        "effect": "allow",
+        "comment": "keep",
+    }
+    existing = {
+        "permissions": [
+            toolkit_allow,
+            {"action": "external_directory", "resource": "*", "effect": "deny"},
+        ],
+        "agents": {
+            "explore": {
+                "permissions": [
+                    {"action": "shell", "resource": "*", "effect": "deny"},
+                    {"action": "shell", "resource": "*", "effect": "allow"},
+                ]
+            }
+        },
+    }
+    out = module.apply_policy(existing, "v2")
+    rules = out["permissions"]
+    assert any(rule.get("comment") == "keep" for rule in rules)
+    assert module._last_rule_effect(
+        rules, "external_directory", f"{module.SCRIPT_DIR}/*"
+    ) == "allow"
+    assert module._last_rule_effect(rules, "external_directory", "*") == "deny"
+    assert module._last_rule_effect(
+        rules, "external_directory", "$HOME/.local/share/opencode/opencode.db*"
+    ) == "allow"
+    assert module._last_rule_effect(
+        out["agents"]["explore"]["permissions"], "shell", "*"
+    ) == "deny"
+    assert module.semantic_problems(out, "v2") == []
+    assert module.apply_policy(out, "v2") == out
+
+    broken = json.loads(json.dumps(out))
+    broken["permissions"] = [
+        toolkit_allow,
+        {"action": "external_directory", "resource": "*", "effect": "deny"},
+        *[
+            rule
+            for rule in broken["permissions"]
+            if rule["action"] != "external_directory"
+        ],
+    ]
+    problems = module.semantic_problems(broken, "v2")
+    assert any(f"external_directory allow missing for {module.SCRIPT_DIR}/*" in p for p in problems)
