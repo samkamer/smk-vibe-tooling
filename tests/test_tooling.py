@@ -1669,6 +1669,7 @@ def test_guard_project_preserves_config_and_backs_up(tmp_path):
     backups = list(project.glob("opencode.jsonc.*.bak"))
     assert len(backups) == 1
     assert backups[0].read_text() == original
+    assert stat.S_IMODE(backups[0].stat().st_mode) == 0o600
 
 
 def test_guard_project_is_idempotent(tmp_path):
@@ -5887,3 +5888,42 @@ def test_guard_project_hardens_global_profile_agents(tmp_path):
             "*": "deny", "explore": "allow"
         }
     assert global_target.read_text() == original_global
+
+
+# ---------------------------------------------------------------------------
+# PR A: guard write safety — verify before write, secure backup mode
+# ---------------------------------------------------------------------------
+
+
+def test_guard_write_config_verifies_before_write_and_backup(tmp_path, monkeypatch):
+    module = _load_guard_project_module()
+    config = tmp_path / "opencode.jsonc"
+    original = '{"custom_key": "keep_me"}\n'
+    config.write_text(original)
+    verified: list[str] = []
+
+    def fail_verify(text, permission_format, global_cfg=None):
+        verified.append(text)
+        return False
+
+    monkeypatch.setattr(module, "verify_written_config", fail_verify)
+    changes: list[str] = []
+    assert module.write_config(config, "v1", False, changes) is False
+    assert len(verified) == 1
+    assert config.read_text() == original
+    assert not list(tmp_path.glob("*.bak"))
+    assert changes == []
+
+
+def test_guard_write_config_dry_run_skips_semantic_verify(tmp_path, monkeypatch):
+    module = _load_guard_project_module()
+    config = tmp_path / "opencode.jsonc"
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("semantic verification should not run in dry-run")
+
+    monkeypatch.setattr(module, "verify_written_config", fail_if_called)
+    changes: list[str] = []
+    assert module.write_config(config, "v1", True, changes) is True
+    assert not config.exists()
+    assert any(change.startswith("write ") for change in changes)
