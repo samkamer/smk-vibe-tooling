@@ -7,11 +7,8 @@ generates a valid opencode.jsonc configuration file.
 
 import argparse
 import json
-import os
 import shutil
-import subprocess
 import sys
-import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -152,43 +149,27 @@ def validate_generated_config(config_text: str, require: bool = False) -> bool:
     (``require=False``); returns False on schema failure or when validation is
     required but the CLI is unavailable.
     """
-    opencode = shutil.which("opencode")
-    if not opencode:
+    try:
+        from vibe_toolkit.config_io import validate_config_text
+    except ModuleNotFoundError:
+        if str(Path(__file__).resolve().parent) not in sys.path:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from vibe_toolkit.config_io import validate_config_text
+
+    ok, detail = validate_config_text(config_text)
+    if "unavailable" in detail:
         message = "opencode CLI not found; could not validate the generated configuration."
         if require:
             print(f"Error: {message}", file=sys.stderr)
             return False
         print(f"Warning: {message} Skipping validation.", file=sys.stderr)
         return True
-
-    with tempfile.TemporaryDirectory() as tmp:
-        home = Path(tmp)
-        config_dir = home / ".config" / "opencode"
-        config_dir.mkdir(parents=True)
-        (config_dir / "opencode.jsonc").write_text(config_text, encoding="utf-8")
-
-        env = os.environ.copy()
-        env.update({
-            "HOME": str(home),
-            "XDG_CONFIG_HOME": str(home / ".config"),
-            "XDG_DATA_HOME": str(home / ".local" / "share"),
-            "XDG_CACHE_HOME": str(home / ".cache"),
-            "XDG_STATE_HOME": str(home / ".local" / "state"),
-        })
-        result = subprocess.run(
-            [opencode, "debug", "config", "--pure"],
-            env=env,
-            text=True,
-            capture_output=True,
-            check=False,
+    if not ok:
+        print(
+            f"Error: generated configuration failed OpenCode validation: {detail}",
+            file=sys.stderr,
         )
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            print(
-                f"Error: generated configuration failed OpenCode validation: {detail}",
-                file=sys.stderr,
-            )
-            return False
+        return False
 
     print("Verified: generated OpenCode config schema is valid.")
     return True
