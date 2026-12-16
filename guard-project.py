@@ -20,6 +20,8 @@ from pathlib import Path
 try:
     from vibe_toolkit.config_io import (
         detect_permission_format,
+        global_config_path,
+        load_config,
         parse_jsonc,
         resolve_config_text,
         strip_jsonc,
@@ -44,6 +46,8 @@ except ModuleNotFoundError:  # loaded via importlib without the repo root on sys
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from vibe_toolkit.config_io import (
         detect_permission_format,
+        global_config_path,
+        load_config,
         parse_jsonc,
         resolve_config_text,
         strip_jsonc,
@@ -177,7 +181,9 @@ not hardcoded here.
 """
 
 
-def verify_written_config(config_text: str, permission_format: str) -> bool:
+def verify_written_config(
+    config_text: str, permission_format: str, global_cfg: dict | None = None
+) -> bool:
     """Post-write semantic check. Missing CLI is non-fatal; mismatches are fatal."""
     resolved, detail = resolve_config_text(config_text)
     if resolved is None:
@@ -188,7 +194,7 @@ def verify_written_config(config_text: str, permission_format: str) -> bool:
             file=sys.stderr,
         )
         return False
-    problems = semantic_problems(resolved, permission_format)
+    problems = semantic_problems(resolved, permission_format, global_cfg)
     if problems:
         print("Error: written config failed semantic verification:", file=sys.stderr)
         for problem in problems:
@@ -264,6 +270,7 @@ def write_config(
     permission_format: str,
     dry_run: bool,
     changes: list[str],
+    global_cfg: dict | None = None,
 ) -> bool:
     existing_cfg = {}
     original_text = ""
@@ -277,7 +284,7 @@ def write_config(
 
     cfg = existing_cfg if isinstance(existing_cfg, dict) else {}
     cfg.setdefault("$schema", "https://opencode.ai/config.json")
-    cfg = apply_policy(cfg, permission_format)
+    cfg = apply_policy(cfg, permission_format, global_cfg)
     new_text = json.dumps(cfg, indent=2) + "\n"
 
     if existing_cfg == cfg:
@@ -307,7 +314,7 @@ def write_config(
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(new_text, encoding="utf-8")
 
-    if not verify_written_config(new_text, permission_format):
+    if not verify_written_config(new_text, permission_format, global_cfg):
         return False
     return True
 
@@ -426,12 +433,26 @@ def main() -> int:
         else args.permission_format
     )
 
+    global_path = global_config_path()
+    global_cfg = None
+    if global_path is not None:
+        try:
+            global_cfg = load_config(global_path)
+        except (OSError, ValueError) as exc:
+            print(
+                f"Error: could not read global config {global_path}: {exc}",
+                file=sys.stderr,
+            )
+            return 1
+
     changes: list[str] = []
     ensure_scratch(root, dry_run, changes)
     update_gitignore(root, dry_run, changes)
     write_policy_doc(root, dry_run, changes)
     write_practices_doc(root, dry_run, changes)
-    if not write_config(config_path, permission_format, dry_run, changes):
+    if not write_config(
+        config_path, permission_format, dry_run, changes, global_cfg=global_cfg
+    ):
         return 1
     if args.install_commands:
         install_commands(root, dry_run, changes)

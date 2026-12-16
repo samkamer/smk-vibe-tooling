@@ -137,7 +137,13 @@ elif [ "$SCOPE" = "local" ]; then
   TARGET_FILE="$PROJECT_ROOT/opencode.jsonc"
 else
   # Global scope (default if no scope or --global specified)
-  CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+  if [ -n "${SNAP_REAL_HOME:-}" ]; then
+    CONFIG_DIR="$SNAP_REAL_HOME/.config/opencode"
+  elif [ -n "${XDG_CONFIG_HOME:-}" ]; then
+    CONFIG_DIR="$XDG_CONFIG_HOME/opencode"
+  else
+    CONFIG_DIR="$HOME/.config/opencode"
+  fi
   TARGET_FILE="$CONFIG_DIR/opencode.jsonc"
 fi
 

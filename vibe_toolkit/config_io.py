@@ -87,6 +87,44 @@ def merge_config(base: dict, overlay: dict, path: str = "$") -> tuple[dict, list
     return merged, conflicts, overrides
 
 
+def home_base() -> Path:
+    """Get the user's home directory, respecting snap confinement."""
+    snap_home = os.environ.get("SNAP_REAL_HOME")
+    return Path(snap_home) if snap_home else Path.home()
+
+
+def config_home() -> Path:
+    """Get the XDG config root, respecting snap confinement (snap wins)."""
+    snap_home = os.environ.get("SNAP_REAL_HOME")
+    if snap_home:
+        return Path(snap_home) / ".config"
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        return Path(xdg)
+    return home_base() / ".config"
+
+
+def find_config_file(directory: Path) -> Path | None:
+    """Find opencode.jsonc or opencode.json in a directory (.jsonc wins)."""
+    for name in ("opencode.jsonc", "opencode.json"):
+        candidate = directory / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def load_config(path: Path | None) -> dict | None:
+    """Load a JSONC config document; return None when the path is absent."""
+    if not path or not path.is_file():
+        return None
+    return parse_config(path.read_text(encoding="utf-8"))
+
+
+def global_config_path() -> Path | None:
+    """Find the global OpenCode config file using snap/XDG-aware paths."""
+    return find_config_file(config_home() / "opencode")
+
+
 def isolated_env(home: Path) -> dict[str, str]:
     """Environment with HOME and XDG dirs isolated to ``home``."""
     env = os.environ.copy()

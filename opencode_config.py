@@ -22,11 +22,21 @@ from datetime import datetime
 from pathlib import Path
 
 try:
-    from vibe_toolkit.config_io import deep_merge, strip_jsonc, validate_config_text
+    from vibe_toolkit.config_io import (
+        config_home,
+        deep_merge,
+        strip_jsonc,
+        validate_config_text,
+    )
     from vibe_toolkit.models import configured_model_entries
 except ModuleNotFoundError:  # loaded via importlib without the repo root on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from vibe_toolkit.config_io import deep_merge, strip_jsonc, validate_config_text
+    from vibe_toolkit.config_io import (
+        config_home,
+        deep_merge,
+        strip_jsonc,
+        validate_config_text,
+    )
     from vibe_toolkit.models import configured_model_entries
 
 
@@ -76,22 +86,11 @@ def get_opencode_home() -> Path:
 
 def get_opencode_config_home() -> Path:
     """
-    Get the OpenCode config home directory, accounting for snap confinement.
-    
-    In a snap environment, $SNAP_REAL_HOME points to the user's real home;
-    otherwise, uses ~/.config/opencode.
-    
-    Returns the path to ~/.config/opencode (or $SNAP_REAL_HOME/.config/opencode).
+    Get the OpenCode config home directory, accounting for snap/XDG paths.
+
+    Honors $SNAP_REAL_HOME, then $XDG_CONFIG_HOME, otherwise ~/.config/opencode.
     """
-    snap_real_home = os.environ.get("SNAP_REAL_HOME")
-    if snap_real_home:
-        # Running in snap: use the real user home
-        base = Path(snap_real_home)
-    else:
-        # Normal environment
-        base = Path.home()
-    
-    return base / ".config" / "opencode"
+    return config_home() / "opencode"
 
 
 # Capability tiers for auto-selection: partition candidates by cost/capability.
