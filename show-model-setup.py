@@ -27,24 +27,14 @@ from typing import Optional
 from opencode_config import (
     extract_configured_models,
     deep_merge,
-    strip_jsonc,
+)
+from vibe_toolkit.config_io import (
+    find_config_file,
+    global_config_path,
+    home_base,
+    load_config,
 )
 from vibe_toolkit.models import configured_model_entries
-
-
-def _home_base() -> Path:
-    """Get home directory, respecting SNAP_REAL_HOME."""
-    snap_home = os.environ.get("SNAP_REAL_HOME")
-    return Path(snap_home) if snap_home else Path.home()
-
-
-def _config_home() -> Path:
-    """Get XDG_CONFIG_HOME, respecting SNAP_REAL_HOME."""
-    xdg = os.environ.get("XDG_CONFIG_HOME")
-    if xdg:
-        return Path(xdg)
-    base = _home_base()
-    return base / ".config"
 
 
 def _state_home() -> Path:
@@ -52,7 +42,7 @@ def _state_home() -> Path:
     xdg = os.environ.get("XDG_STATE_HOME")
     if xdg:
         return Path(xdg)
-    base = _home_base()
+    base = home_base()
     return base / ".local" / "state"
 
 
@@ -75,24 +65,6 @@ def _get_project_root(project_root_arg: Optional[str]) -> Path:
         pass
 
     return Path.cwd()
-
-
-def _find_config_file(directory: Path) -> Optional[Path]:
-    """Find opencode.jsonc or opencode.json in directory; .jsonc takes precedence."""
-    for name in ("opencode.jsonc", "opencode.json"):
-        candidate = directory / name
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def _load_config(config_path: Optional[Path]) -> Optional[dict]:
-    """Load and parse a config file. Return None if not found, raise on parse error."""
-    if not config_path or not config_path.exists():
-        return None
-
-    raw = config_path.read_text(encoding="utf-8")
-    return json.loads(strip_jsonc(raw))
 
 
 def _effective_entries(
@@ -319,10 +291,9 @@ def main() -> int:
         return 1
 
     # Resolve paths
-    global_config_dir = _config_home() / "opencode"
-    global_path = _find_config_file(global_config_dir)
+    global_path = global_config_path()
 
-    local_path = _find_config_file(project_root)
+    local_path = find_config_file(project_root)
 
     state_path = _state_home() / "opencode" / "model.json"
 
@@ -334,7 +305,7 @@ def main() -> int:
     global_err = None
     if need_global and global_path:
         try:
-            global_cfg = _load_config(global_path)
+            global_cfg = load_config(global_path)
         except Exception as e:
             global_err = str(e)
             global_cfg = None
@@ -343,7 +314,7 @@ def main() -> int:
     local_err = None
     if need_local and local_path:
         try:
-            local_cfg = _load_config(local_path)
+            local_cfg = load_config(local_path)
         except Exception as e:
             local_err = str(e)
             local_cfg = None

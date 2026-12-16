@@ -6,8 +6,11 @@ import fnmatch
 import sys
 from pathlib import Path
 
+from .config_io import deep_merge
+
 TOOLKIT_DIR = Path(__file__).resolve().parent.parent
 POLICY_INSTRUCTION = "docs/agent-policy.md"
+PROFILE_AGENTS = ("complex", "routine")
 
 EFFECT_RANK = {"allow": 1, "ask": 2, "deny": 3}
 
@@ -191,8 +194,33 @@ def _ensure_v2_rule(rules: list, action: str, resource: str, want: str) -> None:
     rules.append({"action": action, "resource": resource, "effect": want})
 
 
-def semantic_problems(resolved: dict, permission_format: str) -> list[str]:
+def existing_profile_agents(
+    cfg: dict, permission_format: str, global_cfg: dict | None = None
+) -> set[str]:
+    """Return profile agents present in the effective (global + local) config."""
+    agents_key = "agents" if permission_format == "v2" else "agent"
+    disabled_key = "disabled" if permission_format == "v2" else "disable"
+    merged_agents: dict = {}
+    for source in (global_cfg, cfg):
+        if not isinstance(source, dict):
+            continue
+        agents = source.get(agents_key)
+        if isinstance(agents, dict):
+            merged_agents = deep_merge(merged_agents, agents)
+    found: set[str] = set()
+    for name in PROFILE_AGENTS:
+        agent = merged_agents.get(name)
+        if isinstance(agent, dict) and not agent.get(disabled_key, False):
+            found.add(name)
+    return found
+
+
+def semantic_problems(
+    resolved: dict, permission_format: str, global_cfg: dict | None = None
+) -> list[str]:
     """Return a list of policy expectations the resolved config fails to meet."""
+    if isinstance(global_cfg, dict) and global_cfg:
+        resolved = deep_merge(global_cfg, resolved)
     problems: list[str] = []
 
     instructions = resolved.get("instructions")
@@ -264,7 +292,9 @@ def semantic_problems(resolved: dict, permission_format: str) -> list[str]:
     return problems
 
 
-def apply_policy(cfg: dict, permission_format: str) -> dict:
+def apply_policy(
+    cfg: dict, permission_format: str, global_cfg: dict | None = None
+) -> dict:
     out = dict(cfg)
     if permission_format == "v2":
         existing = out.get("permissions")
@@ -295,8 +325,11 @@ def apply_policy(cfg: dict, permission_format: str) -> dict:
 
         raw_agents = out.get("agent")
         agents = dict(raw_agents) if isinstance(raw_agents, dict) else {}
-        for name in ("complex", "routine"):
-            if name not in agents:
+        existing_agents = existing_profile_agents(
+            {"agent": agents}, "v1", global_cfg
+        )
+        for name in PROFILE_AGENTS:
+            if name not in existing_agents:
                 continue
             raw_agent = agents.get(name)
             agent_cfg = dict(raw_agent) if isinstance(raw_agent, dict) else {}

@@ -5742,3 +5742,148 @@ def test_guard_v2_last_match_order_and_verification():
     ]
     problems = module.semantic_problems(broken, "v2")
     assert any(f"external_directory allow missing for {module.SCRIPT_DIR}/*" in p for p in problems)
+
+
+# ---------------------------------------------------------------------------
+# M2.3.5: global config helpers and global profile-agent awareness
+# ---------------------------------------------------------------------------
+
+
+def test_config_io_global_config_path_is_xdg_and_snap_aware(tmp_path, monkeypatch):
+    module = _load_config_io_module()
+    snap_home = tmp_path / "snap_home"
+    snap_home.mkdir()
+    monkeypatch.setenv("SNAP_REAL_HOME", str(snap_home))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    assert module.config_home() == snap_home / ".config"
+
+    xdg = tmp_path / "xdg"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    assert module.config_home() == snap_home / ".config"
+    assert module.global_config_path() is None
+
+    monkeypatch.delenv("SNAP_REAL_HOME", raising=False)
+    assert module.config_home() == xdg
+    assert module.global_config_path() is None
+
+    (xdg / "opencode").mkdir(parents=True)
+    (xdg / "opencode" / "opencode.jsonc").write_text('{"model": "x"}\n')
+    assert module.global_config_path() == xdg / "opencode" / "opencode.jsonc"
+    assert module.load_config(module.global_config_path()) == {"model": "x"}
+
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    assert module.config_home() == Path.home() / ".config"
+
+
+def test_shell_global_config_path_prefers_snap_real_home(tmp_path):
+    snap_home = tmp_path / "snap_home"
+    snap_home.mkdir()
+    xdg = tmp_path / "xdg"
+    env = {
+        "HOME": str(tmp_path / "home"),
+        "XDG_CONFIG_HOME": str(xdg),
+        "SNAP_REAL_HOME": str(snap_home),
+    }
+
+    handoff = run("global-handoff-setup.sh", "--dry-run", cwd=tmp_path, env=env)
+    assert handoff.returncode == 0, handoff.stderr
+    assert str(snap_home / ".config" / "opencode" / "commands") in handoff.stdout
+
+    models = run(
+        "setup-global-model-choices.sh", "--global", "--dry-run",
+        cwd=tmp_path, env=env,
+    )
+    assert models.returncode == 0, models.stderr
+    assert str(snap_home / ".config" / "opencode" / "opencode.jsonc") in models.stdout
+
+
+def test_guard_project_rejects_malformed_global_config(tmp_path):
+    home = tmp_path / "home"
+    config_dir = home / ".config" / "opencode"
+    config_dir.mkdir(parents=True)
+    (config_dir / "opencode.jsonc").write_text("{ not valid json")
+    project = tmp_path / "project"
+    project.mkdir()
+    env = {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "SNAP_REAL_HOME": "",
+    }
+
+    result = run(
+        "guard-project.py", "--project-root", str(project),
+        "--permission-format", "v1", cwd=project, env=env,
+    )
+    assert result.returncode == 1
+    assert "could not read global config" in result.stderr
+    assert not (project / "opencode.jsonc").exists()
+    assert not (project / ".scratch").exists()
+
+
+def test_guard_semantic_verification_checks_effective_global_profiles():
+    module = _load_guard_project_module()
+    global_cfg = {"agent": {"complex": {"model": "m"}}}
+    resolved = {
+        "instructions": ["docs/agent-policy.md"],
+        "permission": {
+            "external_directory": "ask",
+            "read": {
+                "$HOME/.ssh/*": "deny",
+                "$HOME/.aws/*": "deny",
+                "$HOME/.gnupg/*": "deny",
+                "$HOME/.config/*": "ask",
+            },
+            "bash": {"sudo *": "deny"},
+        },
+        "agent": {"explore": {"permission": {"bash": {"*": "deny"}}}},
+    }
+    problems = module.semantic_problems(resolved, "v1", global_cfg)
+    assert any("agent.complex" in p for p in problems)
+
+    hardened = module.apply_policy({}, "v1", global_cfg=global_cfg)
+    merged = {**resolved, "agent": {**resolved["agent"], **hardened["agent"]}}
+    assert module.semantic_problems(merged, "v1", global_cfg) == []
+
+
+def test_guard_v1_detects_global_profile_agents_without_stubs():
+    module = _load_guard_project_module()
+    global_cfg = {"agent": {"complex": {"model": "m"}}}
+    out = module.apply_policy({}, "v1", global_cfg=global_cfg)
+    assert "complex" in out["agent"]
+    assert "routine" not in out["agent"]
+    task = out["agent"]["complex"]["permission"]["task"]
+    assert task == {"*": "deny", "explore": "allow"}
+
+    disabled = module.apply_policy(
+        {"agent": {"complex": {"disable": True}}}, "v1", global_cfg=global_cfg
+    )
+    assert "permission" not in disabled["agent"]["complex"]
+
+
+def test_guard_project_hardens_global_profile_agents(tmp_path):
+    home = tmp_path / "home"
+    config_dir = home / ".config" / "opencode"
+    config_dir.mkdir(parents=True)
+    global_target = config_dir / "opencode.jsonc"
+    original_global = '{"agent": {"complex": {"model": "m"}, "routine": {"model": "n"}}}\n'
+    global_target.write_text(original_global)
+    project = tmp_path / "project"
+    project.mkdir()
+    env = {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_STATE_HOME": str(home / ".local" / "state"),
+        "SNAP_REAL_HOME": "",
+    }
+
+    result = run(
+        "guard-project.py", "--project-root", str(project),
+        "--permission-format", "v1", cwd=project, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    cfg = json.loads((project / "opencode.jsonc").read_text())
+    for name in ("complex", "routine"):
+        assert cfg["agent"][name]["permission"]["task"] == {
+            "*": "deny", "explore": "allow"
+        }
+    assert global_target.read_text() == original_global

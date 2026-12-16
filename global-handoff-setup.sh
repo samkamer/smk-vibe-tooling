@@ -42,7 +42,13 @@ for fname in "${FILES[@]}"; do
   fi
 done
 
-CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+if [ -n "${SNAP_REAL_HOME:-}" ]; then
+  CONFIG_ROOT="$SNAP_REAL_HOME/.config/opencode"
+elif [ -n "${XDG_CONFIG_HOME:-}" ]; then
+  CONFIG_ROOT="$XDG_CONFIG_HOME/opencode"
+else
+  CONFIG_ROOT="$HOME/.config/opencode"
+fi
 CMD_DIR="$CONFIG_ROOT/commands"
 BACKUP_DIR="$CMD_DIR/backups"
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
