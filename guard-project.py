@@ -11,6 +11,7 @@ templates are installed only with `--install-commands`.
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -184,7 +185,7 @@ not hardcoded here.
 def verify_written_config(
     config_text: str, permission_format: str, global_cfg: dict | None = None
 ) -> bool:
-    """Post-write semantic check. Missing CLI is non-fatal; mismatches are fatal."""
+    """Semantic check for a candidate config. Missing CLI is non-fatal; mismatches fail."""
     resolved, detail = resolve_config_text(config_text)
     if resolved is None:
         if "unavailable" in detail:
@@ -196,7 +197,7 @@ def verify_written_config(
         return False
     problems = semantic_problems(resolved, permission_format, global_cfg)
     if problems:
-        print("Error: written config failed semantic verification:", file=sys.stderr)
+        print("Error: candidate config failed semantic verification:", file=sys.stderr)
         for problem in problems:
             print(f"  - {problem}", file=sys.stderr)
         return False
@@ -296,9 +297,14 @@ def write_config(
         print(f"Error: candidate config failed OpenCode validation: {detail}", file=sys.stderr)
         return False
 
-    changes.append(f"write {config_path} ({permission_format} permissions)")
     if dry_run:
+        changes.append(f"write {config_path} ({permission_format} permissions)")
         return True
+
+    if not verify_written_config(new_text, permission_format, global_cfg):
+        return False
+
+    changes.append(f"write {config_path} ({permission_format} permissions)")
 
     if config_path.exists():
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -307,15 +313,14 @@ def write_config(
         while backup.exists():
             backup = config_path.with_name(f"{config_path.name}.{timestamp}.{n}.bak")
             n += 1
-        shutil.copy2(config_path, backup)
-        backup.write_text(original_text, encoding="utf-8")
+        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(original_text)
+        backup.chmod(0o600)
         changes.append(f"backup {config_path} -> {backup}")
 
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(new_text, encoding="utf-8")
-
-    if not verify_written_config(new_text, permission_format, global_cfg):
-        return False
     return True
 
 
