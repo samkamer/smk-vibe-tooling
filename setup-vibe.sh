@@ -162,20 +162,9 @@ echo ""
 echo "PLAN:"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-# Dry-run guard
-echo ""
-echo "1. Project guardrails (guard-project.py):"
-if [ "$VERBOSE" -eq 1 ]; then
-  python3 "$TOOLKIT_DIR/guard-project.py" --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/opencode.jsonc" \
-    $([ "$GLOBAL_COMMANDS" -eq 0 ] && echo "--install-commands" || echo "") --dry-run 2>&1 | sed 's/^/   /'
-else
-  python3 "$TOOLKIT_DIR/guard-project.py" --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/opencode.jsonc" \
-    $([ "$GLOBAL_COMMANDS" -eq 0 ] && echo "--install-commands" || echo "") --dry-run 2>/dev/null | sed 's/^/   /'
-fi
-
 # Dry-run model setup
 echo ""
-echo "2. Model choices (setup-model-choices.sh):"
+echo "1. Model choices (setup-model-choices.sh):"
 if [ "$GLOBAL_MODELS" -eq 1 ]; then
   if [ "$VERBOSE" -eq 1 ]; then
     "$TOOLKIT_DIR/setup-model-choices.sh" --global --with-profile-defaults --models-file "$CANDIDATE_TEMP" --dry-run 2>&1 | sed 's/^/   /'
@@ -188,6 +177,17 @@ else
   else
     "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --with-profile-defaults --models-file "$CANDIDATE_TEMP" --dry-run 2>/dev/null | sed 's/^/   /'
   fi
+fi
+
+# Dry-run guard
+echo ""
+echo "2. Project guardrails (guard-project.py):"
+if [ "$VERBOSE" -eq 1 ]; then
+  python3 "$TOOLKIT_DIR/guard-project.py" --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/opencode.jsonc" \
+    $([ "$GLOBAL_COMMANDS" -eq 0 ] && echo "--install-commands" || echo "") --dry-run 2>&1 | sed 's/^/   /'
+else
+  python3 "$TOOLKIT_DIR/guard-project.py" --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/opencode.jsonc" \
+    $([ "$GLOBAL_COMMANDS" -eq 0 ] && echo "--install-commands" || echo "") --dry-run 2>/dev/null | sed 's/^/   /'
 fi
 
 # Global commands dry-run
@@ -226,16 +226,7 @@ echo "Applying changes..."
 # 1. Copy candidate to project
 cp "$CANDIDATE_TEMP" "$PROJECT_ROOT/candidate_models.json"
 
-# 2. Apply guard
-if [ "$VERBOSE" -eq 1 ]; then
-  python3 "$TOOLKIT_DIR/guard-project.py" --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/opencode.jsonc" \
-    $([ "$GLOBAL_COMMANDS" -eq 0 ] && echo "--install-commands" || echo "") 2>&1
-else
-  python3 "$TOOLKIT_DIR/guard-project.py" --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/opencode.jsonc" \
-    $([ "$GLOBAL_COMMANDS" -eq 0 ] && echo "--install-commands" || echo "") >/dev/null
-fi
-
-# 3. Apply models
+# 2. Apply models first so guard can harden the complex/routine agents when present
 if [ "$GLOBAL_MODELS" -eq 1 ]; then
   if [ "$VERBOSE" -eq 1 ]; then
     "$TOOLKIT_DIR/setup-model-choices.sh" --global --with-profile-defaults --models-file "$PROJECT_ROOT/candidate_models.json" 2>&1
@@ -248,6 +239,15 @@ else
   else
     "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --with-profile-defaults --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null
   fi
+fi
+
+# 3. Apply guard
+if [ "$VERBOSE" -eq 1 ]; then
+  python3 "$TOOLKIT_DIR/guard-project.py" --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/opencode.jsonc" \
+    $([ "$GLOBAL_COMMANDS" -eq 0 ] && echo "--install-commands" || echo "") 2>&1
+else
+  python3 "$TOOLKIT_DIR/guard-project.py" --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/opencode.jsonc" \
+    $([ "$GLOBAL_COMMANDS" -eq 0 ] && echo "--install-commands" || echo "") >/dev/null
 fi
 
 # 4. Apply global commands if requested
