@@ -178,15 +178,15 @@ echo ""
 echo "2. Model choices (setup-model-choices.sh):"
 if [ "$GLOBAL_MODELS" -eq 1 ]; then
   if [ "$VERBOSE" -eq 1 ]; then
-    "$TOOLKIT_DIR/setup-model-choices.sh" --global --models-file "$CANDIDATE_TEMP" --dry-run 2>&1 | sed 's/^/   /'
+    "$TOOLKIT_DIR/setup-model-choices.sh" --global --with-profile-defaults --models-file "$CANDIDATE_TEMP" --dry-run 2>&1 | sed 's/^/   /'
   else
-    "$TOOLKIT_DIR/setup-model-choices.sh" --global --models-file "$CANDIDATE_TEMP" --dry-run 2>/dev/null | sed 's/^/   /'
+    "$TOOLKIT_DIR/setup-model-choices.sh" --global --with-profile-defaults --models-file "$CANDIDATE_TEMP" --dry-run 2>/dev/null | sed 's/^/   /'
   fi
 else
   if [ "$VERBOSE" -eq 1 ]; then
-    "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --models-file "$CANDIDATE_TEMP" --dry-run 2>&1 | sed 's/^/   /'
+    "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --with-profile-defaults --models-file "$CANDIDATE_TEMP" --dry-run 2>&1 | sed 's/^/   /'
   else
-    "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --models-file "$CANDIDATE_TEMP" --dry-run 2>/dev/null | sed 's/^/   /'
+    "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --with-profile-defaults --models-file "$CANDIDATE_TEMP" --dry-run 2>/dev/null | sed 's/^/   /'
   fi
 fi
 
@@ -238,15 +238,15 @@ fi
 # 3. Apply models
 if [ "$GLOBAL_MODELS" -eq 1 ]; then
   if [ "$VERBOSE" -eq 1 ]; then
-    "$TOOLKIT_DIR/setup-model-choices.sh" --global --models-file "$PROJECT_ROOT/candidate_models.json" 2>&1
+    "$TOOLKIT_DIR/setup-model-choices.sh" --global --with-profile-defaults --models-file "$PROJECT_ROOT/candidate_models.json" 2>&1
   else
-    "$TOOLKIT_DIR/setup-model-choices.sh" --global --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null
+    "$TOOLKIT_DIR/setup-model-choices.sh" --global --with-profile-defaults --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null
   fi
 else
   if [ "$VERBOSE" -eq 1 ]; then
-    "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --models-file "$PROJECT_ROOT/candidate_models.json" 2>&1
+    "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --with-profile-defaults --models-file "$PROJECT_ROOT/candidate_models.json" 2>&1
   else
-    "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null
+    "$TOOLKIT_DIR/setup-model-choices.sh" --local --project-root "$PROJECT_ROOT" --with-profile-defaults --models-file "$PROJECT_ROOT/candidate_models.json" >/dev/null
   fi
 fi
 

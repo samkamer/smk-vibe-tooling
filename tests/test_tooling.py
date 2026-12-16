@@ -5407,7 +5407,7 @@ def test_guard_project_v2_auto_detects_and_writes_v2_schema(tmp_path):
     assert cfg["instructions"] == ["docs/agent-policy.md"]
 
 
-def test_setup_model_choices_v2_emits_v2_schema(tmp_path):
+def test_setup_model_choices_v2_emits_model_only_schema(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
     env = _mss_env(tmp_path / "home")
@@ -5422,5 +5422,106 @@ def test_setup_model_choices_v2_emits_v2_schema(tmp_path):
     assert "Verified: candidate OpenCode config schema is valid." in result.stdout
     cfg = json.loads((project / "opencode.jsonc").read_text())
     assert "agents" in cfg and "agent" not in cfg
+    assert "permissions" not in cfg and "permission" not in cfg
+    assert "compaction" not in cfg
+    assert "build" not in cfg["agents"]
+
+
+def test_setup_model_choices_v2_profile_defaults(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _mss_env(tmp_path / "home")
+    bindir = _write_fake_opencode_cli(tmp_path / "bin", "2.5.1")
+    env["PATH"] = f"{bindir}:{os.environ.get('PATH', '')}"
+
+    result = run(
+        "setup-model-choices.sh", "--project-root", str(project),
+        "--with-profile-defaults", cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    cfg = json.loads((project / "opencode.jsonc").read_text())
     assert cfg["agents"]["build"]["disabled"] is True
-    assert isinstance(cfg["permissions"], list)
+    assert cfg["compaction"]["auto"] is True
+    assert "permissions" not in cfg
+
+
+def test_guard_policy_owner_moved_and_v1_preserves_profile_permissions():
+    import sys
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from vibe_toolkit import guard as guard_lib
+
+    module = _load_guard_project_module()
+    cfg = module.apply_policy({}, "v1")
+    assert module.apply_policy is guard_lib.apply_policy
+    assert cfg["permission"]["read"]["$HOME/.config/*"] == "ask"
+    strict_task = {"*": "deny", "explore": "allow"}
+    assert cfg["agent"]["complex"]["permission"]["task"] == strict_task
+    assert cfg["agent"]["routine"]["permission"]["task"] == strict_task
+
+
+def test_setup_model_choices_model_only_merge_preserves_guardrails(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _mss_env(tmp_path / "home")
+    existing = {
+        "custom_key": "keep_me",
+        "model": "old/model",
+        "permission": {"external_directory": "deny"},
+        "compaction": {"auto": False},
+        "agent": {
+            "build": {"disable": True},
+            "custom": {"model": "custom/model"},
+            "complex": {"permission": {"bash": "deny"}},
+        },
+    }
+    (project / "opencode.jsonc").write_text(json.dumps(existing))
+
+    result = run(
+        "setup-model-choices.sh", "--project-root", str(project),
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    cfg = json.loads((project / "opencode.jsonc").read_text())
+    assert cfg["model"] == "openrouter/anthropic/claude-sonnet-4.6"
+    assert cfg["custom_key"] == "keep_me"
+    assert cfg["permission"] == {"external_directory": "deny"}
+    assert cfg["compaction"] == {"auto": False}
+    assert cfg["agent"]["build"] == {"disable": True}
+    assert cfg["agent"]["custom"] == {"model": "custom/model"}
+    assert cfg["agent"]["complex"]["permission"] == {"bash": "deny"}
+
+
+def test_setup_model_choices_overwrite_preserves_non_model_keys(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _mss_env(tmp_path / "home")
+    existing = {
+        "custom_key": "keep_me",
+        "model": "old/model",
+        "permission": {"external_directory": "deny"},
+        "compaction": {"auto": False},
+        "agent": {
+            "build": {"disable": True},
+            "complex": {"permission": {"bash": "deny"}},
+        },
+    }
+    (project / "opencode.jsonc").write_text(json.dumps(existing))
+
+    result = run(
+        "setup-model-choices.sh", "--overwrite", "--project-root", str(project),
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    cfg = json.loads((project / "opencode.jsonc").read_text())
+    assert cfg["model"] == "openrouter/anthropic/claude-sonnet-4.6"
+    assert cfg["custom_key"] == "keep_me"
+    assert cfg["permission"] == {"external_directory": "deny"}
+    assert cfg["compaction"] == {"auto": False}
+    assert cfg["agent"]["build"] == {"disable": True}
+    assert cfg["agent"]["complex"]["permission"] == {"bash": "deny"}
+
+
+def test_setup_vibe_requests_profile_defaults():
+    assert "--with-profile-defaults" in (REPO_ROOT / "setup-vibe.sh").read_text()

@@ -1,1 +1,259 @@
-"""Permission policy owner."""
+"""Single owner of OpenCode permission policy (V1 and V2)."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+TOOLKIT_DIR = Path(__file__).resolve().parent.parent
+POLICY_INSTRUCTION = "docs/agent-policy.md"
+
+EFFECT_RANK = {"allow": 1, "ask": 2, "deny": 3}
+
+SUDO_DENY_PATTERNS = (
+    "sudo",
+    "sudo *",
+    "sudo -*",
+    "sudo -* *",
+    "env sudo *",
+    "command sudo *",
+    "/usr/bin/sudo *",
+    "/bin/sudo *",
+)
+
+V1_PERMISSION = {
+    "external_directory": "ask",
+    "read": {
+        "$HOME/.ssh/*": "deny",
+        "$HOME/.aws/*": "deny",
+        "$HOME/.gnupg/*": "deny",
+        "$HOME/.config/*": "ask",
+    },
+    "bash": {pattern: "deny" for pattern in SUDO_DENY_PATTERNS},
+    "task": {"*": "ask", "explore": "allow", "general": "deny"},
+}
+
+V1_AGENT_PROFILE_PERMISSION = {
+    "edit": "allow",
+    "bash": "allow",
+    "task": {"*": "deny", "explore": "allow"},
+}
+
+V2_PERMISSIONS = [
+    {"action": "external_directory", "resource": "*", "effect": "deny"},
+    {"action": "external_directory", "resource": f"{TOOLKIT_DIR}/*", "effect": "allow"},
+    {
+        "action": "external_directory",
+        "resource": "$HOME/.local/share/opencode/opencode.db*",
+        "effect": "allow",
+    },
+    {"action": "read", "resource": "$HOME/.ssh/*", "effect": "deny"},
+    {"action": "read", "resource": "$HOME/.aws/*", "effect": "deny"},
+    {"action": "read", "resource": "$HOME/.gnupg/*", "effect": "deny"},
+    *(
+        {"action": "shell", "resource": pattern, "effect": "deny"}
+        for pattern in SUDO_DENY_PATTERNS
+    ),
+    {"action": "subagent", "resource": "*", "effect": "ask"},
+    {"action": "subagent", "resource": "explore", "effect": "allow"},
+    {"action": "subagent", "resource": "general", "effect": "deny"},
+]
+
+
+def _stronger_effect(a: str, b: str) -> str:
+    """Return the stronger of two effects (deny > ask > allow)."""
+    return a if EFFECT_RANK.get(a, 0) >= EFFECT_RANK.get(b, 0) else b
+
+
+def merge_permission(base: dict, desired: dict) -> dict:
+    """Merge desired permission rules into base without weakening existing values."""
+    merged = dict(base)
+    for key, want in desired.items():
+        have = merged.get(key)
+        if have is None:
+            merged[key] = want
+        elif isinstance(have, dict) and isinstance(want, dict):
+            merged[key] = merge_permission(have, want)
+        elif isinstance(have, str) and isinstance(want, str):
+            merged[key] = _stronger_effect(have, want)
+        elif isinstance(have, str) and isinstance(want, dict):
+            merged[key] = merge_permission({"*": have}, want)
+        elif isinstance(have, dict) and isinstance(want, str):
+            merged[key] = merge_permission(have, {"*": want})
+        else:
+            merged[key] = have
+    return merged
+
+
+def _perm_effect(value, resource: str):
+    """Effective effect for a resource given a bare string or a rule map."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        if resource in value:
+            return value[resource]
+        return value.get("*")
+    return None
+
+
+def add_policy_instruction(cfg: dict) -> dict:
+    """Ensure the agent policy doc is referenced by the project's instructions."""
+    existing = cfg.get("instructions")
+    if existing is None:
+        cfg["instructions"] = [POLICY_INSTRUCTION]
+    elif isinstance(existing, str):
+        if existing != POLICY_INSTRUCTION:
+            cfg["instructions"] = [existing, POLICY_INSTRUCTION]
+    elif isinstance(existing, list):
+        if POLICY_INSTRUCTION not in existing:
+            cfg["instructions"] = existing + [POLICY_INSTRUCTION]
+    else:
+        print(
+            "Warning: 'instructions' is neither a string nor a list; leaving as-is.",
+            file=sys.stderr,
+        )
+    return cfg
+
+
+def _last_rule_effect(rules: list, action: str, resource: str) -> str | None:
+    effect = None
+    for rule in rules:
+        if (
+            isinstance(rule, dict)
+            and rule.get("action") == action
+            and rule.get("resource") == resource
+        ):
+            effect = rule.get("effect", effect)
+    return effect
+
+
+def semantic_problems(resolved: dict, permission_format: str) -> list[str]:
+    """Return a list of policy expectations the resolved config fails to meet."""
+    problems: list[str] = []
+
+    instructions = resolved.get("instructions")
+    if isinstance(instructions, list):
+        has_policy = POLICY_INSTRUCTION in instructions
+    else:
+        has_policy = instructions == POLICY_INSTRUCTION
+    if not has_policy:
+        problems.append(f"instructions missing {POLICY_INSTRUCTION}")
+
+    secrets = ("$HOME/.ssh/*", "$HOME/.aws/*", "$HOME/.gnupg/*")
+
+    if permission_format == "v2":
+        rules = resolved.get("permissions")
+        if not isinstance(rules, list):
+            problems.append("missing 'permissions' ruleset")
+            return problems
+        if _last_rule_effect(rules, "external_directory", "*") != "deny":
+            problems.append("external_directory '*' is not denied")
+        for resource in (f"{TOOLKIT_DIR}/*", "$HOME/.local/share/opencode/opencode.db*"):
+            if _last_rule_effect(rules, "external_directory", resource) != "allow":
+                problems.append(f"external_directory allow missing for {resource}")
+        for secret in secrets:
+            if _last_rule_effect(rules, "read", secret) != "deny":
+                problems.append(f"read {secret} not denied")
+        if _last_rule_effect(rules, "shell", "sudo *") != "deny":
+            problems.append("shell 'sudo *' not denied")
+        agents = resolved.get("agents") if isinstance(resolved.get("agents"), dict) else {}
+        explore = agents.get("explore") if isinstance(agents.get("explore"), dict) else {}
+        eperms = explore.get("permissions") if isinstance(explore.get("permissions"), list) else []
+        if _last_rule_effect(eperms, "shell", "*") != "deny":
+            problems.append("agents.explore shell not denied")
+    else:
+        perm = resolved.get("permission") if isinstance(resolved.get("permission"), dict) else {}
+        if perm.get("external_directory") not in ("ask", "deny"):
+            problems.append("external_directory is not ask/deny")
+        read = perm.get("read")
+        for secret in secrets:
+            if _perm_effect(read, secret) != "deny":
+                problems.append(f"read {secret} not denied")
+        bash = perm.get("bash")
+        if _perm_effect(bash, "sudo *") != "deny":
+            problems.append("bash 'sudo *' not denied")
+        agents = resolved.get("agent") if isinstance(resolved.get("agent"), dict) else {}
+        explore = agents.get("explore") if isinstance(agents.get("explore"), dict) else {}
+        eperm = explore.get("permission") if isinstance(explore.get("permission"), dict) else {}
+        if _perm_effect(eperm.get("bash"), "*") != "deny":
+            problems.append("agent.explore bash not denied")
+
+    return problems
+
+
+def apply_policy(cfg: dict, permission_format: str) -> dict:
+    out = dict(cfg)
+    if permission_format == "v2":
+        existing = out.get("permissions")
+        rules = [dict(rule) for rule in existing] if isinstance(existing, list) else []
+        for desired in V2_PERMISSIONS:
+            same = [
+                rule
+                for rule in rules
+                if isinstance(rule, dict)
+                and rule.get("action") == desired["action"]
+                and rule.get("resource") == desired["resource"]
+            ]
+            if any(
+                EFFECT_RANK.get(rule.get("effect"), 0)
+                >= EFFECT_RANK.get(desired["effect"], 0)
+                for rule in same
+            ):
+                continue
+            rules.append(dict(desired))
+        out["permissions"] = rules
+
+        agents = out.get("agents") if isinstance(out.get("agents"), dict) else {}
+        explore = agents.get("explore") if isinstance(agents.get("explore"), dict) else {}
+        perms = (
+            list(explore["permissions"])
+            if isinstance(explore.get("permissions"), list)
+            else []
+        )
+        deny_shell = {"action": "shell", "resource": "*", "effect": "deny"}
+        if not any(
+            isinstance(rule, dict)
+            and rule.get("action") == "shell"
+            and rule.get("resource") == "*"
+            and EFFECT_RANK.get(rule.get("effect"), 0) >= EFFECT_RANK["deny"]
+            for rule in perms
+        ):
+            perms.append(deny_shell)
+        explore["permissions"] = perms
+        agents["explore"] = explore
+        out["agents"] = agents
+    else:
+        existing = out.get("permission")
+        base = existing if isinstance(existing, dict) else {}
+        out["permission"] = merge_permission(base, V1_PERMISSION)
+
+        agents = out.get("agent") if isinstance(out.get("agent"), dict) else {}
+        for name in ("complex", "routine"):
+            agent_cfg = agents.get(name) if isinstance(agents.get(name), dict) else {}
+            perm = (
+                agent_cfg.get("permission")
+                if isinstance(agent_cfg.get("permission"), dict)
+                else {}
+            )
+            agent_cfg["permission"] = merge_permission(perm, V1_AGENT_PROFILE_PERMISSION)
+            agents[name] = agent_cfg
+
+        explore = agents.get("explore") if isinstance(agents.get("explore"), dict) else {}
+        perm = (
+            explore.get("permission")
+            if isinstance(explore.get("permission"), dict)
+            else {}
+        )
+        bash_perm = perm.get("bash")
+        if isinstance(bash_perm, dict):
+            bash_perm = merge_permission(bash_perm, {"*": "deny"})
+        elif isinstance(bash_perm, str):
+            bash_perm = _stronger_effect(bash_perm, "deny")
+        else:
+            bash_perm = {"*": "deny"}
+        perm["bash"] = bash_perm
+        explore["permission"] = perm
+        agents["explore"] = explore
+        out["agent"] = agents
+
+    return add_policy_instruction(out)

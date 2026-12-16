@@ -20,8 +20,9 @@ Options:
   --global                 Target the global config
   --project-root <path>    Project root (default: git top-level or cwd)
   -n, --dry-run            Show planned changes without modifying files
-  --overwrite              Replace instead of merging
+  --overwrite              Overwrite model-owned keys, preserving other config keys
   --strict                 Fail if template values would override existing values
+  --with-profile-defaults  Add compaction defaults and disable the build agent
   --models-file <path>     JSON with "complex", "routine", optional "explore"
   --version                Show toolkit and OpenCode versions
   -h, --help               Show this help
@@ -39,7 +40,7 @@ while [ "$#" -gt 0 ]; do
     --global)
       SCOPE="--global"
       ;;
-    -n|--dry-run|--overwrite|--strict)
+    -n|--dry-run|--overwrite|--strict|--with-profile-defaults)
       FORWARD+=("$1")
       ;;
     --models-file|--project-root)

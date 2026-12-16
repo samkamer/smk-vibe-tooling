@@ -233,6 +233,21 @@ def _cmd_merge(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_overlay(args: argparse.Namespace) -> int:
+    existing_path = Path(args.existing)
+    template_path = Path(args.template)
+    overlay_cfg = parse_config(template_path.read_text(encoding="utf-8"))
+    try:
+        base_cfg = parse_config(existing_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        base_cfg = {}
+    Path(args.out).write_text(
+        json.dumps(deep_merge(base_cfg, overlay_cfg), indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Shared OpenCode config I/O helpers.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -248,6 +263,13 @@ def main(argv: list[str] | None = None) -> int:
     merge_parser.add_argument("out")
     merge_parser.add_argument("--strict", action="store_true")
 
+    overlay_parser = sub.add_parser(
+        "overlay", help="Overlay template on existing config, preserving unknown keys."
+    )
+    overlay_parser.add_argument("existing")
+    overlay_parser.add_argument("template")
+    overlay_parser.add_argument("out")
+
     args = parser.parse_args(argv)
     if args.command == "detect-format":
         print(detect_permission_format())
@@ -256,6 +278,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_validate(args)
     if args.command == "merge":
         return _cmd_merge(args)
+    if args.command == "overlay":
+        return _cmd_overlay(args)
     return 2
 
 

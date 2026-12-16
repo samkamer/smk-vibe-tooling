@@ -4,6 +4,7 @@ set -euo pipefail
 DRY_RUN=0
 OVERWRITE=0
 STRICT_MERGE=0
+PROFILE_DEFAULTS=0
 MODELS_FILE=""
 CONFIG_PATH=""
 SCOPE=""
@@ -29,8 +30,9 @@ Options:
   -n, --dry-run            Validate and show planned changes without modifying files
   --config <path>          Target configuration file (deprecated; use --local/--global instead).
                            If provided, overrides --local/--global.
-  --overwrite              Replace existing config instead of merging
+  --overwrite              Overwrite model-owned keys, preserving other config keys
   --strict                 Fail if template values would override different existing values
+  --with-profile-defaults  Add compaction defaults and disable the build agent
   --models-file <path>     JSON file with "complex" and "routine" model IDs to substitute
                            into the template (e.g. candidate_models.json from recommend-models.py).
                            Optional "explore" key overrides small_model and the explore sub-agent.
@@ -70,6 +72,9 @@ while [ "$#" -gt 0 ]; do
       ;;
     --strict)
       STRICT_MERGE=1
+      ;;
+    --with-profile-defaults)
+      PROFILE_DEFAULTS=1
       ;;
     --local)
       SCOPE="local"
@@ -149,7 +154,6 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 TEMPLATE_FILE="$WORK_DIR/template.jsonc"
 CANDIDATE_FILE="$WORK_DIR/candidate.jsonc"
-PATCHED_TEMPLATE="$WORK_DIR/patched_template.jsonc"
 
 # Validate --models-file early so we fail before touching anything
 if [ -n "$MODELS_FILE" ]; then
@@ -157,199 +161,25 @@ if [ -n "$MODELS_FILE" ]; then
     echo "Error: --models-file '$MODELS_FILE' not found." >&2
     exit 1
   fi
-  if ! command -v python3 >/dev/null 2>&1; then
-    echo "Error: python3 is required to apply --models-file." >&2
-    exit 1
-  fi
 fi
 
-# Detect CLI version and emit appropriate template
+# Detect CLI version and render the model-only template.
 CLI_VERSION=$(detect_cli_version)
 
-if [ "$CLI_VERSION" = "v2" ]; then
-    # V2 template with "permissions" array
-    cat <<'EOF' > "$TEMPLATE_FILE"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "model": "openrouter/anthropic/claude-sonnet-4.6",
-  "small_model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-    "agents": {
-      "complex": {
-        "mode": "primary",
-        "description": "Frontier model for multi-file refactors, architecture, and complex debugging",
-        "model": "openrouter/anthropic/claude-sonnet-4.6",
-        "color": "warning"
-      },
-      "routine": {
-        "mode": "primary",
-        "description": "Fast, low-cost model for single-file edits, tests, and routine tasks",
-        "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-        "color": "success"
-      },
-      "explore": {
-        "mode": "subagent",
-        "model": "openrouter/deepseek/deepseek-v4.1-flash-1017"
-      },
-      "build": {
-        "disabled": true
-      }
-    },
-  "permissions": [
-    {"action": "external_directory", "resource": "*", "effect": "deny"},
-    {"action": "external_directory", "resource": "__TOOLKIT_DIR__/*", "effect": "allow"},
-    {"action": "external_directory", "resource": "$HOME/.local/share/opencode/opencode.db*", "effect": "allow"},
-    {"action": "read", "resource": "$HOME/.ssh/*", "effect": "deny"},
-    {"action": "read", "resource": "$HOME/.aws/*", "effect": "deny"},
-    {"action": "read", "resource": "$HOME/.gnupg/*", "effect": "deny"},
-    {"action": "shell", "resource": "sudo", "effect": "deny"},
-    {"action": "shell", "resource": "sudo *", "effect": "deny"},
-    {"action": "shell", "resource": "sudo -*", "effect": "deny"},
-    {"action": "shell", "resource": "sudo -* *", "effect": "deny"},
-    {"action": "shell", "resource": "env sudo *", "effect": "deny"},
-    {"action": "shell", "resource": "command sudo *", "effect": "deny"},
-    {"action": "shell", "resource": "/usr/bin/sudo *", "effect": "deny"},
-    {"action": "shell", "resource": "/bin/sudo *", "effect": "deny"},
-    {"action": "subagent", "resource": "*", "effect": "ask"},
-    {"action": "subagent", "resource": "explore", "effect": "allow"},
-    {"action": "subagent", "resource": "general", "effect": "deny"}
-  ],
-  "compaction": {
-    "auto": true,
-    "keep": { "tokens": 15000 },
-    "buffer": "20%"
-  }
-}
-EOF
-else
-    # V1 template with "permission" object
-    cat <<'EOF' > "$TEMPLATE_FILE"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "model": "openrouter/anthropic/claude-sonnet-4.6",
-  "small_model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-  "agent": {
-    "complex": {
-      "mode": "primary",
-      "description": "Frontier model for multi-file refactors, architecture, and complex debugging",
-      "model": "openrouter/anthropic/claude-sonnet-4.6",
-      "color": "warning",
-      "permission": {
-        "edit": "allow",
-        "bash": "allow",
-        "task": {
-          "*": "deny",
-          "explore": "allow"
-        }
-      }
-    },
-    "routine": {
-      "mode": "primary",
-      "description": "Fast, low-cost model for single-file edits, tests, and routine tasks",
-      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-      "color": "success",
-      "permission": {
-        "edit": "allow",
-        "bash": "allow",
-        "task": {
-          "*": "deny",
-          "explore": "allow"
-        }
-      }
-    },
-    "explore": {
-      "mode": "subagent",
-      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-      "permission": {
-        "bash": {
-          "*": "deny"
-        }
-      }
-    },
-    "build": {
-      "disable": true
-    }
-  },
-  "permission": {
-    "external_directory": "ask",
-    "read": {
-      "$HOME/.ssh/*": "deny",
-      "$HOME/.aws/*": "deny",
-      "$HOME/.gnupg/*": "deny",
-      "$HOME/.config/*": "ask"
-    },
-    "bash": {
-      "sudo": "deny",
-      "sudo *": "deny",
-      "sudo -*": "deny",
-      "sudo -* *": "deny",
-      "env sudo *": "deny",
-      "command sudo *": "deny",
-      "/usr/bin/sudo *": "deny",
-      "/bin/sudo *": "deny"
-    },
-    "task": {
-      "*": "ask",
-      "explore": "allow",
-      "general": "deny"
-    }
-  },
-  "compaction": {
-    "auto": true,
-    "keep": { "tokens": 15000 },
-    "buffer": "20%"
-  }
-}
-EOF
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "Error: python3 is required." >&2
+  exit 1
 fi
 
-# Inject the toolkit path into the V2 allow rule (heredoc is single-quoted).
-if [ "$CLI_VERSION" = "v2" ]; then
-  escaped_toolkit=$(printf '%s' "$TOOLKIT_DIR" | sed 's/[&|\\]/\\&/g')
-  sed -i "s|__TOOLKIT_DIR__|$escaped_toolkit|g" "$TEMPLATE_FILE"
+RENDER_ARGS=(render --format "$CLI_VERSION" --out "$TEMPLATE_FILE")
+if [ "$PROFILE_DEFAULTS" -eq 1 ]; then
+  RENDER_ARGS+=(--profile-defaults)
 fi
-
-# Apply --models-file substitutions to the template before merging
 if [ -n "$MODELS_FILE" ]; then
-  python3 - "$TEMPLATE_FILE" "$MODELS_FILE" "$PATCHED_TEMPLATE" <<'PYEOF'
-import json
-import sys
-from pathlib import Path
-
-template_path = Path(sys.argv[1])
-models_path = Path(sys.argv[2])
-out_path = Path(sys.argv[3])
-
-try:
-    models = json.loads(models_path.read_text(encoding="utf-8"))
-except (OSError, json.JSONDecodeError) as exc:
-    print(f"Error reading --models-file: {exc}", file=sys.stderr)
-    sys.exit(1)
-
-complex_id = models.get("complex", "").strip()
-routine_id = models.get("routine", "").strip()
-explore_id = models.get("explore", "").strip() or routine_id
-
-if not complex_id or not routine_id:
-    print("Error: --models-file must contain non-empty 'complex' and 'routine' keys.", file=sys.stderr)
-    sys.exit(1)
-
-complex_or = f"openrouter/{complex_id}"
-routine_or = f"openrouter/{routine_id}"
-explore_or = f"openrouter/{explore_id}"
-
-cfg = json.loads(template_path.read_text(encoding="utf-8"))
-cfg["model"] = complex_or
-cfg["small_model"] = explore_or
-agents_key = "agents" if "agents" in cfg else "agent"
-cfg.setdefault(agents_key, {})
-cfg[agents_key].setdefault("complex", {})["model"] = complex_or
-cfg[agents_key].setdefault("routine", {})["model"] = routine_or
-cfg[agents_key].setdefault("explore", {})["model"] = explore_or
-
-out_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
-print(f"Models applied: complex={complex_or}  routine={routine_or}  explore={explore_or}")
-PYEOF
-  TEMPLATE_FILE="$PATCHED_TEMPLATE"
+  RENDER_ARGS+=(--models-file "$MODELS_FILE")
+fi
+if ! PYTHONPATH="$TOOLKIT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -m vibe_toolkit.models "${RENDER_ARGS[@]}"; then
+  exit 1
 fi
 
 EXISTING_SOURCE=""
@@ -373,11 +203,18 @@ if [ "$OVERWRITE" -eq 0 ] && [ -n "$EXISTING_SOURCE" ]; then
   fi
   MODE_DESC="merge from $EXISTING_SOURCE"
 else
-  cp "$TEMPLATE_FILE" "$CANDIDATE_FILE"
-  if [ -n "$EXISTING_SOURCE" ]; then
+  if [ "$OVERWRITE" -eq 1 ] && [ -n "$EXISTING_SOURCE" ]; then
+    if ! run_config_io overlay "$EXISTING_SOURCE" "$TEMPLATE_FILE" "$CANDIDATE_FILE"; then
+      exit 1
+    fi
     MODE_DESC="overwrite"
   else
-    MODE_DESC="create"
+    cp "$TEMPLATE_FILE" "$CANDIDATE_FILE"
+    if [ -n "$EXISTING_SOURCE" ]; then
+      MODE_DESC="overwrite"
+    else
+      MODE_DESC="create"
+    fi
   fi
 fi
 
