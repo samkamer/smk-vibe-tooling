@@ -529,11 +529,17 @@ Document this in `--help`.
   `docs/agent-policy.md`). Command *scope* (`--local-commands` vs `--global-commands`)
   is independent of guardrail scope.
 - Apply order: **guard first, model install second**, because both deep-merge into the
-  same project `opencode.jsonc`. Guard contributes `$schema` + `permission`; the model
-  template contributes `model`, `small_model`, `agent.*`, `permission`, `compaction`.
-  The two `permission` blocks are compatible (same values, model template adds
-  `$HOME/.config/*: ask`), so deep-merge is safe in either order; guard-first is chosen
-  for determinism.
+  same project `opencode.jsonc`. Guard is the sole permission/policy owner and
+  contributes `$schema`, `permission(s)`, and `instructions`. The model template is
+  model-only by default: it contributes `model`, `small_model`, and the `complex` /
+  `routine` / `explore` agent profiles without permissions, compaction, or `build`.
+  `--with-profile-defaults` explicitly adds `compaction` and disables the `build`
+  agent; `setup-vibe.sh` requests it to preserve the one-command defaults.
+- Global configs are model-only by default and carry no permission baseline; use
+  project-scoped `guard-project.py` for guardrails. Existing permission/compaction
+  blocks in an existing config are preserved by merges and overwrites.
+- `--overwrite` overwrites model-owned keys only and preserves unrelated config keys
+  (`permission`/`permissions`, `compaction`, custom keys, other agents).
 - `--global-commands` runs `global-handoff-setup.sh` (which writes
   `~/.config/opencode/commands/`); `--local-commands` uses
   `guard-project.py --install-commands` (writes `<project>/.opencode/commands/`).
