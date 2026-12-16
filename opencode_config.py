@@ -23,9 +23,11 @@ from pathlib import Path
 
 try:
     from vibe_toolkit.config_io import deep_merge, strip_jsonc, validate_config_text
+    from vibe_toolkit.models import configured_model_entries
 except ModuleNotFoundError:  # loaded via importlib without the repo root on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from vibe_toolkit.config_io import deep_merge, strip_jsonc, validate_config_text
+    from vibe_toolkit.models import configured_model_entries
 
 
 CANDIDATE_MODELS = [
@@ -128,22 +130,10 @@ def extract_configured_models(config_path: Path) -> list[tuple[str, str]]:
 
     raw = config_path.read_text(encoding="utf-8")
     cfg = json.loads(strip_jsonc(raw))
-    found: list[tuple[str, str]] = []
-
-    for top_key in ("model", "small_model"):
-        val = cfg.get(top_key)
-        if isinstance(val, str) and val.strip():
-            found.append((top_key, val.strip()))
-
-    agents = cfg.get("agent")
-    if isinstance(agents, dict):
-        for agent_name, agent_cfg in agents.items():
-            if isinstance(agent_cfg, dict) and not agent_cfg.get("disable", False):
-                m = agent_cfg.get("model")
-                if isinstance(m, str) and m.strip():
-                    found.append((f"agent.{agent_name}.model", m.strip()))
-
-    return found
+    return [
+        (".".join(parts), model)
+        for parts, model in configured_model_entries(cfg)
+    ]
 
 
 def backup_file(file_path: Path) -> Path:

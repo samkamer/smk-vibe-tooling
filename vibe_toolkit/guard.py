@@ -85,6 +85,27 @@ def merge_permission(base: dict, desired: dict) -> dict:
     return merged
 
 
+def _merge_effect_map(effect: str, desired: dict) -> dict:
+    """Merge a string-form effect (deny/ask/allow) into a rule map."""
+    merged: dict = {}
+    for key, want in desired.items():
+        if isinstance(want, dict):
+            merged[key] = _merge_effect_map(effect, want)
+        elif isinstance(want, str):
+            merged[key] = _stronger_effect(effect, want)
+        else:
+            merged[key] = want
+    return merged
+
+
+def _merge_permission_value(existing, desired: dict) -> dict:
+    if isinstance(existing, str):
+        return _merge_effect_map(existing, desired)
+    if isinstance(existing, dict):
+        return merge_permission(existing, desired)
+    return merge_permission({}, desired)
+
+
 def _perm_effect(value, resource: str):
     """Effective effect for a resource given a bare string or a rule map."""
     if isinstance(value, str):
@@ -224,35 +245,36 @@ def apply_policy(cfg: dict, permission_format: str) -> dict:
         out["agents"] = agents
     else:
         existing = out.get("permission")
-        base = existing if isinstance(existing, dict) else {}
-        out["permission"] = merge_permission(base, V1_PERMISSION)
+        out["permission"] = _merge_permission_value(existing, V1_PERMISSION)
 
-        agents = out.get("agent") if isinstance(out.get("agent"), dict) else {}
+        raw_agents = out.get("agent")
+        agents = dict(raw_agents) if isinstance(raw_agents, dict) else {}
         for name in ("complex", "routine"):
-            agent_cfg = agents.get(name) if isinstance(agents.get(name), dict) else {}
-            perm = (
-                agent_cfg.get("permission")
-                if isinstance(agent_cfg.get("permission"), dict)
-                else {}
+            raw_agent = agents.get(name)
+            agent_cfg = dict(raw_agent) if isinstance(raw_agent, dict) else {}
+            agent_cfg["permission"] = _merge_permission_value(
+                agent_cfg.get("permission"), V1_AGENT_PROFILE_PERMISSION
             )
-            agent_cfg["permission"] = merge_permission(perm, V1_AGENT_PROFILE_PERMISSION)
             agents[name] = agent_cfg
 
-        explore = agents.get("explore") if isinstance(agents.get("explore"), dict) else {}
-        perm = (
-            explore.get("permission")
-            if isinstance(explore.get("permission"), dict)
-            else {}
-        )
-        bash_perm = perm.get("bash")
-        if isinstance(bash_perm, dict):
-            bash_perm = merge_permission(bash_perm, {"*": "deny"})
-        elif isinstance(bash_perm, str):
-            bash_perm = _stronger_effect(bash_perm, "deny")
+        raw_explore = agents.get("explore")
+        explore = dict(raw_explore) if isinstance(raw_explore, dict) else {}
+        raw_perm = explore.get("permission")
+        if isinstance(raw_perm, str):
+            explore["permission"] = _merge_effect_map(
+                raw_perm, {"bash": {"*": "deny"}}
+            )
         else:
-            bash_perm = {"*": "deny"}
-        perm["bash"] = bash_perm
-        explore["permission"] = perm
+            perm = dict(raw_perm) if isinstance(raw_perm, dict) else {}
+            bash_perm = perm.get("bash")
+            if isinstance(bash_perm, dict):
+                bash_perm = merge_permission(bash_perm, {"*": "deny"})
+            elif isinstance(bash_perm, str):
+                bash_perm = _stronger_effect(bash_perm, "deny")
+            else:
+                bash_perm = {"*": "deny"}
+            perm["bash"] = bash_perm
+            explore["permission"] = perm
         agents["explore"] = explore
         out["agent"] = agents
 

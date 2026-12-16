@@ -64,6 +64,31 @@ def render_template(permission_format: str, profile_defaults: bool = False) -> d
     return cfg
 
 
+def configured_model_entries(cfg: dict) -> list[tuple[tuple[str, ...], str]]:
+    """Return (config key path tuple, model id) for active v1/v2 model entries."""
+    entries: list[tuple[tuple[str, ...], str]] = []
+    if not isinstance(cfg, dict):
+        return entries
+    for top_key in ("model", "small_model"):
+        val = cfg.get(top_key)
+        if isinstance(val, str) and val.strip():
+            entries.append(((top_key,), val.strip()))
+
+    for agents_key, disabled_key in (("agent", "disable"), ("agents", "disabled")):
+        agents = cfg.get(agents_key)
+        if not isinstance(agents, dict):
+            continue
+        for agent_name, agent_cfg in agents.items():
+            if not isinstance(agent_cfg, dict) or agent_cfg.get(disabled_key, False):
+                continue
+            model_id = agent_cfg.get("model")
+            if isinstance(model_id, str) and model_id.strip():
+                entries.append(
+                    ((agents_key, agent_name, "model"), model_id.strip())
+                )
+    return entries
+
+
 def apply_models_file(cfg: dict, models: dict) -> dict:
     """Apply complex/routine/explore model substitutions to a template."""
     complex_id = models.get("complex", "")
