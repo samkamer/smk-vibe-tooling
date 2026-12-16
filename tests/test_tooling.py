@@ -5308,3 +5308,119 @@ def test_vibe_toolkit_skeleton_modules_importable():
             __import__("vibe_toolkit" if name == "__init__" else f"vibe_toolkit.{name}")
     finally:
         sys.path.remove(str(REPO_ROOT))
+
+
+# ---------------------------------------------------------------------------
+# M2.1: config_io resolver, v1/v2 migration, v2 handling fixes
+# ---------------------------------------------------------------------------
+
+
+def _load_config_io_module():
+    import sys
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from vibe_toolkit import config_io
+
+    return config_io
+
+
+def _write_fake_opencode_cli(bindir, version):
+    bindir.mkdir(parents=True, exist_ok=True)
+    script = bindir / "opencode"
+    script.write_text(
+        f"""#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "opencode v{version}"
+  exit 0
+fi
+if [ "$1" = "debug" ] && [ "$2" = "config" ]; then
+  if [ "$3" = "--pure" ]; then
+    echo "Unrecognized flag: --pure" >&2
+    exit 1
+  fi
+  if [ "$3" != "--standalone" ]; then
+    echo "Unsupported args" >&2
+    exit 1
+  fi
+  cfgfile="$HOME/.config/opencode/opencode.jsonc"
+  if [ ! -f "$cfgfile" ]; then
+    echo '[{{"type":"directory","path":"'"$HOME"'/.config/opencode"}}]'
+    exit 0
+  fi
+  printf '[{{"type":"document","path":"%s","info":' "$cfgfile"
+  cat "$cfgfile"
+  printf '}}]\\n'
+  exit 0
+fi
+echo "unexpected opencode invocation: $*" >&2
+exit 1
+""",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return bindir
+
+
+def test_config_io_detect_permission_format_uses_version(tmp_path, monkeypatch):
+    module = _load_config_io_module()
+    v2_bin = _write_fake_opencode_cli(tmp_path / "v2bin", "2.5.1")
+    monkeypatch.setenv("PATH", f"{v2_bin}:{os.environ.get('PATH', '')}")
+    assert module.detect_permission_format() == "v2"
+
+    v1_bin = _write_fake_opencode_cli(tmp_path / "v1bin", "1.19.6")
+    monkeypatch.setenv("PATH", f"{v1_bin}:{os.environ.get('PATH', '')}")
+    assert module.detect_permission_format() == "v1"
+
+
+def test_config_io_validate_and_resolve_v2_use_standalone(tmp_path, monkeypatch):
+    module = _load_config_io_module()
+    bindir = _write_fake_opencode_cli(tmp_path / "bin", "2.5.1")
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ.get('PATH', '')}")
+    text = '{"model": "openrouter/x/y"}\n'
+
+    ok, detail = module.validate_config_text(text)
+    assert ok, detail
+    resolved, error = module.resolve_config_text(text)
+    assert error == ""
+    assert resolved == {"model": "openrouter/x/y"}
+
+    invalid_ok, invalid_detail = module.validate_config_text("{not json")
+    assert invalid_ok is False
+    assert "invalid JSONC" in invalid_detail
+
+
+def test_guard_project_v2_auto_detects_and_writes_v2_schema(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _init_env(tmp_path)
+    bindir = _write_fake_opencode_cli(tmp_path / "bin", "2.5.1")
+    env["PATH"] = f"{bindir}:{os.environ.get('PATH', '')}"
+
+    result = run("guard-project.py", "--project-root", str(project), cwd=project, env=env)
+    assert result.returncode == 0, result.stderr
+    assert "permission format: v2" in result.stdout
+    cfg = json.loads((project / "opencode.jsonc").read_text())
+    assert "permission" not in cfg
+    assert isinstance(cfg["permissions"], list)
+    assert cfg["agents"]["explore"]["permissions"][0]["action"] == "shell"
+    assert cfg["instructions"] == ["docs/agent-policy.md"]
+
+
+def test_setup_model_choices_v2_emits_v2_schema(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _mss_env(tmp_path / "home")
+    bindir = _write_fake_opencode_cli(tmp_path / "bin", "2.5.1")
+    env["PATH"] = f"{bindir}:{os.environ.get('PATH', '')}"
+
+    result = run(
+        "setup-model-choices.sh", "--project-root", str(project),
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Verified: candidate OpenCode config schema is valid." in result.stdout
+    cfg = json.loads((project / "opencode.jsonc").read_text())
+    assert "agents" in cfg and "agent" not in cfg
+    assert cfg["agents"]["build"]["disabled"] is True
+    assert isinstance(cfg["permissions"], list)

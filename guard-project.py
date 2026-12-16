@@ -11,20 +11,31 @@ templates are installed only with `--install-commands`.
 
 import argparse
 import json
-import os
-import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from datetime import datetime
 from pathlib import Path
 
 try:
-    from toolkit_version import TOOLKIT_VERSION
+    from vibe_toolkit.config_io import (
+        detect_permission_format,
+        parse_jsonc,
+        resolve_config_text,
+        strip_jsonc,
+        validate_config_text,
+    )
+    from vibe_toolkit.version import TOOLKIT_VERSION
 except ModuleNotFoundError:  # loaded via importlib without the repo root on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from toolkit_version import TOOLKIT_VERSION
+    from vibe_toolkit.config_io import (
+        detect_permission_format,
+        parse_jsonc,
+        resolve_config_text,
+        strip_jsonc,
+        validate_config_text,
+    )
+    from vibe_toolkit.version import TOOLKIT_VERSION
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 POLICY_VERSION = 2
@@ -186,12 +197,6 @@ not hardcoded here.
 """
 
 
-def strip_jsonc(text: str) -> str:
-    pattern = re.compile(r'("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*[\s\S]*?\*/', re.MULTILINE)
-    no_comments = pattern.sub(lambda m: m.group(1) if m.group(1) else "", text)
-    return re.sub(r",(\s*[}\]])", r"\1", no_comments)
-
-
 def _stronger_effect(a: str, b: str) -> str:
     """Return the stronger of two effects (deny > ask > allow)."""
     return a if EFFECT_RANK.get(a, 0) >= EFFECT_RANK.get(b, 0) else b
@@ -247,69 +252,6 @@ def add_policy_instruction(cfg: dict) -> dict:
             file=sys.stderr,
         )
     return cfg
-
-
-def isolated_env(home: Path) -> dict:
-    env = os.environ.copy()
-    env.update({
-        "HOME": str(home),
-        "XDG_CONFIG_HOME": str(home / ".config"),
-        "XDG_DATA_HOME": str(home / ".local" / "share"),
-        "XDG_CACHE_HOME": str(home / ".cache"),
-        "XDG_STATE_HOME": str(home / ".local" / "state"),
-    })
-    return env
-
-
-def validate_config_text(config_text: str) -> tuple[bool, str]:
-    """Validate JSONC with the installed opencode CLI. Missing CLI is not fatal."""
-    opencode = shutil.which("opencode")
-    if not opencode:
-        return True, "opencode CLI unavailable; skipped validation"
-    with tempfile.TemporaryDirectory() as tmp:
-        home = Path(tmp)
-        config_dir = home / ".config" / "opencode"
-        config_dir.mkdir(parents=True)
-        (config_dir / "opencode.jsonc").write_text(config_text, encoding="utf-8")
-        result = subprocess.run(
-            [opencode, "debug", "config", "--pure"],
-            env=isolated_env(home),
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            return False, detail
-    return True, "valid"
-
-
-def resolve_config_text(config_text: str) -> tuple[dict | None, str]:
-    """Return the CLI-resolved config (isolated HOME + empty cwd), or (None, detail)."""
-    opencode = shutil.which("opencode")
-    if not opencode:
-        return None, "opencode CLI unavailable"
-    with tempfile.TemporaryDirectory() as tmp:
-        home = Path(tmp)
-        project = home / "project"
-        project.mkdir()
-        config_dir = home / ".config" / "opencode"
-        config_dir.mkdir(parents=True)
-        (config_dir / "opencode.jsonc").write_text(config_text, encoding="utf-8")
-        result = subprocess.run(
-            [opencode, "debug", "config", "--pure"],
-            cwd=project,
-            env=isolated_env(home),
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            return None, (result.stderr or result.stdout or "").strip()
-        try:
-            return json.loads(result.stdout), ""
-        except json.JSONDecodeError as exc:
-            return None, f"could not parse resolved config: {exc}"
 
 
 def _last_rule_effect(rules: list, action: str, resource: str) -> str | None:
@@ -396,28 +338,6 @@ def verify_written_config(config_text: str, permission_format: str) -> bool:
             print(f"  - {problem}", file=sys.stderr)
         return False
     return True
-
-
-def detect_permission_format() -> str:
-    """Return 'v2' when the CLI accepts the ordered permissions ruleset, else 'v1'."""
-    if not shutil.which("opencode"):
-        return "v1"
-    probe = json.dumps(
-        {
-            "$schema": "https://opencode.ai/config.json",
-            "permissions": [
-                {"action": "external_directory", "resource": "*", "effect": "ask"}
-            ],
-        },
-        indent=2,
-    )
-    ok, detail = validate_config_text(probe + "\n")
-    if ok:
-        return "v2"
-    if "V2 permissions" in detail and "not supported" in detail:
-        return "v1"
-    print(f"Warning: could not probe permission format ({detail}); defaulting to v1.", file=sys.stderr)
-    return "v1"
 
 
 def apply_policy(cfg: dict, permission_format: str) -> dict:
@@ -562,7 +482,7 @@ def write_config(
     if config_path.exists():
         original_text = config_path.read_text(encoding="utf-8")
         try:
-            existing_cfg = json.loads(strip_jsonc(original_text))
+            existing_cfg = parse_jsonc(original_text)
         except (OSError, json.JSONDecodeError) as exc:
             print(f"Error parsing existing config {config_path}: {exc}", file=sys.stderr)
             return False

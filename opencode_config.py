@@ -16,14 +16,16 @@ Exports:
 
 import json
 import os
-import re
 import shutil
-import subprocess
 import sys
-import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+
+try:
+    from vibe_toolkit.config_io import deep_merge, strip_jsonc, validate_config_text
+except ModuleNotFoundError:  # loaded via importlib without the repo root on sys.path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from vibe_toolkit.config_io import deep_merge, strip_jsonc, validate_config_text
 
 
 CANDIDATE_MODELS = [
@@ -115,17 +117,6 @@ MODEL_TIERS = {
 }
 
 
-def strip_jsonc(text: str) -> str:
-    """Remove // line comments, /* block comments */, and trailing commas from JSONC."""
-    pattern = re.compile(
-        r'("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*[\s\S]*?\*/',
-        re.MULTILINE,
-    )
-    no_comments = pattern.sub(lambda m: m.group(1) if m.group(1) else "", text)
-    no_trailing_commas = re.sub(r",(\s*[}\]])", r"\1", no_comments)
-    return no_trailing_commas
-
-
 def extract_configured_models(config_path: Path) -> list[tuple[str, str]]:
     """Return list of (config_key_path, model_id) tuples from opencode.jsonc.
 
@@ -155,17 +146,6 @@ def extract_configured_models(config_path: Path) -> list[tuple[str, str]]:
     return found
 
 
-def deep_merge(base: dict, overlay: dict) -> dict:
-    """Recursively merge overlay dict into base dict. Overlay values take precedence."""
-    merged = dict(base)
-    for key, value in overlay.items():
-        if isinstance(merged.get(key), dict) and isinstance(value, dict):
-            merged[key] = deep_merge(merged[key], value)
-        else:
-            merged[key] = value
-    return merged
-
-
 def backup_file(file_path: Path) -> Path:
     """
     Create a timestamped backup of file_path in the same directory.
@@ -182,19 +162,6 @@ def backup_file(file_path: Path) -> Path:
     return backup_path
 
 
-def _isolated_env(home: Path) -> dict:
-    """Create an environment dict with XDG dirs isolated to home."""
-    env = os.environ.copy()
-    env.update({
-        "HOME": str(home),
-        "XDG_CONFIG_HOME": str(home / ".config"),
-        "XDG_DATA_HOME": str(home / ".local" / "share"),
-        "XDG_CACHE_HOME": str(home / ".cache"),
-        "XDG_STATE_HOME": str(home / ".local" / "state"),
-    })
-    return env
-
-
 def validate_config_with_opencode_cli(config_text: str) -> tuple[bool, str]:
     """
     Validate JSONC with the installed opencode CLI.
@@ -204,27 +171,7 @@ def validate_config_with_opencode_cli(config_text: str) -> tuple[bool, str]:
     - If valid, returns (True, "valid")
     - If invalid, returns (False, error_detail)
     """
-    opencode = shutil.which("opencode")
-    if not opencode:
-        return True, "opencode CLI unavailable; skipped validation"
-    
-    with tempfile.TemporaryDirectory() as tmp:
-        home = Path(tmp)
-        config_dir = home / ".config" / "opencode"
-        config_dir.mkdir(parents=True)
-        (config_dir / "opencode.jsonc").write_text(config_text, encoding="utf-8")
-        result = subprocess.run(
-            [opencode, "debug", "config", "--pure"],
-            env=_isolated_env(home),
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            return False, detail
-    
-    return True, "valid"
+    return validate_config_text(config_text)
 
 
 def validate_candidates(override_file: Path) -> tuple[bool, str]:

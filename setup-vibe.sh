@@ -261,7 +261,7 @@ fi
 
 # --- Post-setup Validation ---
 if command -v opencode >/dev/null 2>&1; then
-  if (cd "$PROJECT_ROOT" && opencode debug config --pure >/dev/null 2>&1); then
+  if PYTHONPATH="$TOOLKIT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -m vibe_toolkit.config_io validate "$PROJECT_ROOT/opencode.jsonc" >/dev/null 2>&1; then
     VALIDATION_STATUS="OK"
   else
     echo "Error: config validation failed." >&2
