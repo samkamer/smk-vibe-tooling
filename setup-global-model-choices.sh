@@ -240,13 +240,24 @@ next_backup_path() {
   printf '%s\n' "$candidate"
 }
 
+BACKUP_FILES=()
+add_backup_file() {
+  local candidate="$1" existing
+  [ -f "$candidate" ] || return 0
+  for existing in "${BACKUP_FILES[@]+"${BACKUP_FILES[@]}"}"; do
+    [ "$existing" = "$candidate" ] && return 0
+  done
+  BACKUP_FILES+=("$candidate")
+}
+add_backup_file "$TARGET_FILE"
+add_backup_file "$CONFIG_DIR/opencode.jsonc"
+add_backup_file "$CONFIG_DIR/opencode.json"
+
 if [ "$DRY_RUN" -eq 1 ]; then
   echo "[dry-run] Mode: $MODE_DESC"
   echo "[dry-run] Target file: $TARGET_FILE"
-  for existing in "$CONFIG_DIR/opencode.jsonc" "$CONFIG_DIR/opencode.json"; do
-    if [ -f "$existing" ]; then
-      echo "[dry-run] Backup: $existing -> $(next_backup_path "$(basename "$existing")") (600)"
-    fi
+  for existing in "${BACKUP_FILES[@]+"${BACKUP_FILES[@]}"}"; do
+    echo "[dry-run] Backup: $existing -> $(next_backup_path "$(basename "$existing")") (600)"
   done
   if [ -f "$TARGET_FILE" ]; then
     diff -u "$TARGET_FILE" "$CANDIDATE_FILE" || true
@@ -261,17 +272,15 @@ if [ ! -d "$CONFIG_DIR" ]; then
   chmod 755 "$CONFIG_DIR"
 fi
 
-for existing in "$CONFIG_DIR/opencode.jsonc" "$CONFIG_DIR/opencode.json"; do
-  if [ -f "$existing" ]; then
-    if [ ! -d "$BACKUP_DIR" ]; then
-      mkdir -p "$BACKUP_DIR"
-      chmod 700 "$BACKUP_DIR"
-    fi
-    backup_target="$(next_backup_path "$(basename "$existing")")"
-    cp -p "$existing" "$backup_target"
-    chmod 600 "$backup_target"
-    echo "Backed up: $existing -> $backup_target (600)"
+for existing in "${BACKUP_FILES[@]+"${BACKUP_FILES[@]}"}"; do
+  if [ ! -d "$BACKUP_DIR" ]; then
+    mkdir -p "$BACKUP_DIR"
+    chmod 700 "$BACKUP_DIR"
   fi
+  backup_target="$(next_backup_path "$(basename "$existing")")"
+  cp -p "$existing" "$backup_target"
+  chmod 600 "$backup_target"
+  echo "Backed up: $existing -> $backup_target (600)"
 done
 
 if [ -f "$TARGET_FILE" ]; then

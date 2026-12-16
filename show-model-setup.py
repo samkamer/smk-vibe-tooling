@@ -29,6 +29,7 @@ from opencode_config import (
     deep_merge,
     strip_jsonc,
 )
+from vibe_toolkit.models import configured_model_entries
 
 
 def _home_base() -> Path:
@@ -117,30 +118,13 @@ def _effective_entries(
         return True
 
     entries: list[dict] = []
-
-    for top_key in ("model", "small_model"):
-        val = effective.get(top_key)
-        if isinstance(val, str) and val.strip():
-            source = "local" if local_defines(top_key) else "global"
-            entries.append({"key": top_key, "model": val.strip(), "source": source})
-
-    agents = effective.get("agent")
-    if isinstance(agents, dict):
-        for agent_name, agent_cfg in agents.items():
-            if not isinstance(agent_cfg, dict) or agent_cfg.get("disable", False):
-                continue
-            model_id = agent_cfg.get("model")
-            if isinstance(model_id, str) and model_id.strip():
-                source = (
-                    "local"
-                    if local_defines("agent", agent_name, "model")
-                    else "global"
-                )
-                entries.append({
-                    "key": f"agent.{agent_name}.model",
-                    "model": model_id.strip(),
-                    "source": source,
-                })
+    for parts, model_id in configured_model_entries(effective):
+        source = "local" if local_defines(*parts) else "global"
+        entries.append({
+            "key": ".".join(parts),
+            "model": model_id,
+            "source": source,
+        })
 
     return entries
 

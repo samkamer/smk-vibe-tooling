@@ -5525,3 +5525,113 @@ def test_setup_model_choices_overwrite_preserves_non_model_keys(tmp_path):
 
 def test_setup_vibe_requests_profile_defaults():
     assert "--with-profile-defaults" in (REPO_ROOT / "setup-vibe.sh").read_text()
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: custom target backups, string-form guard no-weakening, v2 reads
+# ---------------------------------------------------------------------------
+
+
+def test_setup_global_model_choices_backs_up_custom_config_target(tmp_path):
+    custom_dir = tmp_path / "custom"
+    custom_dir.mkdir()
+    target = custom_dir / "custom.jsonc"
+    original = '{"custom_key": "keep_me", "model": "old/model"}\n'
+    target.write_text(original)
+    env = _mss_env(tmp_path / "home")
+
+    dry = run(
+        "setup-global-model-choices.sh", "--config", str(target), "--dry-run",
+        cwd=tmp_path, env=env,
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert "custom.jsonc" in dry.stdout
+    assert target.read_text() == original
+
+    result = run(
+        "setup-global-model-choices.sh", "--config", str(target),
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    backups = list((custom_dir / "backups").glob("custom.jsonc.*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text() == original
+    merged = json.loads(target.read_text())
+    assert merged["custom_key"] == "keep_me"
+    assert merged["model"] == "openrouter/anthropic/claude-sonnet-4.6"
+
+
+def test_guard_v1_preserves_string_form_deny_all():
+    module = _load_guard_project_module()
+    cfg = module.apply_policy(
+        {
+            "permission": "deny",
+            "agent": {
+                "complex": {"permission": "deny"},
+                "routine": {"permission": "deny"},
+                "explore": {"permission": "deny"},
+            },
+        },
+        "v1",
+    )
+    perm = cfg["permission"]
+    assert perm["external_directory"] == "deny"
+    assert module._perm_effect(perm["read"], "$HOME/.ssh/*") == "deny"
+    assert module._perm_effect(perm["read"], "$HOME/.config/*") == "deny"
+    assert module._perm_effect(perm["bash"], "sudo *") == "deny"
+    assert module._perm_effect(perm["task"], "explore") == "deny"
+    for name in ("complex", "routine"):
+        aperms = cfg["agent"][name]["permission"]
+        assert module._perm_effect(aperms["edit"], "*") == "deny"
+        assert module._perm_effect(aperms["bash"], "*") == "deny"
+        assert module._perm_effect(aperms["task"], "explore") == "deny"
+    explore_bash = cfg["agent"]["explore"]["permission"]["bash"]
+    assert module._perm_effect(explore_bash, "*") == "deny"
+
+
+def test_opencode_config_extracts_v2_configured_models(tmp_path):
+    module = _load_opencode_config_module()
+    cfg = tmp_path / "opencode.jsonc"
+    cfg.write_text(json.dumps({
+        "model": "openrouter/a/model",
+        "small_model": "openrouter/b/small",
+        "agents": {
+            "complex": {"model": "openrouter/c/complex"},
+            "build": {"disabled": True, "model": "openrouter/d/disabled"},
+            "blank": {"model": "   "},
+        },
+    }))
+
+    entries = dict(module.extract_configured_models(cfg))
+    assert entries["model"] == "openrouter/a/model"
+    assert entries["small_model"] == "openrouter/b/small"
+    assert entries["agents.complex.model"] == "openrouter/c/complex"
+    assert "agents.build.model" not in entries
+    assert "agents.blank.model" not in entries
+
+
+def test_show_model_setup_reads_v2_agents_effective(tmp_path):
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    project.mkdir()
+    _mss_write_json(home / ".config" / "opencode" / "opencode.jsonc", {
+        "model": "openrouter/global/model",
+        "agents": {
+            "complex": {"model": "openrouter/global/complex"},
+            "routine": {"model": "openrouter/global/routine"},
+            "build": {"disabled": True, "model": "openrouter/global/build"},
+        },
+    })
+    _mss_write_json(project / "opencode.jsonc", {
+        "agents": {"complex": {"model": "openrouter/local/complex"}},
+    })
+
+    result = run(
+        "show-model-setup.py", "--effective", "--project-root", str(project),
+        cwd=project, env=_mss_env(home),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "agents.complex.model" in result.stdout
+    assert "openrouter/local/complex" in result.stdout
+    assert "openrouter/global/routine" in result.stdout
+    assert "agents.build.model" not in result.stdout
