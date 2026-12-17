@@ -12,6 +12,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
+from toolkit_version import TOOLKIT_VERSION
+
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 
 # Coding-oriented model families to prioritize when ranking
@@ -178,6 +180,11 @@ def validate_generated_config(config_text: str, require: bool = False) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Find OpenRouter models with highest /handoff+/resume savings and generate opencode.jsonc."
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"vibe-toolkit {TOOLKIT_VERSION}",
     )
     parser.add_argument(
         "--min-input",

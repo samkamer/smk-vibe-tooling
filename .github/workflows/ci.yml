@@ -64,12 +64,12 @@ jobs:
 
       - name: Bash syntax
         run: |
-          for script in ./*.sh; do
+          for script in ./*.sh scripts/*.sh; do
             bash -n "$script"
           done
 
       - name: ShellCheck errors
-        run: shellcheck --severity=error ./*.sh
+        run: shellcheck --severity=error ./*.sh scripts/*.sh
 
       - name: Audit release version
         run: python .github/scripts/check_release_version.py
@@ -103,3 +103,51 @@ jobs:
 
       - name: Verify checksum
         run: ( cd dist && sha256sum -c vibe-toolkit-0.0.0-ci.tar.gz.sha256 )
+
+  opencode-compat:
+    name: OpenCode ${{ matrix.channel }} compatibility
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - channel: v1.19.6
+            version: '1.19.6'
+            major: '1'
+          - channel: latest-v2
+            version: ''
+            major: '2'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve OpenCode version
+        id: opencode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MATRIX_VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          version="$MATRIX_VERSION"
+          if [ -z "$version" ]; then
+            version="$(gh api repos/anomalyco/opencode/releases/latest --jq '.tag_name' | sed 's/^v//')"
+            case "$version" in
+              2.*) ;;
+              *) echo "Latest OpenCode release is not v2: $version" >&2; exit 1 ;;
+            esac
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build Docker image
+        run: docker build --build-arg OPENCODE_VERSION=${{ steps.opencode.outputs.version }} -t opencode-compat .
+
+      - name: Run smoke flow with isolated HOME and --standalone
+        env:
+          OPENCODE_EXPECTED_MAJOR: ${{ matrix.major }}
+          OPENCODE_EXPECTED_VERSION: ${{ steps.opencode.outputs.version }}
+        run: |
+          docker run --rm \
+            -e OPENCODE_EXPECTED_MAJOR \
+            -e OPENCODE_EXPECTED_VERSION \
+            opencode-compat \
+            bash /opt/vibe-toolkit/scripts/ci_smoke.sh

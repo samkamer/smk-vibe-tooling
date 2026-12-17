@@ -299,7 +299,7 @@ def write_config(
     return True
 
 
-def install_commands(root: Path, dry_run: bool, changes: list[str]) -> bool:
+def _install_commands(root: Path, dry_run: bool, changes: list[str]) -> bool:
     """Install project command templates through the shared command installer."""
     try:
         install_project_commands(root, dry_run, changes)
@@ -415,7 +415,7 @@ def main() -> int:
     ):
         return 1
     if args.install_commands:
-        if not install_commands(root, dry_run, changes):
+        if not _install_commands(root, dry_run, changes):
             return 1
 
     prefix = "[dry-run] " if dry_run else ""
