@@ -14,6 +14,13 @@ def timestamp_now() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
+def default_file_mode() -> int:
+    """Return the mode a newly created regular file gets under the current umask."""
+    current = os.umask(0)
+    os.umask(current)
+    return 0o666 & ~current
+
+
 def next_backup_path(
     target: Path,
     *,

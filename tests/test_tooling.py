@@ -27,7 +27,7 @@ def _catalog_command_files():
 COMMAND_FILES = _catalog_command_files()
 
 
-def run(script, *args, cwd, env=None):
+def run(script, *args, cwd, env=None, input_text=None, stdin=None):
     merged_env = os.environ.copy()
     if env:
         merged_env.update(env)
@@ -38,6 +38,8 @@ def run(script, *args, cwd, env=None):
         text=True,
         capture_output=True,
         check=False,
+        input=input_text,
+        stdin=stdin,
     )
 
 
@@ -5684,6 +5686,91 @@ def test_setup_vibe_falls_back_to_defaults_on_catalog_failure(tmp_path):
     assert "built-in defaults" in applied.stderr
     cfg = json.loads((project / "opencode.jsonc").read_text())
     assert cfg["model"] == "openrouter/anthropic/claude-sonnet-4.6"
+
+
+def _setup_vibe_confirm_env(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    home = tmp_path / "home"
+    env = _with_v1_opencode(tmp_path, {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "SNAP_REAL_HOME": "",
+    })
+    fake = _write_fake_recommend(tmp_path / "fake_recommend.py")
+    env["VIBE_RECOMMEND_CMD"] = str(fake)
+    args = [
+        "--project-root", str(project),
+        "--toolkit-dir", str(REPO_ROOT),
+    ]
+    return project, env, args
+
+
+def _assert_nothing_applied(project):
+    assert not (project / "opencode.jsonc").exists()
+    assert not (project / "candidate_models.json").exists()
+    assert not (project / ".opencode").exists()
+
+
+def test_setup_vibe_confirm_eof_aborts(tmp_path):
+    project, env, args = _setup_vibe_confirm_env(tmp_path)
+    result = run(
+        "setup-vibe.sh", *args, cwd=tmp_path, env=env, stdin=subprocess.DEVNULL
+    )
+    assert result.returncode == 2, result.stderr
+    assert "re-run with --yes-apply" in result.stderr
+    _assert_nothing_applied(project)
+
+
+def test_setup_vibe_confirm_n_aborts(tmp_path):
+    project, env, args = _setup_vibe_confirm_env(tmp_path)
+    result = run(
+        "setup-vibe.sh", *args, cwd=tmp_path, env=env, input_text="n"
+    )
+    assert result.returncode == 2, result.stderr
+    _assert_nothing_applied(project)
+
+
+def test_setup_vibe_confirm_enter_applies(tmp_path):
+    project, env, args = _setup_vibe_confirm_env(tmp_path)
+    result = run(
+        "setup-vibe.sh", *args, cwd=tmp_path, env=env, input_text="\n"
+    )
+    assert result.returncode == 0, result.stderr
+    assert (project / "opencode.jsonc").is_file()
+    assert (project / "candidate_models.json").is_file()
+
+
+def test_fsutil_default_file_mode_respects_umask():
+    _, _, fsutil = _load_commands_module()
+    old = os.umask(0o077)
+    try:
+        assert fsutil.default_file_mode() == 0o600
+    finally:
+        os.umask(old)
+    old = os.umask(0o022)
+    try:
+        assert fsutil.default_file_mode() == 0o644
+    finally:
+        os.umask(old)
+
+
+def test_model_defaults_match_opencode_config_tiers():
+    import sys
+
+    added = str(REPO_ROOT) not in sys.path
+    if added:
+        sys.path.insert(0, str(REPO_ROOT))
+    try:
+        from vibe_toolkit import models
+    finally:
+        if added:
+            sys.path.remove(str(REPO_ROOT))
+    config = _load_opencode_config_module()
+    tiers = config.MODEL_TIERS
+    assert models.DEFAULT_COMPLEX_MODEL == "openrouter/" + tiers["frontier"][0]
+    assert models.DEFAULT_ROUTINE_MODEL == "openrouter/" + tiers["cheap"][0]
+    assert models.DEFAULT_EXPLORE_MODEL == "openrouter/" + tiers["cheap"][0]
 
 
 # ---------------------------------------------------------------------------
