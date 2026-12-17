@@ -1543,6 +1543,10 @@ def test_recommend_models_no_sessions_falls_back_to_catalog(monkeypatch, tmp_pat
 
 
 def _load_compare_module():
+    import sys
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
     spec = importlib.util.spec_from_file_location(
         "compare_runs", REPO_ROOT / "compare_opencode_runs.py"
     )
@@ -1773,6 +1777,10 @@ def test_handoff_templates_carry_access_constraints():
 
 
 def _load_select_module():
+    import sys
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
     spec = importlib.util.spec_from_file_location(
         "select_models", REPO_ROOT / "select-openrouter-models-optimized-for-cost.py"
     )
@@ -6585,23 +6593,19 @@ def _package_import_dependencies(path: Path) -> set[str]:
 
 
 def test_architecture_package_modules_discovered_and_layers_enforced():
+    import sys
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from vibe_toolkit import LAYER_OF
+
     package_dir = REPO_ROOT / "vibe_toolkit"
-    expected_layers = {
-        "version": 0,
-        "config_io": 0,
-        "fsutil": 0,
-        "catalogs": 0,
-        "sessions": 0,
-        "guard": 1,
-        "models": 1,
-        "commands": 1,
-        "setup": 2,
-    }
+    expected_layers = dict(LAYER_OF)
     discovered = {
         path.stem for path in package_dir.glob("*.py") if path.stem != "__init__"
     }
     assert discovered == set(expected_layers), (
-        "classify new vibe_toolkit modules in expected_layers so the generic "
+        "classify new vibe_toolkit modules in LAYER_OF so the generic "
         "import-graph test enforces their layer"
     )
     layers = {"__init__": 0, **expected_layers}
@@ -6620,6 +6624,10 @@ def test_architecture_package_modules_discovered_and_layers_enforced():
 
 
 def test_architecture_single_owners_and_no_duplicate_helpers():
+    """Enforce single ownership over product code (root scripts + vibe_toolkit/).
+
+    Tests and CI helpers are intentionally out of scope; only top-level defs are checked.
+    """
     import ast
     import re
 
@@ -6638,7 +6646,6 @@ def test_architecture_single_owners_and_no_duplicate_helpers():
         "validate_config_text": "vibe_toolkit/config_io.py",
         "resolve_config_text": "vibe_toolkit/config_io.py",
         "detect_permission_format": "vibe_toolkit/config_io.py",
-        "validate_config_with_opencode_cli": "vibe_toolkit/config_io.py",
         "next_backup_path": "vibe_toolkit/fsutil.py",
         "backup_file": "vibe_toolkit/fsutil.py",
         "atomic_write_text": "vibe_toolkit/fsutil.py",
@@ -6652,6 +6659,9 @@ def test_architecture_single_owners_and_no_duplicate_helpers():
         "detect_collisions": "vibe_toolkit/commands.py",
         "install_commands": "vibe_toolkit/commands.py",
         "validate_templates": "vibe_toolkit/commands.py",
+    }
+    shim_only = {
+        "validate_config_with_opencode_cli": "vibe_toolkit/config_io.py",
     }
     allowed_shims = {
         ("opencode_config.py", "backup_file"): "vibe_toolkit/fsutil.py",
@@ -6673,12 +6683,15 @@ def test_architecture_single_owners_and_no_duplicate_helpers():
             and isinstance(body[0].value, ast.Call)
         )
 
+    defined_in_owner: dict[str, set[str]] = {}
     for path in source_files:
         rel = str(path.relative_to(REPO_ROOT))
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        defs: set[str] = set()
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                owner = owners.get(node.name)
+                defs.add(node.name)
+                owner = owners.get(node.name) or shim_only.get(node.name)
                 if owner is None or rel == owner:
                     continue
                 assert allowed_shims.get((rel, node.name)) == owner, (
@@ -6698,6 +6711,12 @@ def test_architecture_single_owners_and_no_duplicate_helpers():
                         assert rel == "vibe_toolkit/catalogs.py", (
                             f"{target.id} duplicated in {rel}"
                         )
+        defined_in_owner[rel] = defs
+
+    for name, owner in owners.items():
+        assert name in defined_in_owner.get(owner, set()), (
+            f"owner {owner} no longer defines {name}; update single-owner mapping"
+        )
 
     shell_helper_pattern = re.compile(
         r"^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*\{"
@@ -6714,7 +6733,14 @@ def test_architecture_single_owners_and_no_duplicate_helpers():
         "install_commands",
         "detect_collisions",
     }
-    for path in sorted(REPO_ROOT.glob("*.sh")):
+    shell_files = sorted(
+        [
+            *REPO_ROOT.glob("*.sh"),
+            *(REPO_ROOT / "scripts").glob("*.sh"),
+            *(REPO_ROOT / ".github" / "scripts").glob("*.sh"),
+        ]
+    )
+    for path in shell_files:
         for line in path.read_text(encoding="utf-8").splitlines():
             match = shell_helper_pattern.match(line)
             if match:
@@ -6768,7 +6794,14 @@ def test_architecture_debug_config_only_in_config_io():
                         hits.add(rel)
 
     debug_pattern = re.compile(r"\bdebug\s+config\b")
-    for path in sorted(REPO_ROOT.glob("*.sh")):
+    shell_files = sorted(
+        [
+            *REPO_ROOT.glob("*.sh"),
+            *(REPO_ROOT / "scripts").glob("*.sh"),
+            *(REPO_ROOT / ".github" / "scripts").glob("*.sh"),
+        ]
+    )
+    for path in shell_files:
         rel = str(path.relative_to(REPO_ROOT))
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.lstrip().startswith("#"):
@@ -6779,6 +6812,86 @@ def test_architecture_debug_config_only_in_config_io():
     assert hits == {"vibe_toolkit/config_io.py"}, (
         f"direct opencode debug config calls must live only in config_io: {sorted(hits)}"
     )
+
+
+def test_architecture_module_clis_have_generic_cli_parity(tmp_path):
+    import ast
+    import sys
+
+    def has_main_guard(path: Path) -> bool:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.If) or not isinstance(node.test, ast.Compare):
+                continue
+            left = node.test.left
+            comparators = node.test.comparators
+            if (
+                isinstance(left, ast.Name)
+                and left.id == "__name__"
+                and len(comparators) == 1
+                and isinstance(comparators[0], ast.Constant)
+                and comparators[0].value == "__main__"
+            ):
+                return True
+        return False
+
+    discovered = sorted(
+        path.stem
+        for path in (REPO_ROOT / "vibe_toolkit").glob("*.py")
+        if path.stem != "__init__" and has_main_guard(path)
+    )
+    assert {"commands", "config_io", "models", "setup", "version"} <= set(discovered)
+    home = tmp_path / "home"
+    home.mkdir()
+    env = os.environ.copy()
+    env.update(
+        {
+            "HOME": str(home),
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_DATA_HOME": str(home / ".local" / "share"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+            "XDG_STATE_HOME": str(home / ".local" / "state"),
+            "SNAP_REAL_HOME": "",
+        }
+    )
+    for module in discovered:
+        for flag in ("--help", "--version"):
+            result = subprocess.run(
+                [sys.executable, "-m", f"vibe_toolkit.{module}", flag],
+                cwd=REPO_ROOT,
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            assert result.returncode == 0, f"{module} {flag}: {result.stderr}"
+            output = result.stdout + result.stderr
+            if flag == "--version":
+                assert "vibe-toolkit" in output, module
+            else:
+                assert output.strip(), module
+        bad = subprocess.run(
+            [sys.executable, "-m", f"vibe_toolkit.{module}", "--definitely-not-a-flag"],
+            cwd=REPO_ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert bad.returncode in (1, 2), f"{module} invalid flag exit {bad.returncode}"
+
+
+def test_guard_semantic_problems_hints_upstream_debug_config_change():
+    module = _load_guard_project_module()
+    for permission_format in ("v1", "v2"):
+        problems = module.semantic_problems(
+            {"instructions": ["docs/agent-policy.md"]}, permission_format
+        )
+        assert any(
+            "config resolution output" in problem
+            and "docs/compatibility.md" in problem
+            for problem in problems
+        ), (permission_format, problems)
 
 
 def test_architecture_public_wrappers_have_generic_cli_parity(tmp_path):
@@ -6835,15 +6948,27 @@ def test_m25_dockerfile_ci_matrix_and_snap_layout():
     assert "latest-v2" in ci
     assert "releases/latest" in ci
     assert "OPENCODE_EXPECTED_MAJOR" in ci
-    assert "scripts/ci_smoke.sh" in ci
+    assert ".github/scripts/ci_smoke.sh" in ci
     assert "OpenCode ${{ matrix.channel }} compatibility" in ci
+    assert "timeout-minutes: 20" in ci
+    assert re.search(
+        r"OPENCODE_BUILD_VERSION:\s*\$\{\{\s*steps\.opencode\.outputs\.version\s*\}\}",
+        ci,
+    )
+    assert '--build-arg OPENCODE_VERSION="$OPENCODE_BUILD_VERSION"' in ci
+    assert "-e OPENCODE_EXPECTED_MAJOR" in ci
+    assert "-e OPENCODE_EXPECTED_VERSION" in ci
+    assert r"^[12]\.[0-9]+\.[0-9]+$" in ci
 
-    smoke_path = REPO_ROOT / "scripts" / "ci_smoke.sh"
+    smoke_path = REPO_ROOT / ".github" / "scripts" / "ci_smoke.sh"
     assert os.access(smoke_path, os.X_OK)
     smoke = smoke_path.read_text(encoding="utf-8")
     assert "export HOME=" in smoke
     assert "export XDG_CONFIG_HOME=" in smoke
-    assert "opencode debug config --standalone" in smoke
+    assert "vibe_toolkit.config_io validate" in smoke
+    assert "opencode debug config" not in smoke
+    assert "OPENCODE_EXPECTED_MAJOR" in smoke
+    assert "OPENCODE_EXPECTED_VERSION" in smoke
     assert "setup-model-choices.sh" in smoke
     assert "guard-project.py" in smoke
     assert "setup-vibe.sh" in smoke
@@ -6856,3 +6981,25 @@ def test_m25_dockerfile_ci_matrix_and_snap_layout():
             snapcraft,
             re.MULTILINE,
         ), f"snapcraft organize must place {name} in bin/ for TOOLKIT_DIR"
+
+
+def test_snapcraft_maps_all_tracked_root_markdown():
+    import re
+
+    result = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "--", "*.md"],
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    tracked_root_md = [
+        name for name in result.stdout.splitlines() if name and "/" not in name
+    ]
+    assert tracked_root_md
+    snapcraft = (REPO_ROOT / "snapcraft.yaml").read_text(encoding="utf-8")
+    for name in tracked_root_md:
+        assert re.search(
+            rf'^\s*"{re.escape(name)}":\s*(?:bin|share/doc)/',
+            snapcraft,
+            re.MULTILINE,
+        ), f"snapcraft organize missing mapping for tracked root doc {name}"

@@ -45,7 +45,7 @@ case "${1:-}" in
     ;;
 esac
 if [ "$#" -gt 1 ]; then
-  echo "Unknown option: $2" >&2
+  echo "Unexpected extra argument: $2" >&2
   usage >&2
   exit 2
 fi

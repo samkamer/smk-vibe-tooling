@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from .version import detect_opencode
+    from .version import TOOLKIT_VERSION, detect_opencode
 except ImportError:
-    from vibe_toolkit.version import detect_opencode
+    from vibe_toolkit.version import TOOLKIT_VERSION, detect_opencode
 
 
 def strip_jsonc(text: str) -> str:
@@ -322,6 +322,11 @@ def _cmd_overlay(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Shared OpenCode config I/O helpers.")
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"vibe-toolkit {TOOLKIT_VERSION}",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("detect-format", help="Print v1 or v2 for the installed OpenCode.")

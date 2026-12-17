@@ -236,7 +236,11 @@ def semantic_problems(
     if permission_format == "v2":
         rules = resolved.get("permissions")
         if not isinstance(rules, list):
-            problems.append("missing 'permissions' ruleset")
+            problems.append(
+                "resolved config contains no 'permissions' container; OpenCode may "
+                "have changed its config resolution output, not the toolkit policy "
+                "(see docs/compatibility.md)"
+            )
             return problems
         if _last_rule_effect(rules, "external_directory", "*") != "deny":
             problems.append("external_directory '*' is not denied")
@@ -254,7 +258,14 @@ def semantic_problems(
         if _last_rule_effect(eperms, "shell", "*") != "deny":
             problems.append("agents.explore shell not denied")
     else:
-        perm = resolved.get("permission") if isinstance(resolved.get("permission"), dict) else {}
+        raw_perm = resolved.get("permission")
+        if not isinstance(raw_perm, dict):
+            problems.append(
+                "resolved config contains no 'permission' container; OpenCode may "
+                "have changed its config resolution output, not the toolkit policy "
+                "(see docs/compatibility.md)"
+            )
+        perm = raw_perm if isinstance(raw_perm, dict) else {}
         if perm.get("external_directory") not in ("ask", "deny"):
             problems.append("external_directory is not ask/deny")
         read = perm.get("read")

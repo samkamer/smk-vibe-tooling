@@ -1,1 +1,14 @@
 """Vibe Toolkit Python package."""
+
+# Architecture layers: L0 shared libraries, L1 capabilities, L2 composers.
+LAYER_OF: dict[str, int] = {
+    "version": 0,
+    "config_io": 0,
+    "fsutil": 0,
+    "catalogs": 0,
+    "sessions": 0,
+    "guard": 1,
+    "models": 1,
+    "commands": 1,
+    "setup": 2,
+}

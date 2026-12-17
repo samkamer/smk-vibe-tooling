@@ -1,5 +1,5 @@
 .git
-.github
+.github/workflows
 .scratch
 .pytest_cache
 __pycache__
@@ -8,3 +8,6 @@ __pycache__
 dist
 .opencode/node_modules
 .handoff.md
+tests
+candidate_models.json
+opencode.jsonc
