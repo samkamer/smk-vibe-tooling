@@ -53,7 +53,7 @@ detect_cli_version() {
         return
     fi
     local detected
-    detected="$(run_config_io detect-format 2>/dev/null || true)"
+    detected="$(run_config_io detect-format || true)"
     if [ "$detected" = "v2" ]; then
         echo "v2"
     else

@@ -24,8 +24,20 @@ def strip_jsonc(text: str) -> str:
         r'("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*[\s\S]*?\*/',
         re.MULTILINE,
     )
-    no_comments = pattern.sub(lambda m: m.group(1) if m.group(1) else "", text)
-    return re.sub(r",(\s*[}\]])", r"\1", no_comments)
+    no_comments = pattern.sub(
+        lambda m: m.group(1) if m.group(1) is not None else "", text
+    )
+    string_pattern = re.compile(r'"(?:\\.|[^"\\])*"')
+    out: list[str] = []
+    last = 0
+    for match in string_pattern.finditer(no_comments):
+        out.append(
+            re.sub(r",(\s*[}\]])", r"\1", no_comments[last : match.start()])
+        )
+        out.append(match.group(0))
+        last = match.end()
+    out.append(re.sub(r",(\s*[}\]])", r"\1", no_comments[last:]))
+    return "".join(out)
 
 
 def parse_jsonc(text: str) -> Any:
@@ -126,7 +138,7 @@ def global_config_path() -> Path | None:
 
 
 def isolated_env(home: Path) -> dict[str, str]:
-    """Environment with HOME and XDG dirs isolated to ``home``."""
+    """Environment with HOME, XDG dirs, and SNAP_REAL_HOME isolated to ``home``."""
     env = os.environ.copy()
     env.update(
         {
@@ -135,6 +147,7 @@ def isolated_env(home: Path) -> dict[str, str]:
             "XDG_DATA_HOME": str(home / ".local" / "share"),
             "XDG_CACHE_HOME": str(home / ".cache"),
             "XDG_STATE_HOME": str(home / ".local" / "state"),
+            "SNAP_REAL_HOME": str(home),
         }
     )
     return env
@@ -162,9 +175,7 @@ def _run_debug_config(
         return result.returncode, result.stdout or "", result.stderr or ""
 
 
-def validate_config_text(
-    config_text: str, permission_format: str | None = None
-) -> tuple[bool, str]:
+def validate_config_text(config_text: str) -> tuple[bool, str]:
     """Validate JSONC with the installed opencode CLI. Missing CLI is not fatal."""
     try:
         parse_config(config_text)
@@ -187,9 +198,7 @@ def validate_config_text(
     return True, "valid"
 
 
-def resolve_config_text(
-    config_text: str, permission_format: str | None = None
-) -> tuple[dict | None, str]:
+def resolve_config_text(config_text: str) -> tuple[dict | None, str]:
     """Resolve config via the installed CLI in an isolated HOME and empty cwd."""
     info = detect_opencode()
     if not info.available:
@@ -227,9 +236,25 @@ def resolve_config_text(
 
 
 def detect_permission_format() -> str:
-    """Return ``v2`` for OpenCode v2, else ``v1`` (based on ``--version``)."""
+    """Return ``v2`` for OpenCode v2, ``v1`` for v1 (warn on unknown majors)."""
     info = detect_opencode()
-    return "v2" if info.major == 2 else "v1"
+    if info.major == 2:
+        return "v2"
+    if info.major == 1:
+        return "v1"
+    if info.available:
+        if info.major is None:
+            print(
+                "Warning: could not determine OpenCode major version; defaulting to v1 permission schema.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"Warning: unsupported OpenCode major version {info.major}; defaulting to v2 permission schema.",
+                file=sys.stderr,
+            )
+            return "v2"
+    return "v1"
 
 
 def _cmd_validate(args: argparse.Namespace) -> int:

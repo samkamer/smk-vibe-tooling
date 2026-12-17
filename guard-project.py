@@ -25,21 +25,13 @@ try:
         load_config,
         parse_jsonc,
         resolve_config_text,
-        strip_jsonc,
         validate_config_text,
     )
     from vibe_toolkit.guard import (
-        EFFECT_RANK,
-        POLICY_INSTRUCTION,
-        SUDO_DENY_PATTERNS,
-        V1_PERMISSION,
-        V2_PERMISSIONS,
+        # _last_rule_effect/_perm_effect re-exported for compatibility.
         _last_rule_effect,
         _perm_effect,
-        _stronger_effect,
-        add_policy_instruction,
         apply_policy,
-        merge_permission,
         semantic_problems,
     )
     from vibe_toolkit.version import TOOLKIT_VERSION
@@ -52,21 +44,13 @@ except ModuleNotFoundError:  # loaded via importlib without the repo root on sys
         load_config,
         parse_jsonc,
         resolve_config_text,
-        strip_jsonc,
         validate_config_text,
     )
     from vibe_toolkit.guard import (
-        EFFECT_RANK,
-        POLICY_INSTRUCTION,
-        SUDO_DENY_PATTERNS,
-        V1_PERMISSION,
-        V2_PERMISSIONS,
+        # _last_rule_effect/_perm_effect re-exported for compatibility.
         _last_rule_effect,
         _perm_effect,
-        _stronger_effect,
-        add_policy_instruction,
         apply_policy,
-        merge_permission,
         semantic_problems,
     )
     from vibe_toolkit.version import TOOLKIT_VERSION

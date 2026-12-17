@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import sys
 from pathlib import Path
@@ -63,7 +64,7 @@ def render_template(permission_format: str, profile_defaults: bool = False) -> d
         agents_key: agents,
     }
     if profile_defaults:
-        cfg["compaction"] = dict(COMPACTION)
+        cfg["compaction"] = copy.deepcopy(COMPACTION)
     return cfg
 
 
