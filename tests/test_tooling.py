@@ -12,7 +12,19 @@ import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-COMMAND_FILES = ["handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md", "adopt-best-practices.md"]
+
+
+def _catalog_command_files():
+    import sys
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from vibe_toolkit.catalogs import COMMAND_FILES
+
+    return list(COMMAND_FILES)
+
+
+COMMAND_FILES = _catalog_command_files()
 
 
 def run(script, *args, cwd, env=None):
@@ -6065,3 +6077,167 @@ def test_setup_global_model_choices_overwrite_rejects_malformed_config(tmp_path)
     assert "Error parsing existing config" in result.stderr
     assert target.read_text() == original
     assert not (target.parent / "backups").exists()
+
+
+# ---------------------------------------------------------------------------
+# M2.3: single command catalog/installer, collision checks, wrapper parity
+# ---------------------------------------------------------------------------
+
+
+def _load_commands_module():
+    import sys
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from vibe_toolkit import catalogs, commands, fsutil
+
+    return catalogs, commands, fsutil
+
+
+def test_command_catalog_is_single_source_and_matches_template_frontmatter():
+    catalogs, commands, _ = _load_commands_module()
+    assert catalogs.COMMAND_FILES
+    assert len(set(catalogs.COMMAND_FILES)) == len(catalogs.COMMAND_FILES)
+    for spec in catalogs.COMMAND_CATALOG:
+        template = REPO_ROOT / spec.filename
+        assert template.is_file()
+        assert commands.parse_description(template.read_text()) == spec.description
+
+    guard = _load_guard_project_module()
+    assert not hasattr(guard, "COMMAND_FILES")
+    assert guard.install_project_commands is commands.install_project_commands
+
+
+@pytest.mark.parametrize("script", ["setup-handoff.sh", "global-handoff-setup.sh"])
+def test_command_wrappers_have_l1_help_version_and_error_parity(tmp_path, script):
+    help_result = run(script, "--help", cwd=tmp_path)
+    assert help_result.returncode == 0, help_result.stderr
+    assert "--dry-run" in help_result.stdout
+
+    version_result = run(script, "--version", cwd=tmp_path)
+    assert version_result.returncode == 0, version_result.stderr
+    assert "vibe-toolkit" in version_result.stdout + version_result.stderr
+
+    bad_result = run(script, "--definitely-not-a-flag", cwd=tmp_path)
+    assert bad_result.returncode != 0
+
+
+def test_command_dry_run_reports_runtime_limitation_and_precedence(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+
+    result = run("setup-handoff.sh", "--dry-run", cwd=project)
+    assert result.returncode == 0, result.stderr
+    assert "built-in command enumeration is unavailable" in result.stderr
+    assert "Precedence" in result.stderr
+    assert not (project / ".opencode").exists()
+
+
+def test_command_customized_file_is_backed_up_and_skip_preserves(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    commands_dir = project / ".opencode" / "commands"
+    commands_dir.mkdir(parents=True)
+    custom = commands_dir / "handoff.md"
+    custom.write_text("---\ndescription: my custom handoff\n---\nkeep me\n")
+
+    skipped = run("setup-handoff.sh", "--skip-customized", cwd=project)
+    assert skipped.returncode == 0, skipped.stderr
+    assert "collision" in skipped.stderr.lower()
+    assert custom.read_text() == "---\ndescription: my custom handoff\n---\nkeep me\n"
+    assert not (commands_dir / "backups").exists()
+    assert (commands_dir / "resume.md").is_file()
+
+    updated = run("setup-handoff.sh", cwd=project)
+    assert updated.returncode == 0, updated.stderr
+    assert custom.read_bytes() == (REPO_ROOT / "handoff.md").read_bytes()
+    backups = list((commands_dir / "backups").glob("handoff.md.*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text() == "---\ndescription: my custom handoff\n---\nkeep me\n"
+
+
+def test_command_description_collision_is_detected_without_overwriting(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    commands_dir = project / ".opencode" / "commands"
+    commands_dir.mkdir(parents=True)
+    other = commands_dir / "my-handoff.md"
+    original = "---\ndescription: Resume work from .handoff.md without cold-start codebase exploration\n---\ncustom\n"
+    other.write_text(original)
+
+    result = run("setup-handoff.sh", cwd=project)
+    assert result.returncode == 0, result.stderr
+    assert "description collision" in result.stderr
+    assert other.read_text() == original
+
+
+def test_command_builtin_collision_detected_with_injected_spec(tmp_path):
+    catalogs, commands, _ = _load_commands_module()
+    spec = catalogs.CommandSpec("init.md", "Toolkit init command")
+    collisions, limitations = commands.detect_collisions(
+        tmp_path, specs=(spec,), template_dir=tmp_path
+    )
+    assert any(c.kind == "builtin" and c.command == "init.md" for c in collisions)
+    assert limitations == [commands.RUNTIME_LIMITATION]
+
+
+def test_command_runtime_enumeration_removes_limitation(tmp_path, monkeypatch):
+    catalogs, commands, _ = _load_commands_module()
+    monkeypatch.setattr(commands, "runtime_builtin_commands", lambda: {"handoff"})
+    spec = catalogs.CommandSpec("handoff.md", "Toolkit command")
+    collisions, limitations = commands.detect_collisions(
+        tmp_path, specs=(spec,), template_dir=tmp_path
+    )
+    assert limitations == []
+    assert any(c.kind == "builtin" and c.command == "handoff.md" for c in collisions)
+
+
+def test_fsutil_backup_sequence_and_atomic_write(tmp_path):
+    _, _, fsutil = _load_commands_module()
+    target = tmp_path / "sample.txt"
+    target.write_text("one\n")
+    first = fsutil.backup_file(target, timestamp="20260101-000000")
+    target.write_text("two\n")
+    second = fsutil.backup_file(target, timestamp="20260101-000000")
+    assert first.name == "sample.txt.20260101-000000.bak"
+    assert second.name == "sample.txt.20260101-000000.1.bak"
+    assert first.read_text() == "one\n"
+    assert second.read_text() == "two\n"
+
+    output = tmp_path / "nested" / "out.txt"
+    fsutil.atomic_write_text(output, "atomic\n", mode=0o644)
+    assert output.read_text() == "atomic\n"
+    assert stat.S_IMODE(output.stat().st_mode) == 0o644
+    assert not list(output.parent.glob("*.tmp"))
+
+
+def test_guard_project_missing_template_fails_cleanly(tmp_path, monkeypatch, capsys):
+    guard = _load_guard_project_module()
+
+    def boom(*args, **kwargs):
+        raise FileNotFoundError(tmp_path / "handoff.md")
+
+    monkeypatch.setattr(guard, "install_project_commands", boom)
+    assert guard.install_commands(tmp_path, False, []) is False
+    captured = capsys.readouterr()
+    assert "missing template file" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_command_install_preserves_existing_parent_mode(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    opencode_dir = project / ".opencode"
+    opencode_dir.mkdir()
+    opencode_dir.chmod(0o700)
+
+    result = run("setup-handoff.sh", cwd=project)
+    assert result.returncode == 0, result.stderr
+    assert stat.S_IMODE(opencode_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE((project / ".opencode" / "commands").stat().st_mode) == 0o755
+
+
+@pytest.mark.parametrize("script", ["setup-handoff.sh", "global-handoff-setup.sh"])
+def test_command_wrappers_propagate_python_exit_codes(tmp_path, script):
+    result = run(script, "--on-conflict", "bogus", cwd=tmp_path)
+    assert result.returncode == 2
