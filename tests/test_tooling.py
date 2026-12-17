@@ -6241,3 +6241,56 @@ def test_command_install_preserves_existing_parent_mode(tmp_path):
 def test_command_wrappers_propagate_python_exit_codes(tmp_path, script):
     result = run(script, "--on-conflict", "bogus", cwd=tmp_path)
     assert result.returncode == 2
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups #46 (low findings) and #56 (M2.3 installer follow-ups)
+# ---------------------------------------------------------------------------
+
+
+def test_strip_jsonc_preserves_comma_bracket_sequences_in_strings():
+    module = _load_config_io_module()
+    raw = '{"a": "x,]", "b": "y,}", "c": 1,}'
+    assert module.parse_jsonc(raw) == {"a": "x,]", "b": "y,}", "c": 1}
+    assert '"x,]"' in module.strip_jsonc(raw)
+    assert '"y,}"' in module.strip_jsonc(raw)
+
+
+def test_isolated_env_overrides_snap_real_home(tmp_path, monkeypatch):
+    module = _load_config_io_module()
+    monkeypatch.setenv("SNAP_REAL_HOME", str(tmp_path / "real"))
+    env = module.isolated_env(tmp_path / "isolated")
+    assert env["HOME"] == str(tmp_path / "isolated")
+    assert env["SNAP_REAL_HOME"] == str(tmp_path / "isolated")
+
+
+def test_detect_permission_format_warns_on_unknown_major(monkeypatch, capsys):
+    module = _load_config_io_module()
+    monkeypatch.setattr(
+        module,
+        "detect_opencode",
+        lambda: SimpleNamespace(available=True, major=3, version="3.0.0", binary="opencode"),
+    )
+    assert module.detect_permission_format() == "v2"
+    assert "unsupported OpenCode major version 3" in capsys.readouterr().err
+
+    monkeypatch.setattr(
+        module,
+        "detect_opencode",
+        lambda: SimpleNamespace(available=True, major=None, version="weird", binary="opencode"),
+    )
+    assert module.detect_permission_format() == "v1"
+    assert "could not determine OpenCode major version" in capsys.readouterr().err
+
+
+def test_models_profile_defaults_compaction_not_shared():
+    import sys
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from vibe_toolkit import models
+
+    first = models.render_template("v2", profile_defaults=True)
+    second = models.render_template("v2", profile_defaults=True)
+    first["compaction"]["keep"]["tokens"] = 1
+    assert second["compaction"]["keep"]["tokens"] == 15000
