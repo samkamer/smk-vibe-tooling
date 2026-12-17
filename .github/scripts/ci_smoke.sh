@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # Real-OpenCode smoke flow for CI: isolated HOME/XDG, setup-vibe, guard, and
 # model setup. Works with OpenCode v1.19.6 and latest v2; v2 validation uses
-# `opencode debug config --standalone` through vibe_toolkit.config_io.
+# `config_io validate` (which invokes `--standalone` on v2 / `--pure` on v1).
 set -euo pipefail
 
-TOOLKIT_DIR="${TOOLKIT_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/vibe-ci-smoke.XXXXXX")"
+TOOLKIT_DIR="${TOOLKIT_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}"
+work_root="${TMPDIR:-/tmp}"
+if git -C "$work_root" rev-parse --show-toplevel >/dev/null 2>&1; then
+  echo "Note: TMPDIR ($work_root) is inside a git work tree; using /tmp for the smoke workspace." >&2
+  work_root=/tmp
+fi
+export TMPDIR="$work_root"
+WORK="$(mktemp -d "$work_root/vibe-ci-smoke.XXXXXX")"
 cleanup() {
   rm -rf "$WORK"
 }
@@ -18,6 +24,7 @@ export XDG_CACHE_HOME="$HOME/.cache"
 export XDG_STATE_HOME="$HOME/.local/state"
 export SNAP_REAL_HOME="$HOME"
 export TOOLKIT_DIR
+export PYTHONPATH="$TOOLKIT_DIR${PYTHONPATH:+:$PYTHONPATH}"
 unset OPENROUTER_API_KEY
 unset SETUP_MODEL_CHOICES_FROM_WRAPPER
 
@@ -27,7 +34,11 @@ command -v opencode >/dev/null 2>&1 || {
   exit 1
 }
 
-reported="$(opencode --version | head -n 1)"
+if ! reported_full="$(opencode --version 2>&1)"; then
+  echo "Error: opencode --version failed: $reported_full" >&2
+  exit 1
+fi
+reported="${reported_full%%$'\n'*}"
 reported_version="$(printf '%s\n' "$reported" | sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n 1)"
 if [ -z "$reported_version" ]; then
   echo "Error: could not parse opencode version from: $reported" >&2
@@ -119,7 +130,15 @@ assert_config "$model_project/opencode.jsonc" "$expected_major" model
 
 guard_project="$WORK/project-guard"
 make_project "$guard_project"
-guard_output="$(cd "$WORK" && "$TOOLKIT_DIR/guard-project.py" --project-root "$guard_project" --install-commands)"
+if ! guard_output="$(cd "$WORK" && "$TOOLKIT_DIR/guard-project.py" --project-root "$guard_project" --install-commands 2>&1)"; then
+  printf '%s\n' "$guard_output" >&2
+  echo "Guard failure diagnostics: opencode $(opencode --version 2>&1 || true)" >&2
+  if [ -f "$guard_project/opencode.jsonc" ]; then
+    echo "--- $guard_project/opencode.jsonc ---" >&2
+    cat "$guard_project/opencode.jsonc" >&2
+  fi
+  exit 1
+fi
 printf '%s\n' "$guard_output"
 printf '%s\n' "$guard_output" | grep -q "permission format: v${expected_major}"
 assert_config "$guard_project/opencode.jsonc" "$expected_major" guard
@@ -135,10 +154,6 @@ test -f "$setup_project/candidate_models.json"
 test -f "$setup_project/docs/agent-policy.md"
 test -f "$setup_project/.opencode/commands/handoff.md"
 
-if [ "$expected_major" = "2" ]; then
-  (cd "$setup_project" && opencode debug config --standalone >/dev/null)
-else
-  (cd "$setup_project" && opencode debug config --pure >/dev/null)
-fi
+(cd "$setup_project" && python3 -m vibe_toolkit.config_io validate "$setup_project/opencode.jsonc")
 
 echo "Smoke flow passed for OpenCode $reported_version with isolated HOME"

@@ -20,6 +20,7 @@ from .config_io import (
     validate_config_text,
 )
 from .fsutil import atomic_write_text, backup_file, next_backup_path, timestamp_now
+from .version import TOOLKIT_VERSION
 
 DEFAULT_COMPLEX_MODEL = "openrouter/anthropic/claude-sonnet-4.6"
 DEFAULT_ROUTINE_MODEL = "openrouter/deepseek/deepseek-v4.1-flash-1017"
@@ -369,9 +370,10 @@ def _cmd_render(args: argparse.Namespace) -> int:
 
 
 def _cmd_setup(args: argparse.Namespace) -> int:
+    raw_project_root = args.project_root
     project_root = (
-        Path(args.project_root).expanduser()
-        if args.project_root
+        Path(raw_project_root).expanduser().resolve()
+        if raw_project_root
         else Path.cwd()
     )
     if (
@@ -380,7 +382,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         and not project_root.is_dir()
     ):
         print(
-            f"Error: --project-root '{args.project_root}' not found.",
+            f"Error: --project-root '{raw_project_root}' not found.",
             file=sys.stderr,
         )
         return 1
@@ -428,6 +430,11 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Render and install OpenCode model config templates.")
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"vibe-toolkit {TOOLKIT_VERSION}",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     render_parser = sub.add_parser("render", help="Render a model config template.")
     render_parser.add_argument("--format", choices=("v1", "v2"), required=True)
