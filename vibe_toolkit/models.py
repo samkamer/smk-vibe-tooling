@@ -166,6 +166,7 @@ class ModelSetupPlan:
     existing_target_text: str | None
     backups: list[tuple[Path, Path]]
     timestamp: str
+    validation_detail: str = ""
 
     def dry_run_lines(self) -> list[str]:
         lines = [
@@ -316,6 +317,7 @@ def prepare_model_setup(
         existing_target_text=existing_target_text,
         backups=backups,
         timestamp=ts,
+        validation_detail=detail,
     )
 
 

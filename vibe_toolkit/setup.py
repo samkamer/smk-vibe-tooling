@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import catalogs, commands
 from .config_io import validate_config_text
-from .fsutil import atomic_write_text
+from .fsutil import atomic_write_text, default_file_mode
 from .models import (
     DEFAULT_COMPLEX_MODEL,
     DEFAULT_EXPLORE_MODEL,
@@ -277,7 +277,7 @@ def _global_commands_plan(
             dry_run=True,
             template_dir=toolkit_dir,
         )
-    except (FileNotFoundError, commands.CommandInstallError) as exc:
+    except (FileNotFoundError, commands.CommandInstallError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1, []
     commands.warn_report(report, on_conflict="backup")
@@ -303,7 +303,7 @@ def _global_commands_apply(toolkit_dir: Path, *, verbose: bool) -> int:
             dry_run=False,
             template_dir=toolkit_dir,
         )
-    except (FileNotFoundError, commands.CommandInstallError) as exc:
+    except (FileNotFoundError, commands.CommandInstallError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     commands.warn_report(report, on_conflict="backup")
@@ -383,6 +383,8 @@ def run(options: Options) -> int:
         print("1. Model choices:")
         for line in model_plan.dry_run_lines():
             print(f"   {line}")
+        if model_plan.validation_detail == "valid":
+            print("   Verified: candidate OpenCode config schema is valid.")
 
         print()
         print("2. Project guardrails (guard-project.py):")
@@ -422,12 +424,23 @@ def run(options: Options) -> int:
             print()
             if reply in ("N", "n"):
                 return 2
+            if reply == "":
+                print(
+                    "No interactive confirmation available; re-run with "
+                    "--yes-apply to apply without a prompt.",
+                    file=sys.stderr,
+                )
+                return 2
 
         print()
         print("Applying changes...")
 
         candidate_file = project_root / "candidate_models.json"
-        atomic_write_text(candidate_file, candidate_path.read_text(encoding="utf-8"))
+        atomic_write_text(
+            candidate_file,
+            candidate_path.read_text(encoding="utf-8"),
+            mode=default_file_mode(),
+        )
         try:
             model_lines = model_plan.apply()
         except (OSError, FileNotFoundError) as exc:
