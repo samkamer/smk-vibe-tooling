@@ -22,7 +22,7 @@ OpenCode v2.
 
 ```bash
 python3 toolkit_version.py
-# vibe-toolkit 2.0.0 (opencode 2.5.1)
+# vibe-toolkit 1.3.1 (opencode 1.19.6)
 ```
 
 ## Toolkit 1.x on OpenCode v2

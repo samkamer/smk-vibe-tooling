@@ -635,7 +635,8 @@ The installers print each backup path before installing. Keep those paths; backu
 
 - Model-configuration backups: `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/backups/`.
 - Global command backups: `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/commands/backups/`.
-- Configuration backups can contain credentials or other sensitive settings. Do not commit or share them, and retain their restricted permissions.
+- Configuration backups can contain credentials or other sensitive settings. Configuration backups are created with `0600` permissions; do not commit or share them, and retain their restricted permissions.
+- `guard-project.py` verifies the candidate configuration before writing it, so a failed semantic check does not leave a broken config on disk.
 
 Restore a configuration using the exact backup filename printed by the installer:
 
