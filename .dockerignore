@@ -1,0 +1,10 @@
+.git
+.github
+.scratch
+.pytest_cache
+__pycache__
+**/__pycache__
+*.pyc
+dist
+.opencode/node_modules
+.handoff.md

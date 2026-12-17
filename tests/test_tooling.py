@@ -6420,7 +6420,7 @@ def test_guard_project_missing_template_fails_cleanly(tmp_path, monkeypatch, cap
         raise FileNotFoundError(tmp_path / "handoff.md")
 
     monkeypatch.setattr(guard, "install_project_commands", boom)
-    assert guard.install_commands(tmp_path, False, []) is False
+    assert guard._install_commands(tmp_path, False, []) is False
     captured = capsys.readouterr()
     assert "missing template file" in captured.err
     assert "Traceback" not in captured.err
@@ -6550,3 +6550,309 @@ def test_commands_global_rejects_project_root(tmp_path):
     with pytest.raises(SystemExit) as excinfo:
         commands.main(["--global", "--project-root", str(tmp_path)])
     assert excinfo.value.code == 2
+
+
+# ---------------------------------------------------------------------------
+# M2.5: architecture tests, Dockerfile, real OpenCode compatibility CI
+# ---------------------------------------------------------------------------
+
+
+def _package_import_dependencies(path: Path) -> set[str]:
+    import ast
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    deps: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("vibe_toolkit."):
+                    deps.add(alias.name.split(".")[1])
+        elif isinstance(node, ast.ImportFrom):
+            if node.level and node.level > 0:
+                if node.module:
+                    deps.add(node.module.split(".")[0])
+                else:
+                    for alias in node.names:
+                        if alias.name != "*":
+                            deps.add(alias.name)
+            elif node.module == "vibe_toolkit":
+                for alias in node.names:
+                    if alias.name != "*":
+                        deps.add(alias.name)
+            elif node.module and node.module.startswith("vibe_toolkit."):
+                deps.add(node.module.split(".")[1])
+    return deps
+
+
+def test_architecture_package_modules_discovered_and_layers_enforced():
+    package_dir = REPO_ROOT / "vibe_toolkit"
+    expected_layers = {
+        "version": 0,
+        "config_io": 0,
+        "fsutil": 0,
+        "catalogs": 0,
+        "sessions": 0,
+        "guard": 1,
+        "models": 1,
+        "commands": 1,
+        "setup": 2,
+    }
+    discovered = {
+        path.stem for path in package_dir.glob("*.py") if path.stem != "__init__"
+    }
+    assert discovered == set(expected_layers), (
+        "classify new vibe_toolkit modules in expected_layers so the generic "
+        "import-graph test enforces their layer"
+    )
+    layers = {"__init__": 0, **expected_layers}
+    for module, layer in layers.items():
+        path = package_dir / f"{module}.py"
+        deps = _package_import_dependencies(path) & set(layers)
+        deps.discard(module)
+        for dependency in deps:
+            dependency_layer = layers[dependency]
+            if layer == 0:
+                assert dependency_layer == 0, f"L0 {module} imports {dependency}"
+            elif layer == 1:
+                assert dependency_layer == 0, f"L1 {module} imports {dependency}"
+            else:
+                assert dependency_layer <= 1, f"L2 {module} imports {dependency}"
+
+
+def test_architecture_single_owners_and_no_duplicate_helpers():
+    import ast
+    import re
+
+    source_files = sorted(
+        [
+            *REPO_ROOT.glob("*.py"),
+            *(REPO_ROOT / "vibe_toolkit").glob("*.py"),
+        ]
+    )
+    owners = {
+        "strip_jsonc": "vibe_toolkit/config_io.py",
+        "parse_jsonc": "vibe_toolkit/config_io.py",
+        "parse_config": "vibe_toolkit/config_io.py",
+        "deep_merge": "vibe_toolkit/config_io.py",
+        "merge_config": "vibe_toolkit/config_io.py",
+        "validate_config_text": "vibe_toolkit/config_io.py",
+        "resolve_config_text": "vibe_toolkit/config_io.py",
+        "detect_permission_format": "vibe_toolkit/config_io.py",
+        "validate_config_with_opencode_cli": "vibe_toolkit/config_io.py",
+        "next_backup_path": "vibe_toolkit/fsutil.py",
+        "backup_file": "vibe_toolkit/fsutil.py",
+        "atomic_write_text": "vibe_toolkit/fsutil.py",
+        "atomic_write_bytes": "vibe_toolkit/fsutil.py",
+        "merge_permission": "vibe_toolkit/guard.py",
+        "add_policy_instruction": "vibe_toolkit/guard.py",
+        "render_template": "vibe_toolkit/models.py",
+        "apply_models_file": "vibe_toolkit/models.py",
+        "prepare_model_setup": "vibe_toolkit/models.py",
+        "configured_model_entries": "vibe_toolkit/models.py",
+        "detect_collisions": "vibe_toolkit/commands.py",
+        "install_commands": "vibe_toolkit/commands.py",
+        "validate_templates": "vibe_toolkit/commands.py",
+    }
+    allowed_shims = {
+        ("opencode_config.py", "backup_file"): "vibe_toolkit/fsutil.py",
+        ("opencode_config.py", "validate_config_with_opencode_cli"): "vibe_toolkit/config_io.py",
+    }
+
+    def is_delegating_shim(node: ast.FunctionDef) -> bool:
+        body = node.body
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            body = body[1:]
+        return (
+            len(body) == 1
+            and isinstance(body[0], ast.Return)
+            and isinstance(body[0].value, ast.Call)
+        )
+
+    for path in source_files:
+        rel = str(path.relative_to(REPO_ROOT))
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                owner = owners.get(node.name)
+                if owner is None or rel == owner:
+                    continue
+                assert allowed_shims.get((rel, node.name)) == owner, (
+                    f"duplicate helper implementation {node.name} in {rel}; "
+                    f"owner is {owner}"
+                )
+                assert is_delegating_shim(node), (
+                    f"{rel}:{node.name} must be a thin delegating shim"
+                )
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                for target in targets:
+                    if isinstance(target, ast.Name) and target.id in (
+                        "COMMAND_FILES",
+                        "COMMAND_CATALOG",
+                    ):
+                        assert rel == "vibe_toolkit/catalogs.py", (
+                            f"{target.id} duplicated in {rel}"
+                        )
+
+    shell_helper_pattern = re.compile(
+        r"^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*\{"
+    )
+    forbidden_shell_helpers = {
+        "strip_jsonc",
+        "deep_merge",
+        "merge_config",
+        "validate_config_text",
+        "resolve_config_text",
+        "detect_permission_format",
+        "next_backup_path",
+        "backup_file",
+        "install_commands",
+        "detect_collisions",
+    }
+    for path in sorted(REPO_ROOT.glob("*.sh")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = shell_helper_pattern.match(line)
+            if match:
+                assert match.group(1) not in forbidden_shell_helpers, (
+                    f"shell duplicate helper {match.group(1)} in {path.name}"
+                )
+
+
+def test_architecture_debug_config_only_in_config_io():
+    import ast
+    import re
+
+    source_files = sorted(
+        [
+            *REPO_ROOT.glob("*.py"),
+            *(REPO_ROOT / "vibe_toolkit").glob("*.py"),
+        ]
+    )
+    hits: set[str] = set()
+    for path in source_files:
+        rel = str(path.relative_to(REPO_ROOT))
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docstrings: set[int] = set()
+        for node in ast.walk(tree):
+            if isinstance(
+                node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+            ):
+                if (
+                    node.body
+                    and isinstance(node.body[0], ast.Expr)
+                    and isinstance(node.body[0].value, ast.Constant)
+                    and isinstance(node.body[0].value.value, str)
+                ):
+                    docstrings.add(id(node.body[0].value))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in docstrings
+                and "debug config" in " ".join(node.value.split())
+            ):
+                hits.add(rel)
+            if isinstance(node, (ast.List, ast.Tuple)):
+                values = [
+                    elt.value
+                    for elt in node.elts
+                    if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+                ]
+                for first, second in zip(values, values[1:]):
+                    if first == "debug" and second == "config":
+                        hits.add(rel)
+
+    debug_pattern = re.compile(r"\bdebug\s+config\b")
+    for path in sorted(REPO_ROOT.glob("*.sh")):
+        rel = str(path.relative_to(REPO_ROOT))
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            if debug_pattern.search(line):
+                hits.add(rel)
+
+    assert hits == {"vibe_toolkit/config_io.py"}, (
+        f"direct opencode debug config calls must live only in config_io: {sorted(hits)}"
+    )
+
+
+def test_architecture_public_wrappers_have_generic_cli_parity(tmp_path):
+    internal_root_modules = {"opencode_config.py", "opencode_sessions.py"}
+    wrappers = sorted(
+        path.name
+        for path in REPO_ROOT.iterdir()
+        if path.is_file()
+        and path.suffix in (".py", ".sh")
+        and path.name not in internal_root_modules
+    )
+    assert wrappers
+    env = {
+        "HOME": str(tmp_path / "home"),
+        "XDG_CONFIG_HOME": str(tmp_path / "home" / ".config"),
+        "XDG_DATA_HOME": str(tmp_path / "home" / ".local" / "share"),
+        "XDG_CACHE_HOME": str(tmp_path / "home" / ".cache"),
+        "XDG_STATE_HOME": str(tmp_path / "home" / ".local" / "state"),
+        "SNAP_REAL_HOME": "",
+    }
+    (tmp_path / "home").mkdir()
+    for script in wrappers:
+        help_result = run(script, "--help", cwd=tmp_path, env=env)
+        assert help_result.returncode == 0, f"{script} --help: {help_result.stderr}"
+        assert (help_result.stdout + help_result.stderr).strip(), script
+
+        version_result = run(script, "--version", cwd=tmp_path, env=env)
+        assert version_result.returncode == 0, f"{script} --version: {version_result.stderr}"
+        assert "vibe-toolkit" in (version_result.stdout + version_result.stderr), script
+
+        bad_result = run(
+            script, "--definitely-not-a-flag", cwd=tmp_path, env=env
+        )
+        expected_codes = {1, 2} if script.endswith(".sh") else {2}
+        assert bad_result.returncode in expected_codes, (
+            f"{script} invalid flag exit {bad_result.returncode}: {bad_result.stderr}"
+        )
+
+
+def test_m25_dockerfile_ci_matrix_and_snap_layout():
+    import re
+
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "ARG OPENCODE_VERSION=2.5.1" in dockerfile
+    assert "https://opencode.ai/v2/install" in dockerfile
+    assert "https://opencode.ai/install" in dockerfile
+    assert "opencode --version" in dockerfile
+    assert "/opt/vibe-toolkit" in dockerfile
+
+    ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "1.19.6" in ci
+    assert "latest-v2" in ci
+    assert "releases/latest" in ci
+    assert "OPENCODE_EXPECTED_MAJOR" in ci
+    assert "scripts/ci_smoke.sh" in ci
+    assert "OpenCode ${{ matrix.channel }} compatibility" in ci
+
+    smoke_path = REPO_ROOT / "scripts" / "ci_smoke.sh"
+    assert os.access(smoke_path, os.X_OK)
+    smoke = smoke_path.read_text(encoding="utf-8")
+    assert "export HOME=" in smoke
+    assert "export XDG_CONFIG_HOME=" in smoke
+    assert "opencode debug config --standalone" in smoke
+    assert "setup-model-choices.sh" in smoke
+    assert "guard-project.py" in smoke
+    assert "setup-vibe.sh" in smoke
+
+    snapcraft = (REPO_ROOT / "snapcraft.yaml").read_text(encoding="utf-8")
+    assert '"*.md": share/doc/' not in snapcraft
+    for name in COMMAND_FILES:
+        assert re.search(
+            rf'^\s*"{re.escape(name)}":\s*bin/',
+            snapcraft,
+            re.MULTILINE,
+        ), f"snapcraft organize must place {name} in bin/ for TOOLKIT_DIR"

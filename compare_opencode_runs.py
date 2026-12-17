@@ -15,6 +15,7 @@ from pathlib import Path
 
 from opencode_sessions import connect_readonly, expand_with_subagents
 from opencode_config import get_opencode_home
+from toolkit_version import TOOLKIT_VERSION
 
 
 def _new_metrics_accumulator(root_session_ids: list[str]) -> dict:
@@ -557,6 +558,11 @@ def load_estimate_rates(
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Compare OpenCode continuous session vs. handoff sessions from opencode.db."
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"vibe-toolkit {TOOLKIT_VERSION}",
     )
     parser.add_argument(
         "--db",

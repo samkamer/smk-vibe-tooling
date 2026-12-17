@@ -8,7 +8,7 @@ import difflib
 import json
 import stat
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config_io import (
@@ -167,6 +167,7 @@ class ModelSetupPlan:
     backups: list[tuple[Path, Path]]
     timestamp: str
     validation_detail: str = ""
+    overrides: list[str] = field(default_factory=list)
 
     def dry_run_lines(self) -> list[str]:
         lines = [
@@ -224,22 +225,30 @@ def prepare_model_setup(
     overwrite: bool = False,
     strict: bool = False,
     timestamp: str | None = None,
+    config_target: Path | None = None,
 ) -> ModelSetupPlan:
     """Build a model-config install plan without modifying files."""
     if scope not in ("local", "global"):
         raise ModelSetupError(f"unknown model scope: {scope}")
-    if scope == "local":
+    if config_target is not None:
+        target = Path(config_target).expanduser().resolve()
+        config_dir = target.parent
+        backup_dir = config_dir / "backups"
+    elif scope == "local":
         config_dir = project_root
         backup_dir = project_root / ".scratch" / "cache" / "model-choices-backups"
+        target = config_dir / "opencode.jsonc"
     else:
         config_dir = config_home() / "opencode"
         backup_dir = config_dir / "backups"
-    target = config_dir / "opencode.jsonc"
+        target = config_dir / "opencode.jsonc"
     permission_format = detect_permission_format()
     template = render_template(permission_format, profile_defaults=profile_defaults)
     if models_file is not None:
         try:
             models = parse_jsonc(Path(models_file).read_text(encoding="utf-8"))
+        except FileNotFoundError as exc:
+            raise ModelSetupError(f"--models-file '{models_file}' not found.") from exc
         except (OSError, json.JSONDecodeError) as exc:
             raise ModelSetupError(f"reading --models-file: {exc}") from exc
         if not isinstance(models, dict):
@@ -260,12 +269,15 @@ def prepare_model_setup(
         try:
             existing_cfg = parse_jsonc(existing_source.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise ModelSetupError(f"parsing existing config {existing_source}: {exc}") from exc
+            raise ModelSetupError(
+                f"Error parsing existing config {existing_source}: {exc}"
+            ) from exc
         if not isinstance(existing_cfg, dict):
             raise ModelSetupError(
                 f"existing config {existing_source} root must be a JSON object"
             )
 
+    overrides: list[str] = []
     if existing_cfg is not None and not overwrite:
         candidate, conflicts, overrides = merge_config(existing_cfg, template)
         if conflicts:
@@ -318,6 +330,7 @@ def prepare_model_setup(
         backups=backups,
         timestamp=ts,
         validation_detail=detail,
+        overrides=overrides,
     )
 
 
@@ -355,17 +368,86 @@ def _cmd_render(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_setup(args: argparse.Namespace) -> int:
+    project_root = (
+        Path(args.project_root).expanduser()
+        if args.project_root
+        else Path.cwd()
+    )
+    if (
+        args.config is None
+        and args.scope == "local"
+        and not project_root.is_dir()
+    ):
+        print(
+            f"Error: --project-root '{args.project_root}' not found.",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        plan = prepare_model_setup(
+            args.scope,
+            project_root,
+            Path(args.models_file) if args.models_file else None,
+            profile_defaults=args.profile_defaults,
+            overwrite=args.overwrite,
+            strict=args.strict,
+            config_target=Path(args.config) if args.config else None,
+        )
+    except ModelSetupError as exc:
+        message = str(exc)
+        print(message if message.startswith("Error") else f"Error: {message}", file=sys.stderr)
+        return 1
+
+    if plan.overrides:
+        print(
+            "Template will override existing values at: "
+            + ", ".join(plan.overrides)
+        )
+    if plan.validation_detail == "valid":
+        print("Verified: candidate OpenCode config schema is valid.")
+    elif "unavailable" in plan.validation_detail:
+        print(
+            "Warning: opencode CLI not found; skipped schema validation.",
+            file=sys.stderr,
+        )
+
+    if args.dry_run:
+        for line in plan.dry_run_lines():
+            print(line)
+        return 0
+    try:
+        lines = plan.apply()
+    except (OSError, FileNotFoundError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    for line in lines:
+        print(line)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Render OpenCode model config templates.")
+    parser = argparse.ArgumentParser(description="Render and install OpenCode model config templates.")
     sub = parser.add_subparsers(dest="command", required=True)
     render_parser = sub.add_parser("render", help="Render a model config template.")
     render_parser.add_argument("--format", choices=("v1", "v2"), required=True)
     render_parser.add_argument("--profile-defaults", action="store_true")
     render_parser.add_argument("--models-file")
     render_parser.add_argument("--out", required=True)
+    setup_parser = sub.add_parser("setup", help="Plan and apply model config installation.")
+    setup_parser.add_argument("--scope", choices=("local", "global"), default="global")
+    setup_parser.add_argument("--project-root", default=None)
+    setup_parser.add_argument("--config", default=None, help="Explicit config target path.")
+    setup_parser.add_argument("--models-file")
+    setup_parser.add_argument("--profile-defaults", action="store_true")
+    setup_parser.add_argument("--overwrite", action="store_true")
+    setup_parser.add_argument("--strict", action="store_true")
+    setup_parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "render":
         return _cmd_render(args)
+    if args.command == "setup":
+        return _cmd_setup(args)
     return 2
 
 

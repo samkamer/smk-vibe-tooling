@@ -126,7 +126,26 @@ parts:
       "*.py": bin/
       "vibe_toolkit": bin/vibe_toolkit
       "VERSION": bin/VERSION
-      "*.md": share/doc/
+      # Command templates are read from TOOLKIT_DIR (bin/ in the snap).
+      "handoff.md": bin/handoff.md
+      "resume.md": bin/resume.md
+      "handoff-auto.md": bin/handoff-auto.md
+      "resume-auto.md": bin/resume-auto.md
+      "guard-project.md": bin/guard-project.md
+      "adopt-best-practices.md": bin/adopt-best-practices.md
+      "README.md": share/doc/README.md
+      "CHANGELOG.md": share/doc/CHANGELOG.md
+      "INSTALL_SNAP.md": share/doc/INSTALL_SNAP.md
+      "INSTALL_TARBALL.md": share/doc/INSTALL_TARBALL.md
+      "SPEC.md": share/doc/SPEC.md
+      "contributors.md": share/doc/contributors.md
+      "enhancement.md": share/doc/enhancement.md
+      "fixplan.md": share/doc/fixplan.md
+      "nextsessionplan.md": share/doc/nextsessionplan.md
+      "opencode_toolkit_getting_started_guide.md": share/doc/opencode_toolkit_getting_started_guide.md
+      "output-selection-testplan.md": share/doc/output-selection-testplan.md
+      "recommendation-design.md": share/doc/recommendation-design.md
+      "scratch-next-tasks.md": share/doc/scratch-next-tasks.md
       "docs/*.md": share/doc/
       "tests": share/tests/
     stage-packages:

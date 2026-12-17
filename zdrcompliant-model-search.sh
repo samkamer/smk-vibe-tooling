@@ -11,6 +11,45 @@
 # are modified. Requires network access.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+usage() {
+  cat <<'EOF'
+Usage: zdrcompliant-model-search.sh [OPTIONS]
+
+Search OpenRouter for models with Zero Data Retention (ZDR) endpoints.
+
+Options:
+  --all       Include models without tool-calling support
+  --version   Show toolkit and OpenCode versions
+  -h, --help  Show this help message
+EOF
+}
+
+case "${1:-}" in
+  -h|--help)
+    usage
+    exit 0
+    ;;
+  --version)
+    exec python3 "$SCRIPT_DIR/toolkit_version.py"
+    ;;
+  --all)
+    ;;
+  "")
+    ;;
+  *)
+    echo "Unknown option: $1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+if [ "$#" -gt 1 ]; then
+  echo "Unknown option: $2" >&2
+  usage >&2
+  exit 2
+fi
+
 python3 - "$@" <<'PYEOF'
 import json
 import os

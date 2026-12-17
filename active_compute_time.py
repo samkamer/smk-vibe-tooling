@@ -18,6 +18,7 @@ from opencode_sessions import (
     union_interval_ms,
 )
 from opencode_config import get_opencode_home
+from toolkit_version import TOOLKIT_VERSION
 
 
 def format_duration(ms: int) -> str:
@@ -39,6 +40,11 @@ def measure_session(conn, session_id: str, include_subs: bool, mode: str):
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Calculate assistant message duration per OpenCode session."
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"vibe-toolkit {TOOLKIT_VERSION}",
     )
     parser.add_argument(
         "--db",

@@ -24,6 +24,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from toolkit_version import TOOLKIT_VERSION
 from opencode_config import (
     extract_configured_models,
     deep_merge,
@@ -263,6 +264,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Show OpenCode model setup configuration.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"vibe-toolkit {TOOLKIT_VERSION}",
     )
     parser.add_argument("--global", action="store_true", help="Show global config")
     parser.add_argument("--local", action="store_true", help="Show local project config")
