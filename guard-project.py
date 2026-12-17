@@ -12,13 +12,13 @@ templates are installed only with `--install-commands`.
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 
 try:
+    from vibe_toolkit.commands import install_project_commands
     from vibe_toolkit.config_io import (
         detect_permission_format,
         global_config_path,
@@ -45,6 +45,7 @@ try:
     from vibe_toolkit.version import TOOLKIT_VERSION
 except ModuleNotFoundError:  # loaded via importlib without the repo root on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from vibe_toolkit.commands import install_project_commands
     from vibe_toolkit.config_io import (
         detect_permission_format,
         global_config_path,
@@ -74,7 +75,6 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 POLICY_VERSION = 2
 SCRATCH_SUBDIRS = ("tmp", "cache", "toolchains", "logs")
 GITIGNORE_ENTRY = "/.scratch/"
-COMMAND_FILES = ("handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md", "adopt-best-practices.md")
 
 POLICY_DOC = """# Agent Access & Environment Policy
 
@@ -324,37 +324,14 @@ def write_config(
     return True
 
 
-def install_commands(root: Path, dry_run: bool, changes: list[str]) -> None:
-    target_dir = root / ".opencode" / "commands"
-    backup_dir = target_dir / "backups"
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-
-    for name in COMMAND_FILES:
-        source = SCRIPT_DIR / name
-        if not source.is_file():
-            print(f"Warning: missing command template {source}", file=sys.stderr)
-            continue
-
-        content = source.read_bytes()
-
-        target = target_dir / name
-        if target.is_file() and target.read_bytes() == content:
-            continue
-        changes.append(f"install {target}")
-        if dry_run:
-            continue
-
-        target_dir.mkdir(parents=True, exist_ok=True)
-        if target.exists():
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            backup = backup_dir / f"{name}.{timestamp}.bak"
-            n = 1
-            while backup.exists():
-                backup = backup_dir / f"{name}.{timestamp}.{n}.bak"
-                n += 1
-            shutil.copy2(target, backup)
-        target.write_bytes(content)
-        target.chmod(0o644)
+def install_commands(root: Path, dry_run: bool, changes: list[str]) -> bool:
+    """Install project command templates through the shared command installer."""
+    try:
+        install_project_commands(root, dry_run, changes)
+    except FileNotFoundError as exc:
+        print(f"Error: missing template file: {exc}", file=sys.stderr)
+        return False
+    return True
 
 
 def _inside_git_worktree(root: Path) -> bool:
@@ -460,7 +437,8 @@ def main() -> int:
     ):
         return 1
     if args.install_commands:
-        install_commands(root, dry_run, changes)
+        if not install_commands(root, dry_run, changes):
+            return 1
 
     prefix = "[dry-run] " if dry_run else ""
     print(f"{prefix}Initialized or refreshed {root} (permission format: {permission_format}, policy_version: {POLICY_VERSION})")
