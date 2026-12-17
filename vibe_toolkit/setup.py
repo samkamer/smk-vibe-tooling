@@ -1,1 +1,508 @@
-"""Setup-vibe orchestration."""
+"""Setup-vibe orchestration (L2 composer)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import catalogs, commands
+from .config_io import validate_config_text
+from .fsutil import atomic_write_text
+from .models import (
+    DEFAULT_COMPLEX_MODEL,
+    DEFAULT_EXPLORE_MODEL,
+    DEFAULT_ROUTINE_MODEL,
+    ModelSetupError,
+    prepare_model_setup,
+)
+from .version import summary as version_summary
+
+SEPARATOR = "━" * 54
+
+USAGE = """Usage: setup-vibe.sh [OPTIONS]
+
+Interactive setup for a new vibe coding toolkit project.
+
+Options:
+  -n, --dry-run            Show plan and exit; don't write anything
+  --yes-apply              Skip confirmation and apply changes
+  --global-models          Install models globally (default: local)
+  --local-models           Install models locally (default)
+  --global-commands        Install commands globally (default: local)
+  --local-commands         Install commands locally (default)
+  --recent N               Root-session sample size (default: 20)
+  --no-zdr-ok              Include non-ZDR models
+  --project-root PATH      Project root (default: git top-level or cwd)
+  --toolkit-dir PATH       Toolkit location (default: script directory)
+  --version                Show toolkit and OpenCode versions
+  -v, --verbose            Stream sub-tool output
+  -h, --help               Show this help
+"""
+
+
+@dataclass
+class Options:
+    dry_run: bool = False
+    yes_apply: bool = False
+    global_models: bool = False
+    global_commands: bool = False
+    verbose: bool = False
+    recent: str = "20"
+    no_zdr_ok: bool = False
+    project_root: str = ""
+    toolkit_dir: str = ""
+
+
+def parse_args(argv: list[str]) -> Options | None:
+    options = Options()
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("-n", "--dry-run"):
+            options.dry_run = True
+        elif arg == "--yes-apply":
+            options.yes_apply = True
+        elif arg == "--global-models":
+            options.global_models = True
+        elif arg == "--local-models":
+            options.global_models = False
+        elif arg == "--global-commands":
+            options.global_commands = True
+        elif arg == "--local-commands":
+            options.global_commands = False
+        elif arg == "--no-zdr-ok":
+            options.no_zdr_ok = True
+        elif arg in ("-v", "--verbose"):
+            options.verbose = True
+        elif arg in ("-h", "--help"):
+            print(USAGE, end="")
+            return None
+        elif arg == "--version":
+            print(version_summary())
+            return None
+        elif arg in ("--recent", "--project-root", "--toolkit-dir"):
+            if index + 1 >= len(argv):
+                print(f"Error: {arg} requires a value.", file=sys.stderr)
+                raise SystemExit(1)
+            value = argv[index + 1]
+            index += 1
+            if arg == "--recent":
+                options.recent = value
+            elif arg == "--project-root":
+                options.project_root = value
+            else:
+                options.toolkit_dir = value
+        elif arg.startswith("--recent="):
+            options.recent = arg.split("=", 1)[1]
+        elif arg.startswith("--project-root="):
+            options.project_root = arg.split("=", 1)[1]
+        elif arg.startswith("--toolkit-dir="):
+            options.toolkit_dir = arg.split("=", 1)[1]
+        else:
+            print(f"Unknown option: {arg}", file=sys.stderr)
+            raise SystemExit(1)
+        index += 1
+    return options
+
+
+def _fallback_candidates() -> dict[str, str]:
+    def slug(model: str) -> str:
+        return model.removeprefix("openrouter/")
+
+    return {
+        "complex": slug(DEFAULT_COMPLEX_MODEL),
+        "routine": slug(DEFAULT_ROUTINE_MODEL),
+        "explore": slug(DEFAULT_EXPLORE_MODEL),
+    }
+
+
+def _resolve_project_root(options: Options) -> Path:
+    if options.project_root:
+        return Path(options.project_root).expanduser().resolve()
+    result = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0 and result.stdout.strip():
+        return Path(result.stdout.strip()).resolve()
+    print(
+        "⚠ Warning: not in a git repository. .gitignore won't take effect until 'git init'.",
+        file=sys.stderr,
+    )
+    return Path.cwd().resolve()
+
+
+def resolve_models(
+    toolkit_dir: Path,
+    candidate_path: Path,
+    *,
+    recent: str,
+    no_zdr_ok: bool,
+    verbose: bool,
+) -> int:
+    recommend = os.environ.get("VIBE_RECOMMEND_CMD") or str(
+        toolkit_dir / "recommend-models.py"
+    )
+    command = [
+        sys.executable,
+        recommend,
+        "--engine-select",
+        "--output",
+        str(candidate_path),
+        "--recent",
+        recent,
+    ]
+    if no_zdr_ok:
+        command.append("--no-zdr-ok")
+    try:
+        result = subprocess.run(
+            command,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:
+        print(f"Error: could not run model recommender: {exc}", file=sys.stderr)
+        return 1
+    if result.stdout:
+        sys.stdout.write(result.stdout)
+    if verbose and result.stderr:
+        sys.stdout.write(result.stderr)
+    if result.returncode == 0:
+        return 0
+    if result.returncode == 3:
+        print(
+            "⚠ Could not reach OpenRouter catalog; using built-in defaults.",
+            file=sys.stderr,
+        )
+        atomic_write_text(
+            candidate_path,
+            json.dumps(_fallback_candidates()) + "\n",
+        )
+        return 0
+    if not verbose and result.stderr:
+        sys.stderr.write(result.stderr)
+    return result.returncode
+
+
+def _guard_command(
+    toolkit_dir: Path,
+    project_root: Path,
+    *,
+    install_commands: bool,
+    dry_run: bool,
+) -> list[str]:
+    command = [
+        sys.executable,
+        str(toolkit_dir / "guard-project.py"),
+        "--project-root",
+        str(project_root),
+        "--config",
+        str(project_root / "opencode.jsonc"),
+    ]
+    if install_commands:
+        command.append("--install-commands")
+    if dry_run:
+        command.append("--dry-run")
+    return command
+
+
+def _guard_plan(
+    toolkit_dir: Path,
+    project_root: Path,
+    *,
+    install_commands: bool,
+    verbose: bool,
+) -> tuple[int, list[str]]:
+    command = _guard_command(
+        toolkit_dir,
+        project_root,
+        install_commands=install_commands,
+        dry_run=True,
+    )
+    result = subprocess.run(command, text=True, capture_output=True, check=False)
+    if result.returncode != 0:
+        if result.stdout:
+            sys.stderr.write(result.stdout)
+        if result.stderr:
+            sys.stderr.write(result.stderr)
+        return result.returncode, []
+    lines = result.stdout.splitlines()
+    if verbose:
+        lines += result.stderr.splitlines()
+    return 0, ["   " + line for line in lines]
+
+
+def _guard_apply(
+    toolkit_dir: Path,
+    project_root: Path,
+    *,
+    install_commands: bool,
+    verbose: bool,
+) -> int:
+    command = _guard_command(
+        toolkit_dir,
+        project_root,
+        install_commands=install_commands,
+        dry_run=False,
+    )
+    if verbose:
+        result = subprocess.run(command, text=True, check=False)
+    else:
+        result = subprocess.run(
+            command,
+            text=True,
+            stdout=subprocess.DEVNULL,
+            check=False,
+        )
+    return result.returncode
+
+
+def _global_commands_plan(
+    toolkit_dir: Path,
+    *,
+    verbose: bool,
+) -> tuple[int, list[str]]:
+    try:
+        report = commands.install_commands(
+            commands.global_commands_dir(),
+            dry_run=True,
+            template_dir=toolkit_dir,
+        )
+    except (FileNotFoundError, commands.CommandInstallError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1, []
+    commands.warn_report(report, on_conflict="backup")
+    lines = [
+        f"[dry-run] Target directory: {report.target_dir}",
+        *(
+            f"[dry-run] Backup: {target} -> {backup}"
+            for target, backup in report.backed_up
+        ),
+        *(
+            f"[dry-run] Install: {toolkit_dir / target.name} -> {target} (644)"
+            for target in report.installed
+        ),
+        *(f"[dry-run] Skip customized: {target}" for target in report.skipped),
+    ]
+    return 0, ["   " + line for line in lines]
+
+
+def _global_commands_apply(toolkit_dir: Path, *, verbose: bool) -> int:
+    try:
+        report = commands.install_commands(
+            commands.global_commands_dir(),
+            dry_run=False,
+            template_dir=toolkit_dir,
+        )
+    except (FileNotFoundError, commands.CommandInstallError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    commands.warn_report(report, on_conflict="backup")
+    if verbose:
+        for target, backup in report.backed_up:
+            print(f"Backed up: {target} -> {backup}")
+        for target in report.installed:
+            print(f"Installed: {target}")
+        for target in report.skipped:
+            print(f"Preserved customized: {target}")
+    return 0
+
+
+def _commands_summary() -> str:
+    names = [f"/{spec.name}" for spec in catalogs.COMMAND_CATALOG]
+    return " ".join(names)
+
+
+def _read_candidate_models(candidate_file: Path) -> dict:
+    try:
+        payload = json.loads(candidate_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def run(options: Options) -> int:
+    toolkit_dir = Path(
+        options.toolkit_dir
+        or os.environ.get("TOOLKIT_DIR")
+        or catalogs.TOOLKIT_DIR
+    ).expanduser().resolve()
+    project_root = _resolve_project_root(options)
+    if not project_root.is_dir():
+        print(f"Error: project root not found: {project_root}", file=sys.stderr)
+        return 1
+
+    for required in ("recommend-models.py", "guard-project.py"):
+        path = toolkit_dir / required
+        if not path.is_file():
+            print(f"Error: Missing required file: {path}", file=sys.stderr)
+            return 1
+    try:
+        commands.validate_templates(template_dir=toolkit_dir)
+    except FileNotFoundError as exc:
+        print(f"Error: missing template file: {exc}", file=sys.stderr)
+        return 1
+
+    with tempfile.TemporaryDirectory(prefix="vibe-setup-") as tmp:
+        candidate_path = Path(tmp) / "candidate_models.json"
+        code = resolve_models(
+            toolkit_dir,
+            candidate_path,
+            recent=options.recent,
+            no_zdr_ok=options.no_zdr_ok,
+            verbose=options.verbose,
+        )
+        if code != 0:
+            return code
+
+        model_scope = "global" if options.global_models else "local"
+        try:
+            model_plan = prepare_model_setup(
+                model_scope,
+                project_root,
+                candidate_path,
+                profile_defaults=True,
+            )
+        except ModelSetupError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
+        print()
+        print("PLAN:")
+        print(SEPARATOR)
+        print()
+        print("1. Model choices:")
+        for line in model_plan.dry_run_lines():
+            print(f"   {line}")
+
+        print()
+        print("2. Project guardrails (guard-project.py):")
+        code, lines = _guard_plan(
+            toolkit_dir,
+            project_root,
+            install_commands=not options.global_commands,
+            verbose=options.verbose,
+        )
+        if code != 0:
+            return code
+        for line in lines:
+            print(line)
+
+        if options.global_commands:
+            print()
+            print("3. Global slash commands:")
+            code, lines = _global_commands_plan(
+                toolkit_dir, verbose=options.verbose
+            )
+            if code != 0:
+                return code
+            for line in lines:
+                print(line)
+
+        print()
+        print(SEPARATOR)
+
+        if options.dry_run:
+            return 0
+
+        if not options.yes_apply:
+            print()
+            sys.stdout.write("Apply these changes? [Y/n] ")
+            sys.stdout.flush()
+            reply = sys.stdin.read(1)
+            print()
+            if reply in ("N", "n"):
+                return 2
+
+        print()
+        print("Applying changes...")
+
+        candidate_file = project_root / "candidate_models.json"
+        atomic_write_text(candidate_file, candidate_path.read_text(encoding="utf-8"))
+        try:
+            model_lines = model_plan.apply()
+        except (OSError, FileNotFoundError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        if options.verbose:
+            for line in model_lines:
+                print(line)
+
+        code = _guard_apply(
+            toolkit_dir,
+            project_root,
+            install_commands=not options.global_commands,
+            verbose=options.verbose,
+        )
+        if code != 0:
+            return code
+
+        if options.global_commands:
+            code = _global_commands_apply(
+                toolkit_dir, verbose=options.verbose
+            )
+            if code != 0:
+                return code
+
+        if shutil.which("opencode"):
+            try:
+                config_text = (project_root / "opencode.jsonc").read_text(
+                    encoding="utf-8"
+                )
+            except OSError as exc:
+                print(f"Error: config validation failed: {exc}", file=sys.stderr)
+                return 4
+            ok, _ = validate_config_text(config_text)
+            if not ok:
+                print("Error: config validation failed.", file=sys.stderr)
+                return 4
+            validation_status = "OK"
+        else:
+            validation_status = "skipped (opencode CLI not found)"
+
+        payload = _read_candidate_models(candidate_file)
+        complex_model = payload.get("complex", "unknown")
+        routine_model = payload.get("routine", "unknown")
+        explore_model = payload.get("explore", "unknown")
+        models_scope = "global" if options.global_models else "local"
+        commands_scope = "global" if options.global_commands else "local"
+        print()
+        print(f"✓ Vibe setup complete: {project_root.name}")
+        print(
+            f"  Models ({models_scope}): complex={complex_model} · "
+            f"routine={routine_model} · explore={explore_model}"
+        )
+        print("  Guardrails: .scratch/ · opencode.jsonc · docs/agent-policy.md")
+        print(f"  Commands ({commands_scope}): {_commands_summary()}")
+        print(f"  Config validated: {validation_status}")
+        print()
+        print("Next:")
+        print(f"  cd {project_root} && opencode      # press Tab to choose complex or routine")
+        print(
+            f"  Guide: {toolkit_dir}/opencode_toolkit_getting_started_guide.md §4"
+        )
+        print()
+        return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        options = parse_args(list(sys.argv[1:] if argv is None else argv))
+    except SystemExit as exc:
+        return int(exc.code or 0)
+    if options is None:
+        return 0
+    return run(options)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

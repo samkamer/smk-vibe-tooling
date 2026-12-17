@@ -4,11 +4,22 @@ from __future__ import annotations
 
 import argparse
 import copy
+import difflib
 import json
+import stat
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
-from .config_io import parse_jsonc
+from .config_io import (
+    config_home,
+    deep_merge,
+    detect_permission_format,
+    merge_config,
+    parse_jsonc,
+    validate_config_text,
+)
+from .fsutil import atomic_write_text, backup_file, next_backup_path, timestamp_now
 
 DEFAULT_COMPLEX_MODEL = "openrouter/anthropic/claude-sonnet-4.6"
 DEFAULT_ROUTINE_MODEL = "openrouter/deepseek/deepseek-v4.1-flash-1017"
@@ -139,6 +150,173 @@ def apply_models_file(cfg: dict, models: dict) -> dict:
         agents["review"] = agent
     out[agents_key] = agents
     return out
+
+
+class ModelSetupError(Exception):
+    """Raised when a model config update cannot be planned safely."""
+
+
+@dataclass
+class ModelSetupPlan:
+    target: Path
+    config_dir: Path
+    backup_dir: Path
+    mode_desc: str
+    candidate_text: str
+    existing_target_text: str | None
+    backups: list[tuple[Path, Path]]
+    timestamp: str
+
+    def dry_run_lines(self) -> list[str]:
+        lines = [
+            f"[dry-run] Mode: {self.mode_desc}",
+            f"[dry-run] Target file: {self.target}",
+        ]
+        for existing, backup in self.backups:
+            lines.append(f"[dry-run] Backup: {existing} -> {backup} (600)")
+        if self.existing_target_text is not None:
+            lines.extend(
+                difflib.unified_diff(
+                    self.existing_target_text.splitlines(),
+                    self.candidate_text.splitlines(),
+                    fromfile=str(self.target),
+                    tofile=str(self.target),
+                    lineterm="",
+                )
+            )
+        else:
+            lines.extend(self.candidate_text.splitlines())
+        return lines
+
+    def apply(self) -> list[str]:
+        lines: list[str] = []
+        if not self.config_dir.exists():
+            self.config_dir.mkdir(parents=True, exist_ok=True)
+            self.config_dir.chmod(0o755)
+        for existing, backup in self.backups:
+            if not self.backup_dir.exists():
+                self.backup_dir.mkdir(parents=True, exist_ok=True)
+                self.backup_dir.chmod(0o700)
+            backup_file(
+                existing,
+                timestamp=self.timestamp,
+                backup_dir=self.backup_dir,
+                mode=0o600,
+            )
+            lines.append(f"Backed up: {existing} -> {backup} (600)")
+        mode = (
+            stat.S_IMODE(self.target.stat().st_mode)
+            if self.target.is_file()
+            else 0o644
+        )
+        atomic_write_text(self.target, self.candidate_text, mode=mode)
+        lines.append(f"Installed ({self.mode_desc}): {self.target}")
+        return lines
+
+
+def prepare_model_setup(
+    scope: str,
+    project_root: Path,
+    models_file: Path | None,
+    *,
+    profile_defaults: bool = False,
+    overwrite: bool = False,
+    strict: bool = False,
+    timestamp: str | None = None,
+) -> ModelSetupPlan:
+    """Build a model-config install plan without modifying files."""
+    if scope not in ("local", "global"):
+        raise ModelSetupError(f"unknown model scope: {scope}")
+    if scope == "local":
+        config_dir = project_root
+        backup_dir = project_root / ".scratch" / "cache" / "model-choices-backups"
+    else:
+        config_dir = config_home() / "opencode"
+        backup_dir = config_dir / "backups"
+    target = config_dir / "opencode.jsonc"
+    permission_format = detect_permission_format()
+    template = render_template(permission_format, profile_defaults=profile_defaults)
+    if models_file is not None:
+        try:
+            models = parse_jsonc(Path(models_file).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ModelSetupError(f"reading --models-file: {exc}") from exc
+        if not isinstance(models, dict):
+            raise ModelSetupError("reading --models-file: root must be a JSON object")
+        try:
+            template = apply_models_file(template, models)
+        except ValueError as exc:
+            raise ModelSetupError(str(exc)) from exc
+
+    existing_source: Path | None = None
+    if target.is_file():
+        existing_source = target
+    elif (config_dir / "opencode.json").is_file():
+        existing_source = config_dir / "opencode.json"
+
+    existing_cfg: dict | None = None
+    if existing_source is not None:
+        try:
+            existing_cfg = parse_jsonc(existing_source.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ModelSetupError(f"parsing existing config {existing_source}: {exc}") from exc
+        if not isinstance(existing_cfg, dict):
+            raise ModelSetupError(
+                f"existing config {existing_source} root must be a JSON object"
+            )
+
+    if existing_cfg is not None and not overwrite:
+        candidate, conflicts, overrides = merge_config(existing_cfg, template)
+        if conflicts:
+            raise ModelSetupError(
+                "cannot merge incompatible values at: " + ", ".join(conflicts)
+            )
+        if strict and overrides:
+            raise ModelSetupError(
+                "template differs from existing values at: " + ", ".join(overrides)
+            )
+        mode_desc = f"merge from {existing_source}"
+    elif existing_cfg is not None:
+        candidate = deep_merge(existing_cfg, template)
+        mode_desc = "overwrite"
+    else:
+        candidate = template
+        mode_desc = "create"
+
+    candidate_text = json.dumps(candidate, indent=2) + "\n"
+    ok, detail = validate_config_text(candidate_text)
+    if not ok:
+        raise ModelSetupError(
+            "candidate OpenCode configuration failed schema validation; "
+            f"no files were modified.\n{detail}"
+        )
+
+    ts = timestamp or timestamp_now()
+    backup_targets: list[Path] = []
+    for candidate_file in (
+        target,
+        config_dir / "opencode.jsonc",
+        config_dir / "opencode.json",
+    ):
+        if candidate_file.is_file() and candidate_file not in backup_targets:
+            backup_targets.append(candidate_file)
+    backups = [
+        (file, next_backup_path(file, timestamp=ts, backup_dir=backup_dir))
+        for file in backup_targets
+    ]
+    existing_target_text = (
+        target.read_text(encoding="utf-8") if target.is_file() else None
+    )
+    return ModelSetupPlan(
+        target=target,
+        config_dir=config_dir,
+        backup_dir=backup_dir,
+        mode_desc=mode_desc,
+        candidate_text=candidate_text,
+        existing_target_text=existing_target_text,
+        backups=backups,
+        timestamp=ts,
+    )
 
 
 def _cmd_render(args: argparse.Namespace) -> int:
