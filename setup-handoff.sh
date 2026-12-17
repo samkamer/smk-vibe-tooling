@@ -58,15 +58,17 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
+PROJECT_ROOT="$(pwd)"
+export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
+
 if [ "$ADD_EXCLUDE" -eq 1 ]; then
+  python3 -m vibe_toolkit.commands --local --project-root "$PROJECT_ROOT" --check-templates
   if ! EXCLUDE_FILE="$(git rev-parse --git-path info/exclude 2>/dev/null)"; then
     echo "Error: --exclude requested, but current directory is not a Git repository." >&2
     exit 1
   fi
 fi
 
-PROJECT_ROOT="$(pwd)"
-export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
 python3 -m vibe_toolkit.commands --local --project-root "$PROJECT_ROOT" ${FORWARD[@]+"${FORWARD[@]}"}
 
 if [ "$DRY_RUN" -eq 1 ]; then

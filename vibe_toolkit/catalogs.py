@@ -51,22 +51,23 @@ COMMAND_CATALOG: tuple[CommandSpec, ...] = (
 
 COMMAND_FILES: tuple[str, ...] = tuple(spec.filename for spec in COMMAND_CATALOG)
 
-# Documented OpenCode built-in slash commands used for collision checks when the
-# runtime cannot enumerate its own command set.
-DOCUMENTED_OPENCODE_BUILTIN_COMMANDS: dict[str, str] = {
-    "help": "Show help",
-    "init": "Create or update project agent instructions",
-    "models": "List or switch models",
-    "undo": "Undo the last message",
-    "redo": "Redo the last undone message",
-    "share": "Share the current session",
-    "new": "Start a new session",
-    "sessions": "List sessions",
-    "compact": "Compact the session context",
-    "details": "Toggle tool details",
-    "editor": "Open the external editor",
-    "exit": "Exit OpenCode",
-    "theme": "Change the UI theme",
-    "thinking": "Toggle thinking blocks",
-    "connect": "Connect a provider or account",
-}
+# Documented OpenCode built-in slash command names used for collision checks when
+# the runtime cannot enumerate its own command set. Names only: descriptions are
+# version-dependent and are not asserted by the toolkit.
+DOCUMENTED_OPENCODE_BUILTIN_COMMANDS: tuple[str, ...] = (
+    "help",
+    "init",
+    "models",
+    "undo",
+    "redo",
+    "share",
+    "new",
+    "sessions",
+    "compact",
+    "details",
+    "editor",
+    "exit",
+    "theme",
+    "thinking",
+    "connect",
+)
