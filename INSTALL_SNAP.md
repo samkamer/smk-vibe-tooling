@@ -5,6 +5,8 @@ not available, use the [tar.gz install guide](INSTALL_TARBALL.md) instead.
 
 For the full workflow guide after installation, see
 [`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md).
+Toolkit 2.x supports OpenCode v1.19.6+ and OpenCode v2; see
+[`docs/compatibility.md`](docs/compatibility.md) for the compatibility matrix.
 
 ## Requirements
 
@@ -88,6 +90,7 @@ from:
 ls /snap/vibe-toolkit/current/share/doc/
 
 cat /snap/vibe-toolkit/current/share/doc/opencode_toolkit_getting_started_guide.md
+cat /snap/vibe-toolkit/current/share/doc/compatibility.md
 cat /snap/vibe-toolkit/current/share/doc/guard-project.md
 ```
 
@@ -95,7 +98,7 @@ cat /snap/vibe-toolkit/current/share/doc/guard-project.md
 
 - **Local setup (default):** writes to `.opencode/` in the current project.
 - **Global setup:** `--global-models --global-commands` writes to
-  `~/.config/opencode/` and `~/.local/bin/`.
+  `~/.config/opencode/`.
 
 ```bash
 vibe-toolkit.setup-vibe --global-models --global-commands

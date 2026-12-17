@@ -24,8 +24,8 @@ For deeper prerequisites and environment details, see the
 Download the archive and checksum from the GitHub releases page:
 
 ```bash
-# Replace <version> with the release you want, e.g. 1.1.0
-VERSION=1.1.0
+# Replace <version> with the release you want, e.g. 1.3.0
+VERSION=1.3.0
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
@@ -57,13 +57,15 @@ Resulting layout:
 ├── docs/
 │   ├── INSTALL_TARBALL.md
 │   ├── opencode_toolkit_getting_started_guide.md
+│   ├── compatibility.md
+│   ├── engineering-practices.md
 │   ├── guard-project.md
-│   └── handoff.md resume.md handoff-auto.md resume-auto.md   (reference copies)
+│   └── handoff.md resume.md handoff-auto.md resume-auto.md adopt-best-practices.md   (reference copies)
 └── tools/
     ├── setup-vibe.sh
     ├── recommend-models.py
     ├── ... (all toolkit commands)
-    ├── handoff.md resume.md handoff-auto.md resume-auto.md   (working templates)
+    ├── handoff.md resume.md handoff-auto.md resume-auto.md guard-project.md adopt-best-practices.md   (working templates)
     └── candidate_models.example.json
 ```
 
@@ -122,7 +124,7 @@ Re-download and re-extract over the same directory; the PATH entry does not
 change:
 
 ```bash
-VERSION=1.1.0
+VERSION=1.3.0
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz.sha256"
@@ -159,7 +161,9 @@ removed from each project separately.
 
 **OpenCode config validation skipped**
 - If the OpenCode CLI is not installed, validation is skipped gracefully. Install
-  OpenCode if you want `opencode debug config --pure` checks during setup.
+  OpenCode if you want the toolkit to validate its candidate configuration
+  during setup (it uses `debug config --pure` on OpenCode v1 and `--standalone`
+  on OpenCode v2).
 
 **Other issues**
 - Run any command with `--help` for usage.

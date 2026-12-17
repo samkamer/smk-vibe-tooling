@@ -1,5 +1,7 @@
 {
   "complex": "anthropic/claude-sonnet-4.6",
   "routine": "deepseek/deepseek-v4.1-flash-1017",
-  "explore": "google/gemini-3-flash-preview"
+  "explore": "google/gemini-3-flash-preview",
+  "plan": "deepseek/deepseek-v4.1-flash-1017",
+  "review": "z-ai/glm-5.3:free"
 }

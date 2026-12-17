@@ -15,6 +15,10 @@ ice; use tar.gz unless you already have a working snap install. After
 installing, read the full workflow guide:
 [`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md).
 
+**OpenCode v1 vs v2:** toolkit 2.x supports OpenCode v1.19.6+ and OpenCode v2;
+toolkit 1.x supports OpenCode v1 only and refuses real writes on OpenCode v2.
+See [`docs/compatibility.md`](docs/compatibility.md) for the full matrix.
+
 ### Snap (quick)
 
 ```bash
@@ -26,7 +30,7 @@ vibe-toolkit.setup-vibe
 ### tar.gz (quick)
 
 ```bash
-VERSION=1.1.0
+VERSION=1.3.0
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
 mkdir -p ~/.local/opt/vibe-toolkit
@@ -55,6 +59,10 @@ zdrcompliant-model-search # Search ZDR-compliant models
 `setup-global-model-choices` is deprecated: it still works, but prefer
 `setup-model-choices` (pass `--global` for the old global-config behavior).
 
+Setup and guard entry points also accept `--version` to print the toolkit and
+installed OpenCode versions (`python3 toolkit_version.py` prints the same data;
+`--json` is available for scripts).
+
 ## Scenarios
 
 ### New Project (Greenfield)
@@ -81,7 +89,7 @@ setup-vibe --dry-run
 
 - **Local setup (default):** writes to `.opencode/` in the current project.
 - **Global setup:** `--global-models --global-commands` writes to
-  `~/.config/opencode/` and `~/.local/bin/`.
+  `~/.config/opencode/`.
 
 ```bash
 setup-vibe --global-models --global-commands
@@ -91,9 +99,11 @@ setup-vibe --global-models --global-commands
 
 - **Automatic Model Selection** — analyzes recent OpenCode sessions and recommends
   frontier/cheap model tiers with cost estimates.
-- **Project Guardrails** — creates `.scratch/`, configures `.opencode/` command
-  templates, and merges a safe permission policy.
-- **Slash Commands** — `handoff`, `resume`, and `guard-project` templates.
+- **Project Guardrails** — creates `.scratch/`, merges a hardened permission
+  policy, writes `docs/agent-policy.md` and `docs/engineering-practices.md`,
+  and installs `.opencode/` command templates with `--install-commands`.
+- **Slash Commands** — `handoff`, `handoff-auto`, `resume`, `resume-auto`,
+  `guard-project`, and `adopt-best-practices` templates.
 - **Cost Analysis** — compare model costs across sessions, track active compute
   time, and find ZDR-compliant models.
 - **Offline-friendly** — catalog caching with graceful fallback when the network
@@ -115,6 +125,7 @@ setup-vibe --global-models --global-commands
 - [`INSTALL_SNAP.md`](INSTALL_SNAP.md) — snap installation
 - [`INSTALL_TARBALL.md`](INSTALL_TARBALL.md) — tar.gz installation
 - [`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md) — full workflow guide (all users)
+- [`docs/compatibility.md`](docs/compatibility.md) — toolkit/OpenCode compatibility matrix
 - [`guard-project.md`](guard-project.md) — project guardrails reference
 - [`SPEC.md`](SPEC.md) — technical specification (repo only)
 

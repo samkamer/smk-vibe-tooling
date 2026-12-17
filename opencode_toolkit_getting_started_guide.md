@@ -23,7 +23,7 @@ python3 /path/to/toolkit/guard-project.py --dry-run
 python3 /path/to/toolkit/guard-project.py
 ```
 
-This creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy, and writes `docs/agent-policy.md`. Add `--install-commands` to also install/update the `handoff`/`resume`/`guard-project` command templates.
+This creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy, and writes `docs/agent-policy.md` plus `docs/engineering-practices.md`. Add `--install-commands` to also install/update the command templates (`handoff`, `handoff-auto`, `resume`, `resume-auto`, `guard-project`, `adopt-best-practices`).
 
 External-directory access defaults to **ask**: the agent must state the absolute path, read/write intent, reason, scope, and rejected local alternative first. Secrets (`~/.ssh`, `~/.aws`, `~/.gnupg`) stay denied.
 
@@ -40,8 +40,8 @@ chmod +x setup-model-choices.sh setup-global-model-choices.sh global-handoff-set
 > **Deprecated:** `setup-global-model-choices.sh` still works (a deprecation
 > warning is printed) but is superseded by `setup-model-choices.sh`, which is
 > **project-local by default**; pass `--global` for the old global behavior.
-> Examples below that use the old name remain valid during the deprecation
-> window.
+> Examples below use the recommended `setup-model-choices.sh`; the old name
+> remains valid during the deprecation window.
 
 Recommended first: let `recommend-models.py` analyze your recent sessions. With no session IDs it uses the **20 most recent root sessions** (use `--recent N` for a different count, or `--recent 0` for all):
 
@@ -64,14 +64,15 @@ Validate the saved choices against the live catalog:
 
 If OpenCode has no sessions yet, run a few commands first; otherwise skip this step to use the built-in defaults. Model pricing requires network access (or a cache; see §5).
 
-Preview the profile change, then install it:
+Preview the profile change, then install it (project-local by default; add
+`--global` to target `~/.config/opencode/opencode.jsonc`):
 
 ```bash
-./setup-global-model-choices.sh --models-file candidate_models.json --dry-run
-./setup-global-model-choices.sh --models-file candidate_models.json
+./setup-model-choices.sh --models-file candidate_models.json --dry-run
+./setup-model-choices.sh --models-file candidate_models.json
 ```
 
-Omit `--models-file` to install the built-in default profile. The default mode deep-merges settings. Use `--strict` to abort when template values differ from existing values. `--overwrite` replaces the configuration and should only be used deliberately.
+Omit `--models-file` to install the built-in default profile. The default mode deep-merges model-owned keys (it does not touch permissions, compaction, or the `build` agent). Use `--strict` to abort when template values differ from existing values, `--with-profile-defaults` to also add compaction defaults and disable the `build` agent, or `--overwrite` to overwrite model-owned keys while preserving other configuration keys.
 
 ### 2. Install Slash Commands (Choose One Scope)
 
@@ -117,12 +118,14 @@ Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/
 | `setup-model-choices.sh` | Installer | **Recommended** wrapper that installs model choices into the **project-local** `opencode.jsonc` by default (pass `--global` for `~/.config/opencode/opencode.jsonc`). Model-only by default (`model`, `small_model`, `complex`/`routine`/`explore` profiles); does not modify permissions, compaction, or the `build` agent. `--with-profile-defaults` adds compaction and disables `build`. Forwards `--models-file`, `--dry-run`, `--overwrite`, `--strict`, and `--project-root`; rejects `--config` (use the deprecated script for a custom path). |
 | `setup-global-model-choices.sh` | Installer (deprecated) | Legacy installer. Safely deep-merges (or overwrites model-owned keys with `--overwrite`, preserving other keys) the `complex` / `routine` Tab profiles and cheap `@explore` sub-agent pinning into `~/.config/opencode/opencode.jsonc` with schema pre-validation and backups. Supports `--local`/`--global`/`--project-root`, `--with-profile-defaults`, and `--config <path>`. Prints a deprecation warning; use `setup-model-choices.sh` instead. |
 | `show-model-setup.py` | Viewer | Read-only report of configured models: global, project-local, and merged effective config, plus optional TUI state. Flags: `--global`, `--local`, `--effective`, `--state` (additive), `--json`, and `--project-root`. Honors `XDG_CONFIG_HOME`/`XDG_STATE_HOME`/`SNAP_REAL_HOME`. |
-| `global-handoff-setup.sh` | Installer | Installs `handoff.md`, `resume.md`, `handoff-auto.md`, `resume-auto.md`, `guard-project.md`, and `adopt-best-practices.md` into `~/.config/opencode/commands/` with `644` permissions and timestamped backups. |
+| `global-handoff-setup.sh` | Installer | Installs the command catalog into `~/.config/opencode/commands/` with `644` permissions, timestamped backups of changed files, and collision handling for customized files (`--skip-customized`, `--on-conflict backup|skip|ask`, `--version`). |
+| `setup-handoff.sh` | Installer | Installs the same command catalog into `./.opencode/commands/` (local scope) with the same collision handling/options; `--exclude` adds `.opencode/` and `.handoff.md` to `.git/info/exclude`. |
 | `handoff.md` & `resume.md` | Slash Commands | Standard checkpoint pair (< 350 words) with an explicit `Active File Map` (`path:start-end`) so fresh sessions read target files directly without `@explore` scans. |
 | `handoff-auto.md` & `resume-auto.md` | Slash Commands | Variants that add a `## Routing Hint` (`ROUTINE` vs. `COMPLEX`) for sessions using `openrouter/auto` or `openrouter/auto-code`. |
 | `opencode_config.py` | Shared Library | Centralized configuration utilities: JSONC parsing (`strip_jsonc`), recursive merging (`deep_merge`), timestamped backups (`backup_file`), config validation (`validate_config_with_opencode_cli`), and candidate schema validation (`validate_candidates`). Also exports `CANDIDATE_MODELS` (14 curated models) and `MODEL_TIERS` (frontier/cheap partitions). Used by installers and `recommend-models.py`. |
 | `opencode_sessions.py` | Shared Library | Read-only SQLite helper module used by the three analytics scripts to expand child sessions and compute assistant-message intervals. |
-| `guard-project.py` | Setup | Re-runnable project guard: creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy (V1 `permission` now, V2 `permissions` when supported), and writes `docs/agent-policy.md` plus `docs/engineering-practices.md`; `--install-commands` additionally installs command templates. |
+| `guard-project.py` | Setup | Re-runnable project guard: creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy (V1 `permission` or V2 `permissions`, auto-detected), and writes `docs/agent-policy.md` plus `docs/engineering-practices.md`; `--install-commands` additionally installs command templates through the same catalog installer (backs up changed files, reports collisions, and exits non-zero if a template is missing). |
+| `toolkit_version.py` | Utility | Prints the toolkit and detected OpenCode versions (`--json`, `--major`); setup and guard entry points also accept `--version`. |
 | `guard-project.md` | Slash Command | Asks the agent to run `guard-project.py` (preview first) to initialize or refresh guardrails in the current project. |
 | `adopt-best-practices.md` | Slash Command | Asks the agent to recommend project-specific SWE best practices + human-in-the-loop gates (grounded in `docs/agent-policy.md`) and, after human approval, file the drafted GitHub issues. Advisory only; never edits code/CI or merges/tags. |
 | `recommend-models.py` | Telemetry & Audit | Audits configured slugs against OpenRouter's live catalog and simulates costs across candidate models using recorded token buckets. Five optimization modes: `--optimize-for cheapest` (Regime 1 for all roles, cost minimization), `--optimize-for balanced` (Regime 2 median for complex/routine, Regime 1 for explore, **recommended default**), `--optimize-for optimal` (Regime 3 for complex, Regime 2 for routine, Regime 1 for explore), `--optimize-for open-weighted` (prioritize open-source with fallback cascade), `--optimize-for maxxed` (Regime 3 for all roles, maximum capability). Features: `--engine-select` (regime-based auto-selection), `--rank-select` (role-aware rank defaults), `--catalog-only` (price-only ranking), `--top N` (limit summary output), and automatic fallback from session metrics to catalog to hardcoded defaults. Exit code 3 signals catalog unavailability for graceful degradation. ZDR filtering is on by default; pass `--no-zdr-ok` to include non-ZDR models. Selection is saved by a selection mode: use `--complex-model <rank> --routine-model <rank>` (optionally `--explore-model <rank>`) or `--rank-select`, with `--output PATH` (default `candidate_models.json`) to write the sidecar, then `--check-file candidate_models.json` to re-validate it. `--catalog-cache <path>` caches the catalog and `--offline` reuses it. Simulations are estimates, not actual charges. |
@@ -135,9 +138,9 @@ Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/
 
 ### Step 1: Model Profile Details
 
-The Quickstart installer configures `complex` (`openrouter/anthropic/claude-sonnet-4.6`, amber badge) and `routine` (`openrouter/deepseek/deepseek-v4.1-flash-1017`, green badge) as `primary` Tab-switchable agents. It also pins `small_model` and `@explore` to `deepseek/deepseek-v4.1-flash-1017`, disables `build` for a clean Tab cycle, denies `@general` sub-agent delegation, and sets a compaction policy (`auto: true`, keep 15 000 tokens, 20 % buffer).
+The Quickstart installer (`setup-vibe.sh`) configures `complex` (`openrouter/anthropic/claude-sonnet-4.6`, amber badge) and `routine` (`openrouter/deepseek/deepseek-v4.1-flash-1017`, green badge) as `primary` Tab-switchable agents, and pins `small_model` and `@explore` to `deepseek/deepseek-v4.1-flash-1017`. It requests `--with-profile-defaults` from `setup-model-choices.sh` to also disable `build` for a clean Tab cycle and set a compaction policy (`auto: true`, keep 15 000 tokens, 20 % buffer). Permission guardrails, including `@general` denial and `@explore` restrictions, are owned by `guard-project.py`.
 
-By default, the installer deep-merges into an existing `opencode.jsonc`, or reads an existing `opencode.json` when `opencode.jsonc` is absent. `--strict` aborts when the template would override different existing values. `--overwrite` replaces the target completely. Existing configuration files are backed up before installation; see Backup and Recovery below.
+By default, `setup-model-choices.sh` changes only model-owned keys and deep-merges into an existing `opencode.jsonc`, or reads an existing `opencode.json` when `opencode.jsonc` is absent. `--strict` aborts when the template would override different existing values. `--overwrite` overwrites model-owned keys while preserving other configuration keys. Existing configuration files are backed up before installation; see Backup and Recovery below.
 
 ### Step 2: Command Scope and Local Git Excludes
 
@@ -264,8 +267,8 @@ Choose the workflow that matches your starting context, then follow the tool seq
    # Only if OpenCode has prior sessions to analyze:
    /path/to/toolkit/recommend-models.py
    /path/to/toolkit/recommend-models.py --complex-model <rank> --routine-model <rank> --output candidate_models.json
-   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json --dry-run
-   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
+   /path/to/toolkit/setup-model-choices.sh --models-file candidate_models.json --dry-run
+   /path/to/toolkit/setup-model-choices.sh --models-file candidate_models.json
    ```
 
 4. **Begin work:**
@@ -302,8 +305,8 @@ Choose the workflow that matches your starting context, then follow the tool seq
        --complex-model 2 --routine-model 1 --explore-model 3 \
        --output candidate_models.json
    /path/to/toolkit/recommend-models.py --check-file candidate_models.json
-   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json --dry-run
-   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
+   /path/to/toolkit/setup-model-choices.sh --global --models-file candidate_models.json --dry-run
+   /path/to/toolkit/setup-model-choices.sh --global --models-file candidate_models.json
    ```
 
 3. **Install global commands** (makes all repos):
@@ -352,8 +355,8 @@ Choose the workflow that matches your starting context, then follow the tool seq
    /path/to/toolkit/recommend-models.py --recent 10 --no-zdr-ok
    /path/to/toolkit/recommend-models.py --recent 10 \
        --complex-model <rank> --routine-model <rank> --output candidate_models.json
-   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json --dry-run
-   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
+   /path/to/toolkit/setup-model-choices.sh --global --models-file candidate_models.json --dry-run
+   /path/to/toolkit/setup-model-choices.sh --global --models-file candidate_models.json
    ```
 
 4. **Resume work:**
@@ -386,8 +389,8 @@ Choose the workflow that matches your starting context, then follow the tool seq
        --complex-model 1 --routine-model 2 --explore-model 3 \
        --output candidate_models.json
    /path/to/toolkit/recommend-models.py --check-file candidate_models.json
-   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json --dry-run
-   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
+   /path/to/toolkit/setup-model-choices.sh --global --models-file candidate_models.json --dry-run
+   /path/to/toolkit/setup-model-choices.sh --global --models-file candidate_models.json
    ```
    
    These settings apply globally; all OpenCode sessions will use the selected models.
@@ -465,7 +468,7 @@ Choose the workflow that matches your starting context, then follow the tool seq
    python3 -m py_compile ./*.py
    
    # Optionally, inject a local or cached catalog into the config:
-   /path/to/toolkit/setup-global-model-choices.sh --models-file candidate_models.json
+   /path/to/toolkit/setup-model-choices.sh --models-file candidate_models.json
    ```
 
 6. **In restricted or batch environments:**
@@ -548,7 +551,7 @@ Run these commands from your toolkit directory to inspect session costs and keep
       --output candidate_models.json
   ```
 
-   The saved file contains `{"complex": "<model-id>", "routine": "<model-id>"}` plus an optional `"explore": "<model-id>"`. `explore` drives `small_model` and `agent.explore.model`; if omitted, both fall back to `routine`. See `candidate_models.example.json` for the expected shape. Omit the session IDs to automatically use the most recent root sessions (`--recent N`, default 20; `--recent 0` for all). Verify it looks correct before proceeding to the installer.
+   The saved file contains `{"complex": "<model-id>", "routine": "<model-id>"}` plus optional `"explore"`, `"plan"`, and `"review"` entries. `explore` drives `small_model` and the explore profile; if omitted, both fall back to `routine`. When present, `plan` sets the `plan` agent model, and `review` sets the `review` agent model (mode `primary`, with a default review description) — useful for pinning cheaper or faster models for planning and review. See `candidate_models.example.json` for the expected shape. Omit the session IDs to automatically use the most recent root sessions (`--recent N`, default 20; `--recent 0` for all). Verify it looks correct before proceeding to the installer.
 
 - **Choose an optimization mode (cost regimes) for model selection:**
 
@@ -598,14 +601,15 @@ Run these commands from your toolkit directory to inspect session costs and keep
 
   `--check-file` exits non-zero if any saved slug is no longer in the live catalog (or, by default, lacks a ZDR endpoint), so it can gate CI or a pre-install step. It requires network access and is not part of the offline test suite.
 
-- **Apply saved model choices to the global config:**
+- **Apply saved model choices to the project or global config:**
 
   ```bash
-  ./setup-global-model-choices.sh --models-file candidate_models.json --dry-run
-  ./setup-global-model-choices.sh --models-file candidate_models.json
+  ./setup-model-choices.sh --models-file candidate_models.json --dry-run
+  ./setup-model-choices.sh --models-file candidate_models.json
+  # add --global to target ~/.config/opencode/opencode.jsonc
   ```
 
-  `--models-file` substitutes the saved slugs into the installer template for `model`, `small_model`, `agent.complex.model`, `agent.routine.model`, and `agent.explore.model` before merging into `~/.config/opencode/opencode.jsonc`. When the file has an `"explore"` key, it is used for `small_model` and `agent.explore.model`; otherwise both fall back to `routine`. The existing merge, backup, and validation behaviour is unchanged.
+  `--models-file` substitutes the saved slugs into the installer template for `model`, `small_model`, and the `complex`/`routine`/`explore` profiles (and the optional `plan`/`review` agents) before merging into the target `opencode.jsonc` (project-local by default). When the file has an `"explore"` key, it is used for `small_model` and the explore profile; otherwise both fall back to `routine`. Existing merge, backup, and validation behaviour is unchanged.
 
 - **Quickly search ZDR-compliant models (read-only):**
 
@@ -633,8 +637,11 @@ Worked example: `./compare_opencode_runs.py --list --days 14 --json` emits one e
 
 The installers print each backup path before installing. Keep those paths; backups are created only for files that already existed, so a first-time installation has no earlier version to restore.
 
-- Model-configuration backups: `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/backups/`.
+Command installers back up only files whose content differs from the current toolkit template; unchanged files are skipped without creating a new backup. For a customized or older command file, the installer reports a name collision and backs it up before updating by default; use `--skip-customized` (or `--on-conflict skip`) to preserve it, or `--on-conflict ask` to decide interactively. Descriptions shared with another existing command are reported as description collisions, and files with different names are never overwritten.
+
+- Model-configuration backups: `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/backups/` (project-local model backups go under `<project>/.scratch/cache/model-choices-backups/`).
 - Global command backups: `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/commands/backups/`.
+- Project command backups: `<project>/.opencode/commands/backups/`.
 - Configuration backups can contain credentials or other sensitive settings. Do not commit or share them, and retain their restricted permissions.
 
 Restore a configuration using the exact backup filename printed by the installer:
@@ -643,8 +650,12 @@ Restore a configuration using the exact backup filename printed by the installer
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
 BACKUP="$CONFIG_DIR/backups/opencode.jsonc.YYYYMMDD-HHMMSS.bak"
 cp -p "$BACKUP" "$CONFIG_DIR/opencode.jsonc"
-opencode debug config --pure
+PYTHONPATH=/path/to/toolkit python3 -m vibe_toolkit.config_io validate "$CONFIG_DIR/opencode.jsonc"
 ```
+
+The toolkit validator picks the right OpenCode mode for your installed version
+(`debug config --pure` on v1, `--standalone` on v2) and skips cleanly when the
+CLI is unavailable.
 
 If the installer created `opencode.jsonc` while your previous configuration was only `opencode.json`, move the new `opencode.jsonc` aside before restoring `opencode.json`; otherwise the new file may continue to take precedence.
 
@@ -689,14 +700,12 @@ else
 fi
 ```
 
-Validate the effective OpenCode configuration when the CLI is available:
+Validate a configuration file with the toolkit's version-aware validator (it
+uses `opencode debug config --pure` on OpenCode v1 and `--standalone` on v2,
+and skips cleanly when the CLI is unavailable):
 
 ```bash
-if command -v opencode >/dev/null 2>&1; then
-  opencode debug config --pure
-else
-  printf '%s\n' 'OpenCode CLI unavailable; configuration validation skipped.'
-fi
+PYTHONPATH=/path/to/toolkit python3 -m vibe_toolkit.config_io validate opencode.jsonc
 ```
 
 The model-profile installer also validates its candidate configuration when `opencode` is installed and emits a warning instead of silently passing when the CLI is unavailable.
@@ -705,6 +714,7 @@ The model-profile installer also validates its candidate configuration when `ope
 
 - **Database not found:** Pass `--db /path/to/opencode.db`. Do not point development tests at your real database.
 - **Commands are unavailable:** Confirm which scope you installed, check the relevant `commands/` directory, and restart OpenCode. Project-local commands apply only to that project.
+- **Command collision warning or unexpected overwrite:** Existing `.opencode/commands/` files that differ from the toolkit templates are reported as collisions and backed up before updating by default. Re-run with `--skip-customized` to preserve them, or `--on-conflict ask` to decide per file. If a template is missing, the installer exits non-zero without installing partial files.
 - **Unexpected model selection:** Check for a project configuration that overrides global settings, then inspect the optional TUI state file.
 - **Model returns `404` or is unavailable:** Run `./recommend-models.py --check-config` with network access and update dated model slugs deliberately.
 - **Installer merge conflict:** Review the dry-run output, rerun with `--strict` to prevent overrides, or choose `--overwrite` only after preserving a known-good backup.
@@ -713,23 +723,26 @@ The model-profile installer also validates its candidate configuration when `ope
 
 ## 10. Compatibility & Migration
 
-Verified on 2026-12-07 against Python 3.14.4, GNU bash 5.3.9, and OpenCode CLI 1.19.6 — the versions used for the config-schema validation described above. Other OpenCode releases may alter SQLite columns or token semantics.
+Toolkit 2.x supports OpenCode v1.19.6+ and OpenCode v2 (v2-native, v1-compatible); toolkit 1.x supports OpenCode v1 only and refuses real writes on OpenCode v2. See [`docs/compatibility.md`](docs/compatibility.md) for the full matrix and per-version behavior.
+
+Compatibility and certified OpenCode versions are recorded in [`docs/compatibility.md`](docs/compatibility.md): minimum OpenCode v1.19.6, certified OpenCode v2.5.1. Earlier verification used Python 3.14.4, GNU bash 5.3.9, and OpenCode CLI 1.19.6 — the versions used for the config-schema validation described above. Other OpenCode releases may alter SQLite columns or token semantics.
 
 - **Database:** scripts read only `session` and `message`; `parent_id` and `directory` are optional. Without `parent_id`, child sessions are not expanded; without `directory`, listings show `-`. Both tools open the database read-only.
 - **Python:** standard library only; no third-party packages are required.
-- **OpenCode CLI:** `setup-global-model-choices.sh` and `select-openrouter-models-optimized-for-cost.py` validate the candidate config with `opencode debug config --pure` under an isolated `HOME`. If the CLI is missing, the installer warns and skips validation, and the selector warns but still writes; pass `--require-validation` there to make a missing CLI fatal.
-- **Permission schema:** `guard-project.py` emits V1 `permission` rules on OpenCode 1.x (the current install rejects V2 `permissions`) and automatically emits V2 `permissions`/`agents` when the CLI accepts them. Use `--permission-format v1|v2` to override.
+- **Version:** every setup and guard entry point (including `setup-handoff.sh` and `global-handoff-setup.sh`) accepts `--version`; `python3 toolkit_version.py [--json]` reports the toolkit and detected OpenCode versions.
+- **OpenCode CLI:** `setup-model-choices.sh` (and the deprecated `setup-global-model-choices.sh`) validate the candidate config through `vibe_toolkit.config_io` under an isolated `HOME` (`debug config --pure` on OpenCode v1, `--standalone` on v2). If the CLI is missing, the installer warns and skips validation; `select-openrouter-models-optimized-for-cost.py` warns but still writes; pass `--require-validation` there to make a missing CLI fatal.
+- **Permission schema:** `guard-project.py` emits V1 `permission` rules on OpenCode 1.x and automatically emits V2 `permissions`/`agents` on OpenCode 2.x. Use `--permission-format v1|v2` to override.
 - **Access guardrails:** the project config sets `external_directory: ask`, denies `~/.ssh`, `~/.aws`, and `~/.gnupg`, and keeps `explore` read-only. Bash rules (`sudo *` deny) are defense-in-depth; use a container for hard isolation.
 - **Network:** `--check-config`, `--check-file`, catalog fetches, and `zdrcompliant-model-search.sh` need network access. Use `recommend-models.py --catalog-cache <path> --offline` for repeat or air-gapped audits.
 
 Migrating from an older setup:
 
 1. Validate or regenerate saved choices: `./recommend-models.py --check-file candidate_models.json` (add `--offline --catalog-cache <path>` when air-gapped).
-2. Preview the profile: `./setup-global-model-choices.sh --models-file candidate_models.json --dry-run`.
-3. Apply and re-validate: run the installer without `--dry-run`, then `opencode debug config --pure`.
-4. To use the decoupled explore model, add an `"explore"` key (or regenerate with `--explore-model <rank>`); without it, `small_model` and `agent.explore.model` keep following `routine`.
+2. Preview the profile: `./setup-model-choices.sh --global --models-file candidate_models.json --dry-run`.
+3. Apply and re-validate: run the installer without `--dry-run`, then validate with `PYTHONPATH=/path/to/toolkit python3 -m vibe_toolkit.config_io validate ~/.config/opencode/opencode.jsonc`.
+4. To use the decoupled explore model, add an `"explore"` key (or regenerate with `--explore-model <rank>`); without it, `small_model` and the explore profile keep following `routine`.
 
-Rollback: follow the backup and restore steps in §7. For a first-time install, remove only the files you added; for an upgrade, restore the printed `.bak` and re-run `opencode debug config --pure`.
+Rollback: follow the backup and restore steps in §7. For a first-time install, remove only the files you added; for an upgrade, restore the printed `.bak` and validate with `PYTHONPATH=/path/to/toolkit python3 -m vibe_toolkit.config_io validate <config-file>`.
 
 ## Default Behavior (zero arguments)
 
