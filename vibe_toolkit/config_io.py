@@ -276,9 +276,18 @@ def _cmd_overlay(args: argparse.Namespace) -> int:
     template_path = Path(args.template)
     overlay_cfg = parse_config(template_path.read_text(encoding="utf-8"))
     try:
-        base_cfg = parse_config(existing_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, ValueError):
+        existing_text = existing_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         base_cfg = {}
+    except OSError as exc:
+        print(f"Error reading existing config {existing_path}: {exc}", file=sys.stderr)
+        return 1
+    else:
+        try:
+            base_cfg = parse_config(existing_text)
+        except (json.JSONDecodeError, ValueError) as exc:
+            print(f"Error parsing existing config {existing_path}: {exc}", file=sys.stderr)
+            return 1
     Path(args.out).write_text(
         json.dumps(deep_merge(base_cfg, overlay_cfg), indent=2) + "\n",
         encoding="utf-8",
