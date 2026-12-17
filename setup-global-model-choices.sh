@@ -296,11 +296,26 @@ import re
 import sys
 from pathlib import Path
 
-def strip_jsonc(text: str) -> str:
-    pattern = re.compile(r'("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*[\s\S]*?\*/', re.MULTILINE)
-    no_comments = pattern.sub(lambda m: m.group(1) if m.group(1) else "", text)
-    return re.sub(r",(\s*[}\]])", r"\1", no_comments)
-
+def strip_jsonc(text):
+    """Remove // line/block comments and trailing commas outside strings."""
+    pattern = re.compile(
+        r'("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*[\s\S]*?\*/',
+        re.MULTILINE,
+    )
+    no_comments = pattern.sub(
+        lambda m: m.group(1) if m.group(1) is not None else "", text
+    )
+    string_pattern = re.compile(r'"(?:\\.|[^"\\])*"')
+    out: list[str] = []
+    last = 0
+    for match in string_pattern.finditer(no_comments):
+        out.append(
+            re.sub(r",(\s*[}\]])", r"\1", no_comments[last : match.start()])
+        )
+        out.append(match.group(0))
+        last = match.end()
+    out.append(re.sub(r",(\s*[}\]])", r"\1", no_comments[last:]))
+    return "".join(out)
 def deep_merge(base, overlay, path="$"):
     conflicts = []
     overrides = []

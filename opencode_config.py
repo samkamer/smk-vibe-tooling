@@ -116,14 +116,25 @@ MODEL_TIERS = {
 
 
 def strip_jsonc(text: str) -> str:
-    """Remove // line comments, /* block comments */, and trailing commas from JSONC."""
+    """Remove // line/block comments and trailing commas outside strings."""
     pattern = re.compile(
         r'("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*[\s\S]*?\*/',
         re.MULTILINE,
     )
-    no_comments = pattern.sub(lambda m: m.group(1) if m.group(1) else "", text)
-    no_trailing_commas = re.sub(r",(\s*[}\]])", r"\1", no_comments)
-    return no_trailing_commas
+    no_comments = pattern.sub(
+        lambda m: m.group(1) if m.group(1) is not None else "", text
+    )
+    string_pattern = re.compile(r'"(?:\\.|[^"\\])*"')
+    out: list[str] = []
+    last = 0
+    for match in string_pattern.finditer(no_comments):
+        out.append(
+            re.sub(r",(\s*[}\]])", r"\1", no_comments[last : match.start()])
+        )
+        out.append(match.group(0))
+        last = match.end()
+    out.append(re.sub(r",(\s*[}\]])", r"\1", no_comments[last:]))
+    return "".join(out)
 
 
 def extract_configured_models(config_path: Path) -> list[tuple[str, str]]:

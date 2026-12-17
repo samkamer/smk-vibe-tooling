@@ -5362,3 +5362,76 @@ def test_release_version_audit_checks_version_file(tmp_path):
     )
     assert mismatch.returncode == 1
     assert "does not match snapcraft version" in mismatch.stderr
+
+
+# ---------------------------------------------------------------------------
+# 1.3.1 backports: JSONC strings, pre-write verify, secure backups, SNAP env
+# ---------------------------------------------------------------------------
+
+
+def test_strip_jsonc_preserves_comma_bracket_sequences_in_strings():
+    module = _load_opencode_config_module()
+    raw = '{"a": "x,]", "b": "y,}", "c": 1,}'
+    stripped = module.strip_jsonc(raw)
+    assert '"x,]"' in stripped
+    assert '"y,}"' in stripped
+    assert json.loads(stripped) == {"a": "x,]", "b": "y,}", "c": 1}
+
+
+def test_guard_strip_jsonc_preserves_comma_bracket_sequences_in_strings():
+    module = _load_guard_project_module()
+    raw = '{"a": "x,]", "b": "y,}", "c": 1,}'
+    stripped = module.strip_jsonc(raw)
+    assert '"x,]"' in stripped
+    assert '"y,}"' in stripped
+    assert json.loads(stripped) == {"a": "x,]", "b": "y,}", "c": 1}
+
+
+def test_setup_global_model_choices_preserves_jsonc_string_values(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _mss_env(tmp_path / "home")
+    original = '{"custom": "a,]b", "other": "c,}d", "model": "old/x"}\n'
+    (project / "opencode.jsonc").write_text(original)
+
+    result = run(
+        "setup-global-model-choices.sh", "--local", "--project-root", str(project),
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    cfg = json.loads((project / "opencode.jsonc").read_text())
+    assert cfg["custom"] == "a,]b"
+    assert cfg["other"] == "c,}d"
+
+
+def test_guard_write_config_verifies_before_write_and_secures_backup(
+    tmp_path, monkeypatch
+):
+    module = _load_guard_project_module()
+    project = tmp_path / "project"
+    project.mkdir()
+    config = project / "opencode.jsonc"
+    original = '{"permission": {"edit": "allow"}}\n'
+    config.write_text(original)
+    monkeypatch.setattr(module, "validate_config_text", lambda text: (True, "valid"))
+
+    monkeypatch.setattr(module, "verify_written_config", lambda *a, **k: False)
+    changes: list[str] = []
+    assert module.write_config(config, "v1", False, changes) is False
+    assert config.read_text() == original
+    assert not list(project.glob("opencode.jsonc.*.bak"))
+
+    monkeypatch.setattr(module, "verify_written_config", lambda *a, **k: True)
+    assert module.write_config(config, "v1", False, changes) is True
+    backups = list(project.glob("opencode.jsonc.*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text() == original
+    assert stat.S_IMODE(backups[0].stat().st_mode) == 0o600
+
+
+def test_guard_isolated_env_overrides_snap_real_home(tmp_path, monkeypatch):
+    module = _load_guard_project_module()
+    monkeypatch.setenv("SNAP_REAL_HOME", str(tmp_path / "real"))
+    env = module.isolated_env(tmp_path / "isolated")
+    assert env["HOME"] == str(tmp_path / "isolated")
+    assert env["SNAP_REAL_HOME"] == str(tmp_path / "isolated")

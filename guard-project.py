@@ -187,10 +187,25 @@ not hardcoded here.
 
 
 def strip_jsonc(text: str) -> str:
-    pattern = re.compile(r'("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*[\s\S]*?\*/', re.MULTILINE)
-    no_comments = pattern.sub(lambda m: m.group(1) if m.group(1) else "", text)
-    return re.sub(r",(\s*[}\]])", r"\1", no_comments)
-
+    """Remove // line/block comments and trailing commas outside strings."""
+    pattern = re.compile(
+        r'("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*[\s\S]*?\*/',
+        re.MULTILINE,
+    )
+    no_comments = pattern.sub(
+        lambda m: m.group(1) if m.group(1) is not None else "", text
+    )
+    string_pattern = re.compile(r'"(?:\\.|[^"\\])*"')
+    out: list[str] = []
+    last = 0
+    for match in string_pattern.finditer(no_comments):
+        out.append(
+            re.sub(r",(\s*[}\]])", r"\1", no_comments[last : match.start()])
+        )
+        out.append(match.group(0))
+        last = match.end()
+    out.append(re.sub(r",(\s*[}\]])", r"\1", no_comments[last:]))
+    return "".join(out)
 
 def _stronger_effect(a: str, b: str) -> str:
     """Return the stronger of two effects (deny > ask > allow)."""
@@ -257,6 +272,7 @@ def isolated_env(home: Path) -> dict:
         "XDG_DATA_HOME": str(home / ".local" / "share"),
         "XDG_CACHE_HOME": str(home / ".cache"),
         "XDG_STATE_HOME": str(home / ".local" / "state"),
+        "SNAP_REAL_HOME": str(home),
     })
     return env
 
@@ -379,19 +395,19 @@ def semantic_problems(resolved: dict, permission_format: str) -> list[str]:
 
 
 def verify_written_config(config_text: str, permission_format: str) -> bool:
-    """Post-write semantic check. Missing CLI is non-fatal; mismatches are fatal."""
+    """Semantic check for a candidate config. Missing CLI is non-fatal; mismatches fail."""
     resolved, detail = resolve_config_text(config_text)
     if resolved is None:
         if "unavailable" in detail:
             return True
         print(
-            f"Error: could not resolve written config for verification: {detail}",
+            f"Error: could not resolve candidate config for verification: {detail}",
             file=sys.stderr,
         )
         return False
     problems = semantic_problems(resolved, permission_format)
     if problems:
-        print("Error: written config failed semantic verification:", file=sys.stderr)
+        print("Error: candidate config failed semantic verification:", file=sys.stderr)
         for problem in problems:
             print(f"  - {problem}", file=sys.stderr)
         return False
@@ -584,9 +600,14 @@ def write_config(
         print(f"Error: candidate config failed OpenCode validation: {detail}", file=sys.stderr)
         return False
 
-    changes.append(f"write {config_path} ({permission_format} permissions)")
     if dry_run:
+        changes.append(f"write {config_path} ({permission_format} permissions)")
         return True
+
+    if not verify_written_config(new_text, permission_format):
+        return False
+
+    changes.append(f"write {config_path} ({permission_format} permissions)")
 
     if config_path.exists():
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -595,15 +616,14 @@ def write_config(
         while backup.exists():
             backup = config_path.with_name(f"{config_path.name}.{timestamp}.{n}.bak")
             n += 1
-        shutil.copy2(config_path, backup)
-        backup.write_text(original_text, encoding="utf-8")
+        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(original_text)
+        backup.chmod(0o600)
         changes.append(f"backup {config_path} -> {backup}")
 
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(new_text, encoding="utf-8")
-
-    if not verify_written_config(new_text, permission_format):
-        return False
     return True
 
 

@@ -2,6 +2,19 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [1.3.1] - 2026-12-17
+
+### Fixed
+- `strip_jsonc` no longer removes commas inside string literals that resemble
+  trailing-comma sequences (`",]"` / `",}"`) in `opencode_config.py`,
+  `guard-project.py`, and the merge helper in `setup-global-model-choices.sh`,
+  preventing silent config corruption.
+- `guard-project.py` verifies the candidate config before writing it (a failed
+  semantic check no longer leaves a broken config on disk) and writes config
+  backups with `0600` permissions.
+- `guard-project.py` validation now isolates `SNAP_REAL_HOME` alongside `HOME`
+  and XDG paths.
+
 ## [1.3.0] - 2026-12-13
 
 ### Added
