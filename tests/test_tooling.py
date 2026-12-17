@@ -41,6 +41,33 @@ def run(script, *args, cwd, env=None):
     )
 
 
+def _with_v1_opencode(tmp_path, env):
+    """Isolate tests that assert the v1 schema from the host opencode version."""
+    bindir = tmp_path / "v1bin"
+    bindir.mkdir(exist_ok=True)
+    script = bindir / "opencode"
+    script.write_text(
+        """#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "opencode v1.19.6"
+  exit 0
+fi
+if [ "$1" = "debug" ] && [ "$2" = "config" ] && [ "$3" = "--pure" ]; then
+  cfgfile="$HOME/.config/opencode/opencode.jsonc"
+  if [ -f "$cfgfile" ]; then cat "$cfgfile"; else echo '{}'; fi
+  exit 0
+fi
+echo "unexpected opencode invocation: $*" >&2
+exit 1
+""",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    patched = dict(env)
+    patched["PATH"] = f"{bindir}:{os.environ.get('PATH', '')}"
+    return patched
+
+
 def test_project_installer_dry_run_install_backup_and_exclude(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
@@ -131,7 +158,7 @@ def test_models_file_substitutes_complex_and_routine(tmp_path):
     home = tmp_path / "home"
     config_dir = home / ".config" / "opencode"
     config_dir.mkdir(parents=True)
-    env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    env = _with_v1_opencode(tmp_path, {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")})
 
     models_file = tmp_path / "candidate_models.json"
     models_file.write_text(json.dumps({
@@ -158,7 +185,7 @@ def test_models_file_explore_key_overrides_small_and_explore(tmp_path):
     home = tmp_path / "home"
     config_dir = home / ".config" / "opencode"
     config_dir.mkdir(parents=True)
-    env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    env = _with_v1_opencode(tmp_path, {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")})
 
     models_file = tmp_path / "candidate_models.json"
     models_file.write_text(json.dumps({
@@ -186,7 +213,7 @@ def test_models_file_plan_and_review_keys(tmp_path):
     home = tmp_path / "home"
     config_dir = home / ".config" / "opencode"
     config_dir.mkdir(parents=True)
-    env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    env = _with_v1_opencode(tmp_path, {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")})
 
     models_file = tmp_path / "candidate_models.json"
     models_file.write_text(json.dumps({
@@ -1083,10 +1110,10 @@ def test_global_model_choices_strict_and_container_conflict(tmp_path):
     target = config_dir / "opencode.jsonc"
     original = '{"model": "old/model"}\n'
     target.write_text(original)
-    env = {
+    env = _with_v1_opencode(tmp_path, {
         "HOME": str(home),
         "XDG_CONFIG_HOME": str(home / ".config"),
-    }
+    })
 
     result = run("setup-global-model-choices.sh", "--strict", cwd=tmp_path, env=env)
     assert result.returncode != 0
@@ -1636,7 +1663,7 @@ def _init_env(tmp_path):
 def test_guard_project_scaffolds_project(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
-    env = _init_env(tmp_path)
+    env = _with_v1_opencode(tmp_path, _init_env(tmp_path))
 
     result = run("guard-project.py", "--project-root", str(project), cwd=project, env=env)
 
@@ -1693,7 +1720,7 @@ def test_guard_project_dry_run_writes_nothing(tmp_path):
 def test_guard_project_preserves_config_and_backs_up(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
-    env = _init_env(tmp_path)
+    env = _with_v1_opencode(tmp_path, _init_env(tmp_path))
     config = project / "opencode.jsonc"
     original = '{"custom_key": "keep_me", "permission": {"edit": "allow"}}\n'
     config.write_text(original)
@@ -4621,7 +4648,7 @@ def test_guard_semantic_verification_passes_and_skips(monkeypatch):
 def test_guard_project_merges_instructions_and_denies_explore(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
-    env = _init_env(tmp_path)
+    env = _with_v1_opencode(tmp_path, _init_env(tmp_path))
     config = project / "opencode.jsonc"
     config.write_text('{"instructions": ["docs/keep.md"]}\n')
 
@@ -5043,7 +5070,7 @@ def test_guard_semantic_accepts_string_forms():
 def test_guard_project_handles_string_permission_values(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
-    env = _init_env(tmp_path)
+    env = _with_v1_opencode(tmp_path, _init_env(tmp_path))
     config = project / "opencode.jsonc"
     config.write_text('{"permission": {"bash": "allow", "read": "allow"}}\n')
 
@@ -5188,7 +5215,7 @@ def test_guard_backs_up_customized_policy_doc(tmp_path):
     project.mkdir()
     (project / "docs").mkdir()
     (project / "docs" / "agent-policy.md").write_text("CUSTOM POLICY\n")
-    env = _init_env(tmp_path)
+    env = _with_v1_opencode(tmp_path, _init_env(tmp_path))
 
     result = run(
         "guard-project.py", "--project-root", str(project),
@@ -5571,6 +5598,94 @@ def test_setup_vibe_requests_profile_defaults():
     assert "--with-profile-defaults" in (REPO_ROOT / "setup-vibe.sh").read_text()
 
 
+def test_setup_vibe_shell_is_thin_wrapper():
+    text = (REPO_ROOT / "setup-vibe.sh").read_text()
+    assert "-m vibe_toolkit.setup" in text
+    assert "mktemp" not in text
+    assert "recommend-models.py --engine-select" not in text
+
+
+def _write_fake_recommend(path, payload=None, exit_code=0):
+    if payload is None:
+        payload = {
+            "complex": "anthropic/claude-opus-4.6",
+            "routine": "deepseek/deepseek-v3.2",
+        }
+    path.write_text(
+        "import argparse, json, pathlib, sys\n"
+        "p = argparse.ArgumentParser()\n"
+        "p.add_argument('--engine-select', action='store_true')\n"
+        "p.add_argument('--output', required=True)\n"
+        "p.add_argument('--recent')\n"
+        "p.add_argument('--no-zdr-ok', action='store_true')\n"
+        "a = p.parse_args()\n"
+        f"if {exit_code} == 3:\n"
+        "    print('offline', file=sys.stderr)\n"
+        "    raise SystemExit(3)\n"
+        f"pathlib.Path(a.output).write_text(json.dumps({payload!r}))\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_setup_vibe_python_dry_run_and_apply(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    home = tmp_path / "home"
+    env = _with_v1_opencode(tmp_path, {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "SNAP_REAL_HOME": "",
+    })
+    fake = _write_fake_recommend(tmp_path / "fake_recommend.py")
+    env["VIBE_RECOMMEND_CMD"] = str(fake)
+    args = [
+        "--project-root", str(project),
+        "--toolkit-dir", str(REPO_ROOT),
+    ]
+
+    dry = run("setup-vibe.sh", "--dry-run", *args, cwd=tmp_path, env=env)
+    assert dry.returncode == 0, dry.stderr
+    assert "PLAN:" in dry.stdout
+    assert "anthropic/claude-opus-4.6" in dry.stdout
+    assert not (project / "opencode.jsonc").exists()
+    assert not (project / "candidate_models.json").exists()
+
+    applied = run("setup-vibe.sh", "--yes-apply", *args, cwd=tmp_path, env=env)
+    assert applied.returncode == 0, applied.stderr
+    cfg = json.loads((project / "opencode.jsonc").read_text())
+    assert cfg["model"] == "openrouter/anthropic/claude-opus-4.6"
+    assert cfg["agent"]["build"]["disable"] is True
+    for name in COMMAND_FILES:
+        assert (project / ".opencode" / "commands" / name).is_file()
+    assert (project / "candidate_models.json").is_file()
+    for name in COMMAND_FILES:
+        assert f"/{Path(name).stem}" in applied.stdout
+
+
+def test_setup_vibe_falls_back_to_defaults_on_catalog_failure(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    home = tmp_path / "home"
+    env = _with_v1_opencode(tmp_path, {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "SNAP_REAL_HOME": "",
+    })
+    fake = _write_fake_recommend(tmp_path / "fake_recommend.py", exit_code=3)
+    env["VIBE_RECOMMEND_CMD"] = str(fake)
+    applied = run(
+        "setup-vibe.sh", "--yes-apply",
+        "--project-root", str(project),
+        "--toolkit-dir", str(REPO_ROOT),
+        cwd=tmp_path, env=env,
+    )
+    assert applied.returncode == 0, applied.stderr
+    assert "built-in defaults" in applied.stderr
+    cfg = json.loads((project / "opencode.jsonc").read_text())
+    assert cfg["model"] == "openrouter/anthropic/claude-sonnet-4.6"
+
+
 # ---------------------------------------------------------------------------
 # Review fixes: custom target backups, string-form guard no-weakening, v2 reads
 # ---------------------------------------------------------------------------
@@ -5910,12 +6025,12 @@ def test_guard_project_hardens_global_profile_agents(tmp_path):
     global_target.write_text(original_global)
     project = tmp_path / "project"
     project.mkdir()
-    env = {
+    env = _with_v1_opencode(tmp_path, {
         "HOME": str(home),
         "XDG_CONFIG_HOME": str(home / ".config"),
         "XDG_STATE_HOME": str(home / ".local" / "state"),
         "SNAP_REAL_HOME": "",
-    }
+    })
 
     result = run(
         "guard-project.py", "--project-root", str(project),
