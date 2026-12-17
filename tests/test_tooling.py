@@ -170,6 +170,34 @@ def test_models_file_explore_key_overrides_small_and_explore(tmp_path):
     assert installed["agent"]["explore"]["model"] == "openrouter/google/gemini-3-flash-preview"
 
 
+def test_models_file_plan_and_review_keys(tmp_path):
+    home = tmp_path / "home"
+    config_dir = home / ".config" / "opencode"
+    config_dir.mkdir(parents=True)
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+
+    models_file = tmp_path / "candidate_models.json"
+    models_file.write_text(json.dumps({
+        "complex": "deepseek/deepseek-v4.1-flash-1214",
+        "routine": "deepseek/deepseek-v3.2",
+        "plan": "deepseek/deepseek-v4.1-flash-1214",
+        "review": "z-ai/glm-5.3:free",
+    }))
+
+    result = run(
+        "setup-global-model-choices.sh",
+        "--models-file", str(models_file),
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+
+    installed = json.loads((config_dir / "opencode.jsonc").read_text())
+    assert installed["model"] == "openrouter/deepseek/deepseek-v4.1-flash-1214"
+    assert installed["agent"]["plan"]["model"] == "openrouter/deepseek/deepseek-v4.1-flash-1214"
+    assert installed["agent"]["review"]["model"] == "openrouter/z-ai/glm-5.3:free"
+    assert installed["agent"]["review"]["mode"] == "primary"
+
+
 def test_models_file_missing_exits_nonzero(tmp_path):
     home = tmp_path / "home"
     home.mkdir(parents=True)
