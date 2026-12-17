@@ -19,6 +19,9 @@ COMPLEX_DESCRIPTION = (
 ROUTINE_DESCRIPTION = (
     "Fast, low-cost model for single-file edits, tests, and routine tasks"
 )
+REVIEW_DESCRIPTION = (
+    "Reviews changes for bugs, security issues, and regressions"
+)
 
 COMPACTION = {
     "auto": True,
@@ -89,14 +92,17 @@ def configured_model_entries(cfg: dict) -> list[tuple[tuple[str, ...], str]]:
     return entries
 
 
+def _clean_model_id(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
 def apply_models_file(cfg: dict, models: dict) -> dict:
-    """Apply complex/routine/explore model substitutions to a template."""
-    complex_id = models.get("complex", "")
-    routine_id = models.get("routine", "")
-    explore_id = models.get("explore", "")
-    complex_id = complex_id.strip() if isinstance(complex_id, str) else ""
-    routine_id = routine_id.strip() if isinstance(routine_id, str) else ""
-    explore_id = explore_id.strip() if isinstance(explore_id, str) else ""
+    """Apply candidate model substitutions to a template."""
+    complex_id = _clean_model_id(models.get("complex", ""))
+    routine_id = _clean_model_id(models.get("routine", ""))
+    explore_id = _clean_model_id(models.get("explore", ""))
+    plan_id = _clean_model_id(models.get("plan", ""))
+    review_id = _clean_model_id(models.get("review", ""))
     explore_id = explore_id or routine_id
     if not complex_id or not routine_id:
         raise ValueError(
@@ -120,6 +126,16 @@ def apply_models_file(cfg: dict, models: dict) -> dict:
         agent = dict(agents.get(name)) if isinstance(agents.get(name), dict) else {}
         agent["model"] = model_id
         agents[name] = agent
+    if plan_id:
+        agent = dict(agents.get("plan")) if isinstance(agents.get("plan"), dict) else {}
+        agent["model"] = f"openrouter/{plan_id}"
+        agents["plan"] = agent
+    if review_id:
+        agent = dict(agents.get("review")) if isinstance(agents.get("review"), dict) else {}
+        agent.setdefault("mode", "primary")
+        agent.setdefault("description", REVIEW_DESCRIPTION)
+        agent["model"] = f"openrouter/{review_id}"
+        agents["review"] = agent
     out[agents_key] = agents
     return out
 
@@ -144,12 +160,16 @@ def _cmd_render(args: argparse.Namespace) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
         agents_key = "agents" if "agents" in cfg else "agent"
-        print(
-            "Models applied: "
+        applied = (
             f"complex={cfg['model']}  "
             f"routine={cfg[agents_key]['routine']['model']}  "
             f"explore={cfg['small_model']}"
         )
+        if "plan" in cfg[agents_key]:
+            applied += f"  plan={cfg[agents_key]['plan']['model']}"
+        if "review" in cfg[agents_key]:
+            applied += f"  review={cfg[agents_key]['review']['model']}"
+        print(f"Models applied: {applied}")
     Path(args.out).write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
     return 0
 
