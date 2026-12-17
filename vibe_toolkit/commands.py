@@ -25,6 +25,10 @@ RUNTIME_LIMITATION = (
 )
 
 
+class CommandInstallError(Exception):
+    """Raised when command installation cannot proceed safely."""
+
+
 @dataclass(frozen=True)
 class Collision:
     kind: str
@@ -74,11 +78,11 @@ def parse_description(text: str) -> str:
     return ""
 
 
-def _builtin_commands() -> tuple[dict[str, str], list[str]]:
+def _builtin_commands() -> tuple[set[str], list[str]]:
     runtime = runtime_builtin_commands()
     if runtime is None:
-        return DOCUMENTED_OPENCODE_BUILTIN_COMMANDS, [RUNTIME_LIMITATION]
-    return {name: "" for name in runtime}, []
+        return set(DOCUMENTED_OPENCODE_BUILTIN_COMMANDS), [RUNTIME_LIMITATION]
+    return set(runtime), []
 
 
 def detect_collisions(
@@ -136,7 +140,7 @@ def detect_collisions(
                     "builtin",
                     spec.filename,
                     None,
-                    builtins[spec.name] or spec.description,
+                    "documented OpenCode built-in",
                 )
             )
     return collisions, limitations
@@ -179,8 +183,23 @@ def warn_report(
                 f"Warning: command name collision with OpenCode built-in: {collision.command} ({collision.detail}).",
                 file=stream,
             )
-    for limitation in report.limitations:
-        print(f"Note: {limitation}", file=stream)
+    if report.limitations and (
+        report.collisions or report.installed or report.backed_up
+    ):
+        for limitation in report.limitations:
+            print(f"Note: {limitation}", file=stream)
+
+
+def validate_templates(
+    *,
+    specs: tuple[CommandSpec, ...] = COMMAND_CATALOG,
+    template_dir: Path = TOOLKIT_DIR,
+) -> None:
+    """Raise FileNotFoundError if any catalog template is missing."""
+    for spec in specs:
+        source = template_dir / spec.filename
+        if not source.is_file():
+            raise FileNotFoundError(source)
 
 
 def install_commands(
@@ -196,10 +215,13 @@ def install_commands(
     """Install catalog commands into ``target_dir`` with backups and collision checks."""
     if on_conflict not in ("backup", "skip", "ask"):
         raise ValueError(f"unknown on_conflict policy: {on_conflict}")
+    validate_templates(specs=specs, template_dir=template_dir)
     for spec in specs:
-        source = template_dir / spec.filename
-        if not source.is_file():
-            raise FileNotFoundError(source)
+        target = target_dir / spec.filename
+        if target.exists() and not target.is_file():
+            raise CommandInstallError(
+                f"command target is not a regular file: {target}"
+            )
 
     collisions, limitations = detect_collisions(
         target_dir, specs=specs, template_dir=template_dir
@@ -227,6 +249,10 @@ def install_commands(
                 answer = input(f"Overwrite customized command {target}? [y/N] ")
                 action = "backup" if answer.strip().lower() in ("y", "yes") else "skip"
             else:
+                print(
+                    f"Warning: --on-conflict ask requires an interactive terminal; preserving {target}.",
+                    file=sys.stderr,
+                )
                 action = "skip"
         if customized and action == "skip":
             report.skipped.append(target)
@@ -309,6 +335,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Ask before overwriting customized command files.",
     )
     parser.add_argument(
+        "--check-templates",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
         "--version",
         action="version",
         version=f"vibe-toolkit {TOOLKIT_VERSION}",
@@ -317,13 +348,26 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
+    parser = _build_parser()
+    args = parser.parse_args(argv)
     on_conflict = args.on_conflict or "backup"
     if args.skip_customized:
         on_conflict = "skip"
     if args.ask:
         on_conflict = "ask"
+    if args.global_scope and args.project_root is not None:
+        parser.error("--project-root is only valid with --local")
     root = (args.project_root or Path.cwd()).expanduser().resolve()
+    if args.check_templates:
+        try:
+            validate_templates()
+        except FileNotFoundError as exc:
+            print(f"Error: missing template file: {exc}", file=sys.stderr)
+            return 1
+        return 0
+    if not args.global_scope and not root.is_dir():
+        print(f"Error: project root not found: {root}", file=sys.stderr)
+        return 1
     target_dir = global_commands_dir() if args.global_scope else project_commands_dir(root)
     try:
         report = install_commands(
@@ -333,6 +377,9 @@ def main(argv: list[str] | None = None) -> int:
         )
     except FileNotFoundError as exc:
         print(f"Error: missing template file: {exc}", file=sys.stderr)
+        return 1
+    except CommandInstallError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
     warn_report(report, on_conflict=on_conflict)
 

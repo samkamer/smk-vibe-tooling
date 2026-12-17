@@ -60,11 +60,5 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
-if [ -n "${SNAP_REAL_HOME:-}" ]; then
-  CMD_DIR="$SNAP_REAL_HOME/.config/opencode/commands"
-elif [ -n "${XDG_CONFIG_HOME:-}" ]; then
-  CMD_DIR="$XDG_CONFIG_HOME/opencode/commands"
-else
-  CMD_DIR="$HOME/.config/opencode/commands"
-fi
+CMD_DIR="$(python3 -c 'from vibe_toolkit.commands import global_commands_dir; print(global_commands_dir())')"
 ls -la "$CMD_DIR"

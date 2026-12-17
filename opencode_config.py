@@ -16,9 +16,7 @@ Exports:
 
 import json
 import os
-import shutil
 import sys
-from datetime import datetime
 from pathlib import Path
 
 try:
@@ -28,6 +26,7 @@ try:
         strip_jsonc,
         validate_config_text,
     )
+    from vibe_toolkit.fsutil import backup_file as _backup_file
     from vibe_toolkit.models import configured_model_entries
 except ModuleNotFoundError:  # loaded via importlib without the repo root on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -37,6 +36,7 @@ except ModuleNotFoundError:  # loaded via importlib without the repo root on sys
         strip_jsonc,
         validate_config_text,
     )
+    from vibe_toolkit.fsutil import backup_file as _backup_file
     from vibe_toolkit.models import configured_model_entries
 
 
@@ -142,13 +142,7 @@ def backup_file(file_path: Path) -> Path:
     Returns the backup file path.
     Raises FileNotFoundError if file_path does not exist.
     """
-    if not file_path.exists():
-        raise FileNotFoundError(f"File not found: {file_path}")
-    
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_path = file_path.parent / f"{file_path.stem}.{timestamp}.bak"
-    shutil.copy2(file_path, backup_path)
-    return backup_path
+    return _backup_file(file_path, backup_dir=file_path.parent)
 
 
 def validate_config_with_opencode_cli(config_text: str) -> tuple[bool, str]:

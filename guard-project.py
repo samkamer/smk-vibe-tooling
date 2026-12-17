@@ -14,11 +14,10 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime
 from pathlib import Path
 
 try:
-    from vibe_toolkit.commands import install_project_commands
+    from vibe_toolkit.commands import CommandInstallError, install_project_commands
     from vibe_toolkit.config_io import (
         detect_permission_format,
         global_config_path,
@@ -27,6 +26,7 @@ try:
         resolve_config_text,
         validate_config_text,
     )
+    from vibe_toolkit.fsutil import next_backup_path
     from vibe_toolkit.guard import (
         # _last_rule_effect/_perm_effect re-exported for compatibility.
         _last_rule_effect,
@@ -37,7 +37,7 @@ try:
     from vibe_toolkit.version import TOOLKIT_VERSION
 except ModuleNotFoundError:  # loaded via importlib without the repo root on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from vibe_toolkit.commands import install_project_commands
+    from vibe_toolkit.commands import CommandInstallError, install_project_commands
     from vibe_toolkit.config_io import (
         detect_permission_format,
         global_config_path,
@@ -46,6 +46,7 @@ except ModuleNotFoundError:  # loaded via importlib without the repo root on sys
         resolve_config_text,
         validate_config_text,
     )
+    from vibe_toolkit.fsutil import next_backup_path
     from vibe_toolkit.guard import (
         # _last_rule_effect/_perm_effect re-exported for compatibility.
         _last_rule_effect,
@@ -221,12 +222,7 @@ def _write_doc(path: Path, content: str, dry_run: bool, changes: list[str]) -> N
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     if existing is not None:
-        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup = path.with_name(f"{path.name}.{timestamp}.bak")
-        n = 1
-        while backup.exists():
-            backup = path.with_name(f"{path.name}.{timestamp}.{n}.bak")
-            n += 1
+        backup = next_backup_path(path, backup_dir=path.parent)
         backup.write_text(existing, encoding="utf-8")
         changes.append(f"backup {path} -> {backup}")
     path.write_text(content, encoding="utf-8")
@@ -291,12 +287,7 @@ def write_config(
     changes.append(f"write {config_path} ({permission_format} permissions)")
 
     if config_path.exists():
-        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup = config_path.with_name(f"{config_path.name}.{timestamp}.bak")
-        n = 1
-        while backup.exists():
-            backup = config_path.with_name(f"{config_path.name}.{timestamp}.{n}.bak")
-            n += 1
+        backup = next_backup_path(config_path, backup_dir=config_path.parent)
         fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(original_text)
@@ -314,6 +305,9 @@ def install_commands(root: Path, dry_run: bool, changes: list[str]) -> bool:
         install_project_commands(root, dry_run, changes)
     except FileNotFoundError as exc:
         print(f"Error: missing template file: {exc}", file=sys.stderr)
+        return False
+    except CommandInstallError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return False
     return True
 

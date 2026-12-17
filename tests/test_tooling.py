@@ -6294,3 +6294,57 @@ def test_models_profile_defaults_compaction_not_shared():
     second = models.render_template("v2", profile_defaults=True)
     first["compaction"]["keep"]["tokens"] = 1
     assert second["compaction"]["keep"]["tokens"] == 15000
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups #56 (M2.3 installer follow-ups)
+# ---------------------------------------------------------------------------
+def test_commands_rejects_nonexistent_project_root(tmp_path, capsys):
+    _, commands, _ = _load_commands_module()
+    ghost = tmp_path / "typo-project"
+    assert commands.main(["--local", "--project-root", str(ghost)]) == 1
+    assert "project root not found" in capsys.readouterr().err
+    assert not ghost.exists()
+
+
+def test_commands_directory_target_fails_without_partial_install(tmp_path, capsys):
+    _, commands, _ = _load_commands_module()
+    project = tmp_path / "project"
+    commands_dir = project / ".opencode" / "commands"
+    commands_dir.mkdir(parents=True)
+    (commands_dir / "resume.md").mkdir()
+
+    assert commands.main(["--local", "--project-root", str(project)]) == 1
+    assert "not a regular file" in capsys.readouterr().err
+    assert not (commands_dir / "handoff.md").exists()
+
+
+def test_commands_ask_non_tty_preserves_with_warning(tmp_path, monkeypatch, capsys):
+    _, commands, _ = _load_commands_module()
+    target_dir = tmp_path / "commands"
+    target_dir.mkdir()
+    custom = target_dir / "handoff.md"
+    custom.write_text("custom\n")
+    monkeypatch.setattr(commands.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+
+    report = commands.install_commands(target_dir, on_conflict="ask")
+    assert custom.read_text() == "custom\n"
+    assert custom in report.skipped
+    assert "requires an interactive terminal" in capsys.readouterr().err
+
+
+def test_commands_idempotent_run_omits_limitation_note(tmp_path, capsys):
+    _, commands, _ = _load_commands_module()
+    project = tmp_path / "project"
+    project.mkdir()
+    assert commands.main(["--local", "--project-root", str(project)]) == 0
+    capsys.readouterr()
+    assert commands.main(["--local", "--project-root", str(project)]) == 0
+    assert "Note:" not in capsys.readouterr().err
+
+
+def test_commands_global_rejects_project_root(tmp_path):
+    _, commands, _ = _load_commands_module()
+    with pytest.raises(SystemExit) as excinfo:
+        commands.main(["--global", "--project-root", str(tmp_path)])
+    assert excinfo.value.code == 2
