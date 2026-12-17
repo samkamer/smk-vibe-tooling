@@ -133,13 +133,66 @@ Fix v1 bugs in the legacy code directly. Do not cherry-pick refactor commits.
   audit from `release/1.x` (not the gate). **Checkpoint for user review.**
 - **M2.1** `config_io` v1/v2 resolver; migrate guard/model setup; fix v2 handling.
 - **M2.2** Split models vs permissions; single permission owner (#40).
-- **M2.3** Consolidate command installation; L1 wrappers.
+- **M2.3** Consolidate command installation; L1 wrappers. Keep a single
+  catalog/installer so new command templates are additive data, not code
+  changes in multiple setup paths.
 - **M2.4** Rewrite `setup-vibe` fully in Python; shell becomes a thin wrapper.
+  Compose the command catalog and L0/L1 modules rather than hardcoding command
+  template lists.
 - **M2.5** Dockerfile for OpenCode v2; CI matrix real v1.19.6 + latest v2 with
-  isolated HOME and `--standalone`; architecture tests.
-- **M2.6** Docs/release notes; verify `release/1.x` remains unaffected.
+  isolated HOME and `--standalone`; architecture tests. Make architecture tests
+  discover package modules and public L1 wrappers generically so later modules
+  need only additive expectations.
+- **M2.6** Docs/release notes; verify `release/1.x` remains unaffected. Include
+  a small maintenance fix for policy/template drift: synchronize
+  `policy_version` and access constraints across `docs/agent-policy.md`,
+  root command templates, installed `.opencode/commands/` copies, and
+  `POLICY_VERSION` in `guard-project.py`.
 
-## 9. Risks
+Adversarial review tooling is a separate post-M2 capability (M3); it is not
+required for M2 success criteria. M2.3-M2.5 only need to preserve the soft
+integration points above.
+
+## 9. M3 execution plan (post-M2, separate capability)
+
+Review tooling separates deterministic enforcement (L0/L1) from review judgment
+(agent/human). A script validates records and gates changes; it must not invoke
+models, make network calls, or claim to prove review independence.
+
+- **M3.0** Add L0 `vibe_toolkit/reviews.py` owning the review artifact schema
+  and deterministic rules: review kinds (`design`, `code`), severity/state
+  model, finding dispositions, base/head commit or diff fingerprint and scope
+  paths, staleness detection, path-based review tiers, deferral owner/expiry,
+  and human approval for accepted risks. Support an optional versioned
+  `review-policy.json` owned by this module. Reuse `fsutil` for safe writes and
+  backups and existing parsers; no duplicated JSONC/config/backup helpers. Add
+  unit tests for schema, severity/state rules, tiers, staleness, and versioning.
+- **M3.1** Add L1 `review-project.py` as a thin wrapper with `new`/`scaffold`,
+  `validate`, `status`, and deterministic `gate` commands; define exit codes
+  (`0` pass, `1` missing/stale/blocking findings, `2` usage/config error). No
+  model invocation, Git mutation, or template installation here. Add tests for
+  missing/stale records, blocking findings, accepted-risk rules, and exit codes.
+- **M3.2** Add adversarial review command templates (`review-design.md`,
+  `review-code.md`) through the single command catalog. Prompts are read-only
+  except for creating/updating the review record, challenge assumptions and
+  failure modes/spec deviations/test gaps, and distinguish self-review from
+  independent review. Accepted risks and blocking/high-severity findings require
+  human approval; update guard/setup integration so `--install-commands`
+  installs the templates additively.
+- **M3.3** Add architecture/import tests for the new L0/L1 boundaries and
+  no-duplication contract; ensure M2.5 generic architecture checks cover the
+  new module and wrapper. Add tests for idempotent template installation,
+  policy/review-version consistency, and record writes/backups.
+- **M3.4** Add optional CI gate integration (deterministic `review-project.py
+  gate` only, no model calls) and docs: draft records in `.scratch/reviews/`;
+  gateable records committed under `docs/reviews/` or a configured directory;
+  records become stale when the diff changes after review. Keep human merge
+  approval, CODEOWNERS, and release approval enforced by platform settings;
+  CI enforces artifact completeness/freshness, not the quality of adversarial
+  reasoning. Review prompts must treat diff content as untrusted and avoid
+  echoing secrets.
+
+## 10. Risks
 
 - Refactor breadth: migrate wrapper-first, one capability at a time, keep tests
   green at every step.
@@ -148,11 +201,17 @@ Fix v1 bugs in the legacy code directly. Do not cherry-pick refactor commits.
 - `debug config` is server-backed in v2: one call per operation, cache results,
   use `--standalone` and isolated state in tests.
 - Public CLI drift: parity tests on every wrapper.
+- Review-gate gaming: validate freshness, dispositions, and human approval
+  fields, but rely on platform review/CODEOWNERS for true independence; do not
+  present deterministic checks as proof of review quality.
 
-## 10. Success criteria
+## 11. Success criteria
 
 - All existing tests pass on `main` and `release/1.x`.
 - Architecture tests fail on any duplicated helper, reverse import, or direct
   `debug config` call.
 - The five duplicated capabilities have exactly one implementation each.
 - v1.19.6 and v2.5.1 both pass the setup/guard/model smoke flow.
+- M3 review L0/L1 pass layering and no-duplication checks, remain
+  model-free/deterministic, and `review-project.py gate` rejects missing,
+  stale, or unresolved blocking review records.
