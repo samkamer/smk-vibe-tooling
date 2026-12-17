@@ -24,8 +24,8 @@ For deeper prerequisites and environment details, see the
 Download the archive and checksum from the GitHub releases page:
 
 ```bash
-# Replace <version> with the release you want, e.g. 1.1.0
-VERSION=1.1.0
+# Replace <version> with the release you want, e.g. 1.3.1
+VERSION=1.3.1
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
@@ -122,7 +122,7 @@ Re-download and re-extract over the same directory; the PATH entry does not
 change:
 
 ```bash
-VERSION=1.1.0
+VERSION=1.3.1
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz.sha256"
