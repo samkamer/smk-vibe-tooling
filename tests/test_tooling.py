@@ -5927,3 +5927,113 @@ def test_guard_write_config_dry_run_skips_semantic_verify(tmp_path, monkeypatch)
     assert module.write_config(config, "v1", True, changes) is True
     assert not config.exists()
     assert any(change.startswith("write ") for change in changes)
+
+
+# ---------------------------------------------------------------------------
+# PR B: missing --config parents and malformed overlay input
+# ---------------------------------------------------------------------------
+
+
+def test_setup_global_model_choices_config_missing_parent_created_on_apply(tmp_path):
+    env = _mss_env(tmp_path / "home")
+    target = tmp_path / "nested" / "missing" / "opencode.jsonc"
+
+    dry = run(
+        "setup-global-model-choices.sh", "--config", str(target), "--dry-run",
+        cwd=tmp_path, env=env,
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert str(target) in dry.stdout
+    assert not target.parent.exists()
+
+    result = run(
+        "setup-global-model-choices.sh", "--config", str(target),
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert target.is_file()
+    installed = json.loads(target.read_text())
+    assert installed["model"] == "openrouter/anthropic/claude-sonnet-4.6"
+
+
+def test_setup_global_model_choices_config_normalizes_dotdot(tmp_path):
+    env = _mss_env(tmp_path / "home")
+    existing_dir = tmp_path / "existing"
+    existing_dir.mkdir()
+    target = existing_dir / "opencode.jsonc"
+    weird = tmp_path / "missing" / ".." / "existing" / "opencode.jsonc"
+
+    dry = run(
+        "setup-global-model-choices.sh", "--config", str(weird), "--dry-run",
+        cwd=tmp_path, env=env,
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert str(target) in dry.stdout
+    assert not (tmp_path / "missing").exists()
+
+    result = run(
+        "setup-global-model-choices.sh", "--config", str(weird),
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "missing").exists()
+    assert target.is_file()
+
+
+def test_setup_global_model_choices_relative_config_missing_parent(tmp_path):
+    env = _mss_env(tmp_path / "home")
+    cwd = tmp_path / "workspace"
+    cwd.mkdir()
+    relative = Path("new") / "sub" / "opencode.jsonc"
+
+    result = run(
+        "setup-global-model-choices.sh", "--config", str(relative),
+        cwd=cwd, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (cwd / relative).is_file()
+    assert str(cwd / relative) in result.stdout
+
+
+def test_config_io_overlay_rejects_malformed_existing_config(tmp_path, capsys):
+    module = _load_config_io_module()
+    existing = tmp_path / "opencode.jsonc"
+    original = "{ not valid json"
+    existing.write_text(original)
+    template = tmp_path / "template.jsonc"
+    template.write_text('{"model": "new/model"}\n')
+    out = tmp_path / "out.jsonc"
+
+    assert module.main(["overlay", str(existing), str(template), str(out)]) == 1
+    captured = capsys.readouterr()
+    assert "Error parsing existing config" in captured.err
+    assert existing.read_text() == original
+    assert not out.exists()
+
+
+def test_config_io_overlay_allows_missing_existing_config(tmp_path):
+    module = _load_config_io_module()
+    existing = tmp_path / "missing" / "opencode.jsonc"
+    template = tmp_path / "template.jsonc"
+    template.write_text('{"model": "new/model"}\n')
+    out = tmp_path / "out.jsonc"
+
+    assert module.main(["overlay", str(existing), str(template), str(out)]) == 0
+    assert json.loads(out.read_text())["model"] == "new/model"
+
+
+def test_setup_global_model_choices_overwrite_rejects_malformed_config(tmp_path):
+    env = _mss_env(tmp_path / "home")
+    target = tmp_path / "custom" / "opencode.jsonc"
+    target.parent.mkdir()
+    original = "{ not valid json"
+    target.write_text(original)
+
+    result = run(
+        "setup-global-model-choices.sh", "--config", str(target), "--overwrite",
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 1
+    assert "Error parsing existing config" in result.stderr
+    assert target.read_text() == original
+    assert not (target.parent / "backups").exists()

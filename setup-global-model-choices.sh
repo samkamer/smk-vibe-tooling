@@ -117,10 +117,15 @@ if [ "${SETUP_MODEL_CHOICES_FROM_WRAPPER:-0}" != "1" ]; then
   echo "Warning: setup-global-model-choices.sh is deprecated; use setup-model-choices.sh instead." >&2
 fi
 
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "Error: python3 is required." >&2
+  exit 1
+fi
+
 # Determine config paths: use --config if provided, else apply scope logic
 if [ -n "$CONFIG_PATH" ]; then
-  # Legacy --config path, existing behavior
-  TARGET_FILE="$(cd "$(dirname "$CONFIG_PATH")" && pwd)/$(basename "$CONFIG_PATH")"
+  # Resolve --config lexically without requiring its parent to exist yet.
+  TARGET_FILE="$(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$CONFIG_PATH")"
   CONFIG_DIR="$(dirname "$TARGET_FILE")"
 elif [ "$SCOPE" = "local" ]; then
   # Local project scope
@@ -171,11 +176,6 @@ fi
 
 # Detect CLI version and render the model-only template.
 CLI_VERSION=$(detect_cli_version)
-
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "Error: python3 is required." >&2
-  exit 1
-fi
 
 RENDER_ARGS=(render --format "$CLI_VERSION" --out "$TEMPLATE_FILE")
 if [ "$PROFILE_DEFAULTS" -eq 1 ]; then
