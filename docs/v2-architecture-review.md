@@ -135,7 +135,12 @@ Fix v1 bugs in the legacy code directly. Do not cherry-pick refactor commits.
 - **M2.2** Split models vs permissions; single permission owner (#40).
 - **M2.3** Consolidate command installation; L1 wrappers. Keep a single
   catalog/installer so new command templates are additive data, not code
-  changes in multiple setup paths.
+  changes in multiple setup paths. When adding a command, compare it against
+  existing project/user commands in `.opencode/commands` (including customized
+  files) and OpenCode-provided/built-in commands available to the runtime or
+  documented by the toolkit; detect name/description collisions, never silently
+  overwrite user customizations (backup/ask), and record precedence/limitations
+  when runtime enumeration is unavailable.
 - **M2.4** Rewrite `setup-vibe` fully in Python; shell becomes a thin wrapper.
   Compose the command catalog and L0/L1 modules rather than hardcoding command
   template lists.
@@ -143,56 +148,102 @@ Fix v1 bugs in the legacy code directly. Do not cherry-pick refactor commits.
   isolated HOME and `--standalone`; architecture tests. Make architecture tests
   discover package modules and public L1 wrappers generically so later modules
   need only additive expectations.
-- **M2.6** Docs/release notes; verify `release/1.x` remains unaffected. Include
-  a small maintenance fix for policy/template drift: synchronize
-  `policy_version` and access constraints across `docs/agent-policy.md`,
-  root command templates, installed `.opencode/commands/` copies, and
-  `POLICY_VERSION` in `guard-project.py`.
+- **M2.6** Docs/release notes; verify `release/1.x` remains unaffected. Ship the
+  v2.0 command-first practice layer: add `review-design.md`, `review-code.md`,
+  and `ux-review.md` templates through the single command catalog; document the
+  simple user-authorable command format under `.opencode/commands`; update
+  guard/setup `--install-commands` additively with idempotent install and
+  policy-version tests. Review prompts challenge assumptions, failure modes,
+  spec deviations, and test gaps and distinguish self-review from independent
+  review. The UX prompt covers accessibility, keyboard/screen-reader use,
+  loading/empty/error states, copy/i18n, permissions/consent, and docs; UX is
+  evidence-required with human approval (initially via PR/design
+  record/checklist, not an auto-score). Document coverage minimums as native
+  CI/test-tool configuration.   Include the policy/template drift fix: synchronize `policy_version` and access
+  constraints across `docs/agent-policy.md`, root command templates, installed
+  `.opencode/commands/` copies, and `POLICY_VERSION` in `guard-project.py`. No
+  L0/L1 gate framework, policy schema, parser, or registry in v2.0.
 
-Adversarial review tooling is a separate post-M2 capability (M3); it is not
-required for M2 success criteria. M2.3-M2.5 only need to preserve the soft
-integration points above.
+Engineering-practice tooling is phased across releases. v2.0.0 includes the
+low-cost command-first review/UX practice layer within M2.0-M2.6 (M2.3/M2.6),
+with no evidence/gate framework. M3 begins after v2.0.0: the thin evidence/gate
+layer is deferred to v2.1 if dogfooding shows it is needed, and demand-driven
+extensions are deferred to v2.2+. M4 project-wiki work is separate and targets
+v2.4.0; v2.3 remains a dogfooding/stabilization buffer for M3 extensions.
 
-## 9. M3 execution plan (post-M2, separate capability)
+## 9. M3 execution plan (post-v2 release phasing)
 
-Review tooling separates deterministic enforcement (L0/L1) from review judgment
-(agent/human). A script validates records and gates changes; it must not invoke
-models, make network calls, or claim to prove review independence.
+- **v2.1.0 / M3.0: thin evidence/gate layer (conditional on dogfooding need).**
+  If command-first practices prove insufficient, add one small policy file
+  mapping path globs to required practice IDs and one generic evidence record
+  with fixed generic types: review findings/dispositions, checklist evidence,
+  and threshold metric. Include base/head or diff-fingerprint staleness,
+  waiver/deferral owner+expiry, and human-approval fields. Add one L1
+  `practice-gate.py` (`status`, `validate`, `gate`, `init`) and optional CI
+  invocation. Users add practices via policy plus command template using the
+  generic evidence types (no Python). Coverage native CI remains authoritative;
+  the gate may consume a normalized metric/status but does not execute tests,
+  run commands from policy, or own report parsers. No per-practice L0 adapters
+  or registry.
+- **v2.2+ / M3.1: demand-driven extensions (postponed until justified).**
+  Manifest-driven custom practice definitions, per-practice L0
+  adapters/registries, report-specific coverage parsers, and a broader public
+  extension API are postponed. Add them only after multiple concrete custom
+  practice/report-format use cases demonstrate need; if introduced, version the
+  public format and preserve deterministic, model-free gate behavior and L0/L1
+  layering/no-duplication rules.
 
-- **M3.0** Add L0 `vibe_toolkit/reviews.py` owning the review artifact schema
-  and deterministic rules: review kinds (`design`, `code`), severity/state
-  model, finding dispositions, base/head commit or diff fingerprint and scope
-  paths, staleness detection, path-based review tiers, deferral owner/expiry,
-  and human approval for accepted risks. Support an optional versioned
-  `review-policy.json` owned by this module. Reuse `fsutil` for safe writes and
-  backups and existing parsers; no duplicated JSONC/config/backup helpers. Add
-  unit tests for schema, severity/state rules, tiers, staleness, and versioning.
-- **M3.1** Add L1 `review-project.py` as a thin wrapper with `new`/`scaffold`,
-  `validate`, `status`, and deterministic `gate` commands; define exit codes
-  (`0` pass, `1` missing/stale/blocking findings, `2` usage/config error). No
-  model invocation, Git mutation, or template installation here. Add tests for
-  missing/stale records, blocking findings, accepted-risk rules, and exit codes.
-- **M3.2** Add adversarial review command templates (`review-design.md`,
-  `review-code.md`) through the single command catalog. Prompts are read-only
-  except for creating/updating the review record, challenge assumptions and
-  failure modes/spec deviations/test gaps, and distinguish self-review from
-  independent review. Accepted risks and blocking/high-severity findings require
-  human approval; update guard/setup integration so `--install-commands`
-  installs the templates additively.
-- **M3.3** Add architecture/import tests for the new L0/L1 boundaries and
-  no-duplication contract; ensure M2.5 generic architecture checks cover the
-  new module and wrapper. Add tests for idempotent template installation,
-  policy/review-version consistency, and record writes/backups.
-- **M3.4** Add optional CI gate integration (deterministic `review-project.py
-  gate` only, no model calls) and docs: draft records in `.scratch/reviews/`;
-  gateable records committed under `docs/reviews/` or a configured directory;
-  records become stale when the diff changes after review. Keep human merge
-  approval, CODEOWNERS, and release approval enforced by platform settings;
-  CI enforces artifact completeness/freshness, not the quality of adversarial
-  reasoning. Review prompts must treat diff content as untrusted and avoid
-  echoing secrets.
+## 10. M4 execution plan (v2.4 project-wiki, design + implementation)
 
-## 10. Risks
+Project-wiki work is separate from M2/M3. It uses one committed `wiki/` tree
+(a single project wiki with page groups, not four wikis) and command-first
+templates; no deterministic gate framework is required initially. v2.3 remains
+a dogfooding/stabilization buffer for M3 extensions.
+
+- **v2.4.0 / M4.0: design and contracts (design milestone only).** Finalize the
+  single-wiki structure: `wiki/index.md` plus `requirements/`, `user-stories/`,
+  `project-plan/`, and `architecture-design/` page groups; stable IDs (`REQ-`,
+  `US-`, `MS-`/`ITER-`, `DESIGN-`/`ADR-`), bidirectional links, lifecycle
+  statuses (`draft`/`approved`/`stale`/`superseded`), approval/provenance
+  metadata, and source-of-truth boundaries against `SPEC.md`,
+  `docs/agent-policy.md`, `docs/engineering-practices.md`, and
+  `docs/v2-architecture-review.md`. Define create-or-update command contracts
+  for `/analyse-requirements`, `/build-user-stories`, `/build-project-plan`, and
+  `/build-design`; impact summaries with no silent cross-artifact rewrites;
+  setup scaffold behavior; catalog metadata/discoverability; and security/
+  context-budget rules. No implementation.
+- **v2.4.0 / M4.1: wiki scaffold, requirements, and user stories.** Add
+  idempotent setup scaffolding for the `wiki/` tree/indexes/templates (back up
+  existing custom files; allow opt-out) and register the wiki commands through
+  the single command catalog. Implement `/analyse-requirements` (preserve raw
+  user wording separately from clarifications/constraints/open questions; no
+  self-approval) and `/build-user-stories` (create-or-update) with a concrete
+  rubric: required fields, INVEST, vertical slicing, testable acceptance
+  criteria, Definition of Ready/Done, dependencies/spikes, stable ID links to
+  `REQ-*`, and human approval. Use T-shirt sizing (`XS`-`XL`) with
+  confidence/uncertainty anchors instead of story points; allow `unestimated`;
+  split `XL`/multi-outcome stories. Commands self-check the rubric and report
+  failures/open questions before writing.
+- **v2.4.0 / M4.2: project-plan and architecture-design upserts.** Implement
+  `/build-project-plan` (create-or-update) applying dependency/cross-coupling
+  analysis, milestones -> session-iterations -> releases, exit criteria and
+  verification, risks/buffers, and session-sized bounded slices; and
+  `/build-design` (create-or-update) recording architecture/design decisions
+  and ADR-style context/options/consequences/invariants/security/UX/testing,
+  linked to requirement/story/plan IDs. Both preserve approved content and IDs,
+  propose diffs/impact reports, and never silently rewrite upstream artifacts or
+  mark human approval themselves.
+- **v2.4.0 / M4.3: maintenance and handoff integration.** Add wiki index/ID/link/
+  staleness checks and lightweight `/handoff` wiki-impact pointers plus
+  `/resume` references to only relevant wiki pages; keep the wiki on demand and
+  never auto-load/auto-rewrite it. Deterministic validation is demand-driven and
+  may later reuse the M3 generic gate rather than a new framework.
+- **v2.5+ / M4.4: demand-driven extensions (postponed).** Optional deterministic
+  wiki checks/gate integration, richer template/index automation, or migration
+  helpers are added only if dogfooding proves need; preserve command-first
+  simplicity, human approval, and L0/L1 layering.
+
+## 11. Risks
 
 - Refactor breadth: migrate wrapper-first, one capability at a time, keep tests
   green at every step.
@@ -201,17 +252,53 @@ models, make network calls, or claim to prove review independence.
 - `debug config` is server-backed in v2: one call per operation, cache results,
   use `--standalone` and isolated state in tests.
 - Public CLI drift: parity tests on every wrapper.
-- Review-gate gaming: validate freshness, dispositions, and human approval
-  fields, but rely on platform review/CODEOWNERS for true independence; do not
-  present deterministic checks as proof of review quality.
+- Premature framework cost: do not build manifests/registries/adapters before
+  v2.1 dogfooding proves the need; avoid duplicating native coverage thresholds
+  or platform review approval.
+- Command-first practices are advisory: do not present them as enforced gates
+  until the v2.1 evidence/gate layer exists; keep installed templates and
+  policy version synchronized.
+- Command collisions/overwrites: compare new commands against existing
+  user-added and OpenCode-provided commands; never silently overwrite
+  customized commands; document precedence and limitations when built-ins
+  cannot be enumerated.
+- Wiki staleness/bloat/authority (M4): keep `wiki/index.md` small, pages
+  on-demand and linked to canonical sources; preserve raw requirement wording,
+  stable IDs/backlinks, citations, and human/PR review; no self-approval,
+  secrets/session state, or handoff-driven wiki rewrites.
+- Agile/planning overhead (M4): use concrete story/plan rubrics, T-shirt size +
+  confidence anchors (no story points/false precision), bounded session slices,
+  and avoid ceremony or over-detailed long-range plans.
+- Practice-gate gaming (v2.1+): validate freshness, dispositions, thresholds,
+  and human approval fields, but rely on platform review/CODEOWNERS for true
+  independence; do not present deterministic checks as proof of qualitative
+  review/UX quality. Changing thresholds, exclusions, or waivers is a loosening
+  and requires explicit human approval.
 
-## 11. Success criteria
+## 12. Success criteria
 
 - All existing tests pass on `main` and `release/1.x`.
 - Architecture tests fail on any duplicated helper, reverse import, or direct
   `debug config` call.
 - The five duplicated capabilities have exactly one implementation each.
 - v1.19.6 and v2.5.1 both pass the setup/guard/model smoke flow.
-- M3 review L0/L1 pass layering and no-duplication checks, remain
-  model-free/deterministic, and `review-project.py gate` rejects missing,
-  stale, or unresolved blocking review records.
+- v2.0.0: review/UX command templates and the user-authorable command format
+  docs are installed through the single catalog and tested; command additions
+  detect/report collisions with existing user/OpenCode commands without
+  silently overwriting customizations; no evidence/gate framework is required
+  for release.
+- v2.1.0 / M3.0 (if built): the thin generic gate is layered,
+  model-free/deterministic, and rejects missing/stale review or UX evidence,
+  missing required human approval, and configured threshold failures without
+  per-practice adapters or duplicate config/parser owners; a new
+  instruction-only practice needs no new code.
+- v2.2+ / M3.1 extensions are added only after demonstrated demand and remain
+  deterministic and compatible with the L0/L1 hard contract.
+- v2.4.0 / M4: the single `wiki/` scaffold and four wiki commands are installed
+  through the catalog/setup; requirements/stories/plan/design artifacts use
+  stable IDs/backlinks and create-or-update upserts; story rubric/T-shirt sizing
+  and human approval are enforced by command procedure; plan dependency/impact
+  analysis and handoff/resume wiki pointers work without automatic
+  cross-artifact rewrites or full-wiki context loading.
+- v2.5+ / M4.4 extensions are added only after demonstrated demand and remain
+  command-first, human-approved, and compatible with the L0/L1 hard contract.
