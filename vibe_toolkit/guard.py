@@ -303,6 +303,93 @@ def semantic_problems(
     return problems
 
 
+V1_TO_V2_ACTION = {"bash": "shell", "task": "subagent"}
+
+
+def _v1_permission_to_v2_rules(raw_permission) -> list[dict]:
+    """Convert a V1 permission block (effect or pattern map) to V2 rules."""
+    if isinstance(raw_permission, str):
+        return [{"action": "*", "resource": "*", "effect": raw_permission}]
+    rules: list[dict] = []
+    if not isinstance(raw_permission, dict):
+        return rules
+    for action, value in raw_permission.items():
+        v2_action = V1_TO_V2_ACTION.get(action, action)
+        if isinstance(value, str):
+            rules.append(
+                {"action": v2_action, "resource": "*", "effect": value}
+            )
+        elif isinstance(value, dict):
+            # V1 exact resources override "*"; emit wildcard first for V2
+            # last-match ordering regardless of source dict insertion order.
+            entries = sorted(value.items(), key=lambda item: item[0] != "*")
+            for resource, effect in entries:
+                if isinstance(effect, str):
+                    rules.append(
+                        {
+                            "action": v2_action,
+                            "resource": resource,
+                            "effect": effect,
+                        }
+                    )
+    return rules
+
+
+def _merge_v2_rules(rules: list, migrated: list[dict]) -> list:
+    """Merge migrated rules without weakening any already-effective rule."""
+    baseline = [rule for rule in rules if isinstance(rule, dict)]
+    for rule in migrated:
+        action = rule["action"]
+        resource = rule["resource"]
+        effect = rule["effect"]
+        if action == "*":
+            # Keep a migrated global baseline before existing specific V2 rules
+            # so it cannot override their stronger effects via last-match.
+            rules.insert(0, rule)
+            continue
+        if resource == "*":
+            # Insert before existing rules for this action so existing specific
+            # rules retain precedence under last-match semantics.
+            same_action = [
+                index
+                for index, current in enumerate(rules)
+                if isinstance(current, dict) and current.get("action") == action
+            ]
+            if same_action:
+                rules.insert(same_action[0], rule)
+            else:
+                rules.append(rule)
+            continue
+        current = _last_rule_effect(baseline, action, resource)
+        if current is not None and _effect_meets(current, effect):
+            continue
+        _ensure_v2_rule(rules, action, resource, effect)
+    return rules
+
+
+def _migrate_v1_agents(legacy_agents) -> dict:
+    """Convert V1 ``agent`` entries to the V2 ``agents`` shape."""
+    migrated: dict = {}
+    if not isinstance(legacy_agents, dict):
+        return migrated
+    for name, raw_agent in legacy_agents.items():
+        if not isinstance(raw_agent, dict):
+            migrated[name] = raw_agent
+            continue
+        agent = dict(raw_agent)
+        raw_permission = agent.pop("permission", None)
+        if "disable" in agent:
+            agent["disabled"] = agent.pop("disable")
+        rules = _v1_permission_to_v2_rules(raw_permission)
+        if rules:
+            existing = agent.get("permissions")
+            agent["permissions"] = _merge_v2_rules(
+                list(existing) if isinstance(existing, list) else [], rules
+            )
+        migrated[name] = agent
+    return migrated
+
+
 def apply_policy(
     cfg: dict, permission_format: str, global_cfg: dict | None = None
 ) -> dict:
@@ -310,6 +397,13 @@ def apply_policy(
     if permission_format == "v2":
         existing = out.get("permissions")
         rules = [dict(rule) for rule in existing] if isinstance(existing, list) else []
+        legacy_permission = out.pop("permission", None)
+        if isinstance(legacy_permission, (dict, str)):
+            rules = _merge_v2_rules(
+                rules, _v1_permission_to_v2_rules(legacy_permission)
+            )
+        elif legacy_permission is not None:
+            out["permission"] = legacy_permission
         for desired in V2_PERMISSIONS:
             _ensure_v2_rule(
                 rules,
@@ -320,7 +414,24 @@ def apply_policy(
         out["permissions"] = rules
 
         agents = out.get("agents") if isinstance(out.get("agents"), dict) else {}
+        agents = dict(agents)
+        legacy_agents = out.pop("agent", None)
+        for name, legacy in _migrate_v1_agents(legacy_agents).items():
+            if not isinstance(legacy, dict):
+                if name not in agents:
+                    agents[name] = legacy
+                continue
+            target = dict(agents[name]) if isinstance(agents.get(name), dict) else {}
+            merged = deep_merge(legacy, target)
+            if isinstance(target.get("permissions"), list) and isinstance(
+                legacy.get("permissions"), list
+            ):
+                merged["permissions"] = _merge_v2_rules(
+                    list(target["permissions"]), legacy["permissions"]
+                )
+            agents[name] = merged
         explore = agents.get("explore") if isinstance(agents.get("explore"), dict) else {}
+        explore = dict(explore)
         perms = (
             list(explore["permissions"])
             if isinstance(explore.get("permissions"), list)

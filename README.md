@@ -30,7 +30,7 @@ vibe-toolkit.setup-vibe
 ### tar.gz (quick)
 
 ```bash
-VERSION=2.0.0
+VERSION=2.0.1
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
 mkdir -p ~/.local/opt/vibe-toolkit
@@ -58,6 +58,9 @@ zdrcompliant-model-search # Search ZDR-compliant models
 
 `setup-global-model-choices` is deprecated: it still works, but prefer
 `setup-model-choices` (pass `--global` for the old global-config behavior).
+`setup-global-model-choices`, `select-openrouter-models-optimized-for-cost.py`,
+and hidden `recommend-models.py --save`/`--auto-select` aliases are scheduled for
+removal in v3.0.0.
 
 Setup and guard entry points also accept `--version` to print the toolkit and
 installed OpenCode versions (`python3 toolkit_version.py` prints the same data;
@@ -129,7 +132,9 @@ setup-vibe --global-models --global-commands
 - [`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md) — full workflow guide (all users)
 - [`docs/compatibility.md`](docs/compatibility.md) — toolkit/OpenCode compatibility matrix
 - [`docs/commands.md`](docs/commands.md) — slash commands and simple user-authorable format
+- [`docs/release-notes-2.0.1.md`](docs/release-notes-2.0.1.md) — v2.0.1 release notes
 - [`docs/release-notes-2.0.0.md`](docs/release-notes-2.0.0.md) — v2.0.0 release notes
+- [`contributors.md`](contributors.md) — contribution guide and repository protection checklist
 - [`guard-project.md`](guard-project.md) — project guardrails reference
 - [`SPEC.md`](SPEC.md) — technical specification (repo only)
 

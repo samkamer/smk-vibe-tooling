@@ -365,7 +365,11 @@ def main() -> int:
     parser.add_argument(
         "--install-commands",
         action="store_true",
-        help="Also install/update the handoff, resume, and guard-project command files.",
+        help=(
+            "Also install/update the toolkit command catalog (handoff, resume, "
+            "guard-project, adopt-best-practices, review-design, review-code, "
+            "ux-review, and auto variants)."
+        ),
     )
     parser.add_argument(
         "--dry-run",

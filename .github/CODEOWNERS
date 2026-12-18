@@ -1,0 +1,10 @@
+# Sensitive paths requiring maintainer review.
+/guard-project.py                  @samkamer
+/vibe_toolkit/guard.py             @samkamer
+/vibe_toolkit/commands.py          @samkamer
+/.github/CODEOWNERS                @samkamer
+/.github/workflows/                @samkamer
+/scripts/build_release_tarball.sh  @samkamer
+/Dockerfile                        @samkamer
+/snapcraft.yaml                    @samkamer
+/docs/agent-policy.md              @samkamer
