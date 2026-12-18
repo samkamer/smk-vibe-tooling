@@ -30,8 +30,10 @@ The guard is idempotent and will:
 - merge an OpenCode permission policy into `opencode.jsonc` (V1 `permission`
   now, V2 `permissions` when the installed CLI supports it);
 - write `docs/agent-policy.md` with the external-access reason protocol;
-- with `--install-commands`, install/update `handoff`, `resume`, `handoff-auto`,
-  `resume-auto`, `guard-project`, and `adopt-best-practices` command templates.
+- with `--install-commands`, additively install/update the catalog command
+  templates (`handoff`, `resume`, `handoff-auto`, `resume-auto`, `guard-project`,
+  `adopt-best-practices`, `review-design`, `review-code`, and `ux-review`) while
+  preserving unrelated user-authored commands.
 
 Do not weaken existing permissions or overwrite unrelated config keys. Report
 the permission format emitted, files created, and any validation warning.

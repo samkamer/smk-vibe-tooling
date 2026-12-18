@@ -23,11 +23,12 @@ Write `.handoff.md` using these exact Markdown sections:
     - <bullet list of concrete changes + commit hash if committed>
 
     ## Access & Environment Constraints
-    - Workspace root: <absolute project path> (no read/write outside without approval + reason)
+    - Workspace root: <absolute project path> (no read/write/execute outside without approval)
+    - External access: before asking state absolute path/command, read vs write, why, scope/duration, and rejected local alternative
     - Allowed scratch: .scratch/{tmp,cache,toolchains,logs}
-    - Never: ~/.ssh, ~/.aws, ~/.gnupg, ~/.config, other repos, /etc, /var
-    - System tools: read/execute allowed; no installs/sudo without approval
-    - Sub-agents: same rules; explore read-only
+    - Never: ~/.ssh, ~/.aws, ~/.gnupg, ~/.config, ~/.local/share, other repos, /etc, /var (secrets stay denied)
+    - System tools: read/execute allowed; no global installs/sudo or global OpenCode config edits without approval
+    - Sub-agents: inherit these rules; explore read-only (no shell), no further sub-agents without approval
     - policy_version: 2
 
     ## Active File Map (Read Directly on Resume)

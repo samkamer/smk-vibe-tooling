@@ -5203,10 +5203,12 @@ def test_release_tarball_includes_all_command_templates(tmp_path):
     archive = dist / "vibe-toolkit-0.0.0-test.tar.gz"
     with tarfile.open(archive) as tar:
         names = set(tar.getnames())
-    for name in ("handoff.md", "resume.md", "handoff-auto.md", "resume-auto.md", "guard-project.md", "adopt-best-practices.md"):
+    for name in COMMAND_FILES:
         assert f"vibe-toolkit-0.0.0-test/tools/{name}" in names
     assert "vibe-toolkit-0.0.0-test/tools/vibe_toolkit/__init__.py" in names
     assert "vibe-toolkit-0.0.0-test/docs/engineering-practices.md" in names
+    for name in ("commands.md", "release-notes-2.0.0.md"):
+        assert f"vibe-toolkit-0.0.0-test/docs/{name}" in names
 
 
 def test_guard_generated_policy_docs_match_embedded_constants():
@@ -6936,8 +6938,23 @@ def test_m25_dockerfile_ci_matrix_and_snap_layout():
 
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "ARG OPENCODE_VERSION=2.5.1" in dockerfile
-    assert "https://opencode.ai/v2/install" in dockerfile
-    assert "https://opencode.ai/install" in dockerfile
+    assert (
+        "ARG OPENCODE_V1_TARBALL_SHA256="
+        "47734e08968b30cc22a0bffb6d9feeed76ad4aa743213a12122040392d09a057"
+        in dockerfile
+    )
+    assert (
+        "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}"
+        in dockerfile
+    )
+    assert "opencode-linux-x64.tar.gz" in dockerfile
+    assert "SHA256SUMS" in dockerfile
+    assert "sha256sum -c" in dockerfile
+    assert "opencode-linux-x64.tar.gz sha256:" in dockerfile
+    assert "package/bin/opencode" in dockerfile
+    assert "opencode.ai/install" not in dockerfile
+    assert "opencode.ai/v2/install" not in dockerfile
+    assert "| bash" not in dockerfile
     assert "opencode --version" in dockerfile
     assert "/opt/vibe-toolkit" in dockerfile
 
@@ -7003,3 +7020,148 @@ def test_snapcraft_maps_all_tracked_root_markdown():
             snapcraft,
             re.MULTILINE,
         ), f"snapcraft organize missing mapping for tracked root doc {name}"
+
+
+# ---------------------------------------------------------------------------
+# M2.6: command-first practice layer, policy/template drift
+# ---------------------------------------------------------------------------
+
+
+def test_m26_practice_command_templates_cover_required_topics():
+    catalogs, _, _ = _load_commands_module()
+    specs = {spec.name: spec for spec in catalogs.COMMAND_CATALOG}
+    for name in ("review-design", "review-code", "ux-review"):
+        assert name in specs
+        assert (REPO_ROOT / f"{name}.md").is_file()
+
+    for name in ("review-design.md", "review-code.md"):
+        text = (REPO_ROOT / name).read_text(encoding="utf-8").lower()
+        for phrase in (
+            "assumption",
+            "failure mode",
+            "spec deviation",
+            "test gap",
+            "self-review",
+            "independent review",
+        ):
+            assert phrase in text, (name, phrase)
+
+    ux = (REPO_ROOT / "ux-review.md").read_text(encoding="utf-8").lower()
+    for phrase in (
+        "accessibility",
+        "keyboard",
+        "screen-reader",
+        "loading",
+        "empty",
+        "error",
+        "i18n",
+        "permission",
+        "consent",
+        "documentation",
+        "evidence",
+        "human",
+        "no automated score",
+    ):
+        assert phrase in ux, phrase
+
+
+def test_m26_policy_version_and_access_constraints_drift_synced():
+    import re
+
+    guard = _load_guard_project_module()
+    policy = (REPO_ROOT / "docs" / "agent-policy.md").read_text(encoding="utf-8")
+    match = re.search(r"policy_version:\s*(\d+)", policy)
+    assert match is not None
+    assert int(match.group(1)) == guard.POLICY_VERSION
+
+    for name in ("handoff.md", "handoff-auto.md"):
+        text = (REPO_ROOT / name).read_text(encoding="utf-8")
+        assert f"policy_version: {guard.POLICY_VERSION}" in text
+        assert "External access:" in text
+    for name in ("resume.md", "resume-auto.md"):
+        text = (REPO_ROOT / name).read_text(encoding="utf-8")
+        assert f"policy_version: {guard.POLICY_VERSION}" in text
+        assert "Apply Access Constraints" in text
+
+    for denied in (
+        "~/.ssh",
+        "~/.aws",
+        "~/.gnupg",
+        "~/.config",
+        "~/.local/share",
+        "/etc",
+        "/var",
+    ):
+        assert denied in policy
+        for name in ("handoff.md", "handoff-auto.md", "resume.md", "resume-auto.md"):
+            assert denied in (REPO_ROOT / name).read_text(encoding="utf-8"), (
+                name,
+                denied,
+            )
+
+    assert f"policy_version: {guard.POLICY_VERSION}" in guard.POLICY_DOC.format(
+        policy_version=guard.POLICY_VERSION
+    )
+    assert f"policy_version: {guard.POLICY_VERSION}" in guard.PRACTICES_DOC.format(
+        policy_version=guard.POLICY_VERSION
+    )
+
+
+def test_m26_installed_command_copies_match_root_and_policy(tmp_path):
+    _, commands, _ = _load_commands_module()
+    guard = _load_guard_project_module()
+    target = tmp_path / ".opencode" / "commands"
+    report = commands.install_commands(target)
+    assert not report.backed_up
+    assert not report.skipped
+    for name in COMMAND_FILES:
+        installed = target / name
+        assert installed.read_bytes() == (REPO_ROOT / name).read_bytes()
+        if name in ("handoff.md", "handoff-auto.md", "resume.md", "resume-auto.md"):
+            assert f"policy_version: {guard.POLICY_VERSION}" in installed.read_text(
+                encoding="utf-8"
+            )
+
+    repo_copies = REPO_ROOT / ".opencode" / "commands"
+    if repo_copies.is_dir():
+        for name in COMMAND_FILES:
+            assert (repo_copies / name).read_bytes() == (
+                REPO_ROOT / name
+            ).read_bytes(), f"stale installed command copy: {repo_copies / name}"
+
+
+def test_m26_guard_install_commands_is_additive_and_idempotent(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    commands_dir = project / ".opencode" / "commands"
+    commands_dir.mkdir(parents=True)
+    custom = commands_dir / "custom-review.md"
+    custom_text = "---\ndescription: local custom command\n---\nkeep me\n"
+    custom.write_text(custom_text, encoding="utf-8")
+    env = _init_env(tmp_path)
+
+    first = run(
+        "guard-project.py",
+        "--project-root", str(project),
+        "--install-commands",
+        "--dry-run",
+        cwd=project, env=env,
+    )
+    assert first.returncode == 0, first.stderr
+    assert custom.read_text(encoding="utf-8") == custom_text
+    assert not (project / ".opencode" / "commands" / "review-design.md").exists()
+
+    for _ in range(2):
+        result = run(
+            "guard-project.py",
+            "--project-root", str(project),
+            "--install-commands",
+            cwd=project, env=env,
+        )
+        assert result.returncode == 0, result.stderr
+        for name in COMMAND_FILES:
+            assert (commands_dir / name).read_bytes() == (
+                REPO_ROOT / name
+            ).read_bytes()
+        assert custom.read_text(encoding="utf-8") == custom_text
+        assert not (commands_dir / "backups").exists()

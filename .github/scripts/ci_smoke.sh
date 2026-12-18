@@ -143,6 +143,9 @@ printf '%s\n' "$guard_output"
 printf '%s\n' "$guard_output" | grep -q "permission format: v${expected_major}"
 assert_config "$guard_project/opencode.jsonc" "$expected_major" guard
 test -f "$guard_project/.opencode/commands/handoff.md"
+test -f "$guard_project/.opencode/commands/review-design.md"
+test -f "$guard_project/.opencode/commands/review-code.md"
+test -f "$guard_project/.opencode/commands/ux-review.md"
 
 setup_project="$WORK/project-setup"
 make_project "$setup_project"
@@ -153,6 +156,8 @@ assert_config "$setup_project/opencode.jsonc" "$expected_major" setup
 test -f "$setup_project/candidate_models.json"
 test -f "$setup_project/docs/agent-policy.md"
 test -f "$setup_project/.opencode/commands/handoff.md"
+test -f "$setup_project/.opencode/commands/review-code.md"
+test -f "$setup_project/.opencode/commands/ux-review.md"
 
 (cd "$setup_project" && python3 -m vibe_toolkit.config_io validate "$setup_project/opencode.jsonc")
 

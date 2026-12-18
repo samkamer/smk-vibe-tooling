@@ -47,6 +47,18 @@ COMMAND_CATALOG: tuple[CommandSpec, ...] = (
         "adopt-best-practices.md",
         "Recommend project-specific SWE best practices + human-in-the-loop gates, then (with approval) file issues",
     ),
+    CommandSpec(
+        "review-design.md",
+        "Review a design proposal for assumptions, failure modes, spec deviations, and test gaps",
+    ),
+    CommandSpec(
+        "review-code.md",
+        "Review code changes for assumptions, failure modes, spec deviations, and test gaps",
+    ),
+    CommandSpec(
+        "ux-review.md",
+        "Evidence-required UX review covering accessibility, states, copy/i18n, consent, and docs",
+    ),
 )
 
 COMMAND_FILES: tuple[str, ...] = tuple(spec.filename for spec in COMMAND_CATALOG)

@@ -20,14 +20,21 @@ cp "${ROOT}"/*.sh "${ROOT}"/*.py "${BUILD}/tools/"
 cp -R "${ROOT}/vibe_toolkit" "${BUILD}/tools/vibe_toolkit"
 cp "${ROOT}/VERSION" "${BUILD}/tools/"
 # Working copies of the command templates (installers read them from SCRIPT_DIR).
-cp "${ROOT}/handoff.md" "${ROOT}/resume.md" "${ROOT}/handoff-auto.md" "${ROOT}/resume-auto.md" "${ROOT}/guard-project.md" "${ROOT}/adopt-best-practices.md" "${BUILD}/tools/"
+COMMAND_TEMPLATES=(handoff.md resume.md handoff-auto.md resume-auto.md guard-project.md adopt-best-practices.md review-design.md review-code.md ux-review.md)
+for template in "${COMMAND_TEMPLATES[@]}"; do
+  cp "${ROOT}/${template}" "${BUILD}/tools/"
+done
 # Example candidate file for reference.
 cp "${ROOT}/candidate_models.example.json" "${BUILD}/tools/"
 
 # User-facing docs bundled in the archive.
-cp "${ROOT}/INSTALL_TARBALL.md" "${ROOT}/opencode_toolkit_getting_started_guide.md" "${ROOT}/guard-project.md" "${ROOT}/docs/engineering-practices.md" "${ROOT}/docs/compatibility.md" "${BUILD}/docs/"
+cp "${ROOT}/INSTALL_TARBALL.md" "${ROOT}/opencode_toolkit_getting_started_guide.md" "${ROOT}/guard-project.md" "${ROOT}/docs/engineering-practices.md" "${ROOT}/docs/compatibility.md" "${ROOT}/docs/commands.md" "${ROOT}/docs/release-notes-2.0.0.md" "${BUILD}/docs/"
 # Reference copies of the templates alongside the docs.
-cp "${ROOT}/handoff.md" "${ROOT}/resume.md" "${ROOT}/handoff-auto.md" "${ROOT}/resume-auto.md" "${ROOT}/adopt-best-practices.md" "${BUILD}/docs/"
+for template in "${COMMAND_TEMPLATES[@]}"; do
+  if [ "$template" != "guard-project.md" ]; then
+    cp "${ROOT}/${template}" "${BUILD}/docs/"
+  fi
+done
 
 # Root README (choice page).
 cp "${ROOT}/README.md" "${BUILD}/README.md"
