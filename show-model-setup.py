@@ -25,17 +25,14 @@ from pathlib import Path
 from typing import Optional
 
 from toolkit_version import TOOLKIT_VERSION
-from opencode_config import (
-    extract_configured_models,
-    deep_merge,
-)
 from vibe_toolkit.config_io import (
+    deep_merge,
     find_config_file,
     global_config_path,
     home_base,
     load_config,
 )
-from vibe_toolkit.models import configured_model_entries
+from vibe_toolkit.models import configured_model_entries, extract_configured_models
 
 
 def _state_home() -> Path:

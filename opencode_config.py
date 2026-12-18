@@ -1,192 +1,57 @@
 """
-Shared configuration utilities for Vibe toolkit.
+Compatibility shim for shared config helpers moved into ``vibe_toolkit``.
 
-Exports:
-  - get_opencode_home: Get the OpenCode config home dir (snap-aware)
-  - get_opencode_config_home: Get the OpenCode config dir (snap-aware)
-  - strip_jsonc: Remove comments and trailing commas from JSONC
-  - extract_configured_models: Extract configured model entries from a config file
-  - deep_merge: Recursively merge dictionaries
-  - backup_file: Create timestamped backup of a file
-  - validate_config_with_opencode_cli: Validate JSONC with installed CLI
-  - CANDIDATE_MODELS: List of recommended model IDs
-  - MODEL_TIERS: Partition models into cost/capability tiers
-  - validate_candidates: Permissive validator for candidate model override file
+The canonical owners are:
+  - ``vibe_toolkit.catalogs``: ``CANDIDATE_MODELS``, ``MODEL_TIERS``
+  - ``vibe_toolkit.config_io``: JSONC parsing, paths, config validation
+  - ``vibe_toolkit.models``: configured-model extraction and candidate validation
+  - ``vibe_toolkit.fsutil``: file backup primitives
 """
 
-import json
-import os
 import sys
 from pathlib import Path
 
-try:
-    from vibe_toolkit.config_io import (
-        config_home,
-        deep_merge,
-        strip_jsonc,
-        validate_config_text,
-    )
-    from vibe_toolkit.fsutil import backup_file as _backup_file
-    from vibe_toolkit.models import configured_model_entries
-except ModuleNotFoundError:  # loaded via importlib without the repo root on sys.path
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from vibe_toolkit.config_io import (
-        config_home,
-        deep_merge,
-        strip_jsonc,
-        validate_config_text,
-    )
-    from vibe_toolkit.fsutil import backup_file as _backup_file
-    from vibe_toolkit.models import configured_model_entries
+_ROOT = Path(__file__).resolve().parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
 
+from vibe_toolkit.catalogs import CANDIDATE_MODELS, MODEL_TIERS  # noqa: E402,F401
+from vibe_toolkit.config_io import (  # noqa: E402,F401
+    config_home,
+    deep_merge,
+    get_opencode_config_home,
+    get_opencode_home,
+    strip_jsonc,
+    validate_config_text,
+)
+from vibe_toolkit.fsutil import backup_file as _backup_file  # noqa: E402
+from vibe_toolkit.models import (  # noqa: E402,F401
+    configured_model_entries,
+    extract_configured_models,
+    validate_candidates,
+)
 
-CANDIDATE_MODELS = [
-    # ZDR-compliant Flash & Reasoning models
-    "deepseek/deepseek-v4.1-flash-1017",
-    "z-ai/glm-5.3-flash",
-    "openai/gpt-oss-120b",
-    # Anthropic Claude 4.6 / 4.5
-    "anthropic/claude-sonnet-4.6",
-    "anthropic/claude-opus-4.6",
-    "anthropic/claude-haiku-4.5",
-    # OpenAI GPT-5.4
-    "openai/gpt-5.4",
-    "openai/gpt-5.4-mini",
-    # Google Gemini 3 / 3.1
-    "google/gemini-3.1-pro-preview",
-    "google/gemini-3-flash-preview",
-    # Qwen 3 Coder & Qwen 3.5
-    "qwen/qwen3-coder",
-    "qwen/qwen3-coder-next",
-    "qwen/qwen3.5-397b-a17b",
-    # DeepSeek V3.2
-    "deepseek/deepseek-v3.2",
+__all__ = [
+    "CANDIDATE_MODELS",
+    "MODEL_TIERS",
+    "backup_file",
+    "config_home",
+    "configured_model_entries",
+    "deep_merge",
+    "extract_configured_models",
+    "get_opencode_config_home",
+    "get_opencode_home",
+    "strip_jsonc",
+    "validate_candidates",
+    "validate_config_with_opencode_cli",
 ]
 
 
-def get_opencode_home() -> Path:
-    """
-    Get the OpenCode home directory, accounting for snap confinement.
-    
-    In a snap environment, $SNAP_REAL_HOME points to the user's real home;
-    otherwise, uses ~/.local/share/opencode.
-    
-    Returns the path to ~/.local/share/opencode (or $SNAP_REAL_HOME/.local/share/opencode).
-    """
-    snap_real_home = os.environ.get("SNAP_REAL_HOME")
-    if snap_real_home:
-        # Running in snap: use the real user home
-        base = Path(snap_real_home)
-    else:
-        # Normal environment
-        base = Path.home()
-    
-    return base / ".local" / "share" / "opencode"
-
-
-def get_opencode_config_home() -> Path:
-    """
-    Get the OpenCode config home directory, accounting for snap/XDG paths.
-
-    Honors $SNAP_REAL_HOME, then $XDG_CONFIG_HOME, otherwise ~/.config/opencode.
-    """
-    return config_home() / "opencode"
-
-
-# Capability tiers for auto-selection: partition candidates by cost/capability.
-
-# Used by --auto-select to pick complex (frontier) vs routine/explore (cheap).
-MODEL_TIERS = {
-    "frontier": [
-        "anthropic/claude-sonnet-4.6",
-        "anthropic/claude-opus-4.6",
-        "openai/gpt-5.4",
-        "google/gemini-3.1-pro-preview",
-        "qwen/qwen3.5-397b-a17b",
-        "deepseek/deepseek-v3.2",
-    ],
-    "cheap": [
-        "deepseek/deepseek-v4.1-flash-1017",
-        "z-ai/glm-5.3-flash",
-        "openai/gpt-oss-120b",
-        "anthropic/claude-haiku-4.5",
-        "openai/gpt-5.4-mini",
-        "google/gemini-3-flash-preview",
-        "qwen/qwen3-coder",
-        "qwen/qwen3-coder-next",
-    ],
-}
-
-
-def extract_configured_models(config_path: Path) -> list[tuple[str, str]]:
-    """Return list of (config_key_path, model_id) tuples from opencode.jsonc.
-
-    Raises FileNotFoundError if the config file does not exist.
-    Raises json.JSONDecodeError if the config is malformed.
-    """
-    if not config_path.exists():
-        raise FileNotFoundError(f"Config file not found at: {config_path}")
-
-    raw = config_path.read_text(encoding="utf-8")
-    cfg = json.loads(strip_jsonc(raw))
-    return [
-        (".".join(parts), model)
-        for parts, model in configured_model_entries(cfg)
-    ]
-
-
 def backup_file(file_path: Path) -> Path:
-    """
-    Create a timestamped backup of file_path in the same directory.
-    
-    Returns the backup file path.
-    Raises FileNotFoundError if file_path does not exist.
-    """
+    """Create a timestamped backup in the source file's directory."""
     return _backup_file(file_path, backup_dir=file_path.parent)
 
 
 def validate_config_with_opencode_cli(config_text: str) -> tuple[bool, str]:
-    """
-    Validate JSONC with the installed opencode CLI.
-    
-    Returns: (is_valid, detail_message)
-    - If CLI is not available, returns (True, "opencode CLI unavailable; skipped validation")
-    - If valid, returns (True, "valid")
-    - If invalid, returns (False, error_detail)
-    """
+    """Validate JSONC with the installed OpenCode CLI; missing CLI is skipped."""
     return validate_config_text(config_text)
-
-
-def validate_candidates(override_file: Path) -> tuple[bool, str]:
-    """
-    Validate candidate override file (permissive JSON).
-    
-    Checks:
-    - File exists and is readable
-    - Parses as valid JSON
-    - If "models" key exists, it's a list of strings
-    
-    Returns: (is_valid, detail_message)
-    """
-    if not override_file.exists():
-        return False, f"File not found: {override_file}"
-    
-    try:
-        text = override_file.read_text(encoding="utf-8")
-        data = json.loads(strip_jsonc(text))
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        return False, f"JSON parse error: {exc}"
-    
-    if not isinstance(data, dict):
-        return False, "Root must be a JSON object"
-    
-    # Permissive: allow any keys; only validate "models" if present
-    if "models" in data:
-        models = data["models"]
-        if not isinstance(models, list):
-            return False, "'models' key must be a list"
-        for idx, item in enumerate(models):
-            if not isinstance(item, str):
-                return False, f"'models[{idx}]' must be a string, got {type(item).__name__}"
-    
-    return True, "valid"

@@ -9,7 +9,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from opencode_sessions import (
+from vibe_toolkit.config_io import get_opencode_home
+from vibe_toolkit.sessions import (
     assistant_intervals,
     connect_readonly,
     expand_with_subagents,
@@ -17,7 +18,6 @@ from opencode_sessions import (
     summed_interval_ms,
     union_interval_ms,
 )
-from opencode_config import get_opencode_home
 from toolkit_version import TOOLKIT_VERSION
 
 

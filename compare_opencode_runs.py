@@ -13,8 +13,8 @@ import sys
 import time
 from pathlib import Path
 
-from opencode_sessions import connect_readonly, expand_with_subagents
-from opencode_config import get_opencode_home
+from vibe_toolkit.config_io import get_opencode_home
+from vibe_toolkit.sessions import connect_readonly, expand_with_subagents
 from toolkit_version import TOOLKIT_VERSION
 
 

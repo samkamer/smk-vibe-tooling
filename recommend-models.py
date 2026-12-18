@@ -25,13 +25,14 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from opencode_config import (
-    MODEL_TIERS,
-    get_opencode_config_home,
-    get_opencode_home,
-    extract_configured_models,
+from vibe_toolkit.catalogs import MODEL_TIERS
+from vibe_toolkit.config_io import get_opencode_config_home, get_opencode_home
+from vibe_toolkit.models import extract_configured_models
+from vibe_toolkit.sessions import (
+    connect_readonly,
+    expand_with_subagents,
+    fetch_recent_root_sessions,
 )
-from opencode_sessions import connect_readonly, expand_with_subagents, fetch_recent_root_sessions
 from toolkit_version import TOOLKIT_VERSION
 
 DEFAULT_SAVE_PATH = Path("candidate_models.json")

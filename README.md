@@ -10,24 +10,19 @@ selection, guardrails, and slash commands.
 | **tar.gz** | Primary: any system, no snap, or custom location | [INSTALL_TARBALL.md](INSTALL_TARBALL.md) |
 | **Snap** | Secondary; currently on ice | [INSTALL_SNAP.md](INSTALL_SNAP.md) |
 
-The tar.gz channel is the primary distribution. Snap packaging is currently on
-ice; use tar.gz unless you already have a working snap install. After
-installing, read the full workflow guide:
-[`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md).
+Read the [Quickstart](docs/quickstart.md) after installing. For the full
+workflow, scenarios, telemetry, backup, and troubleshooting guide, see
+[`docs/user-guide.md`](docs/user-guide.md).
 
-**OpenCode v1 vs v2:** toolkit 2.x supports OpenCode v1.19.6+ and OpenCode v2;
-toolkit 1.x supports OpenCode v1 only and refuses real writes on OpenCode v2.
-See [`docs/compatibility.md`](docs/compatibility.md) for the full matrix.
+OpenCode version support and the compatibility matrix live in
+[`docs/compatibility.md`](docs/compatibility.md); toolkit 2.x targets
+OpenCode v2 while remaining compatible with supported v1 releases.
 
-### Snap (quick)
+## Minimal Install
 
-```bash
-snap install vibe-toolkit
-vibe-toolkit.setup-vibe --dry-run
-vibe-toolkit.setup-vibe
-```
-
-### tar.gz (quick)
+**tar.gz (primary):** download, verify, extract, and add `tools/` to `PATH` —
+see [INSTALL_TARBALL.md](INSTALL_TARBALL.md) for checksum verification and
+upgrading.
 
 ```bash
 VERSION=2.0.1
@@ -37,120 +32,92 @@ mkdir -p ~/.local/opt/vibe-toolkit
 tar xzf "vibe-toolkit-${VERSION}.tar.gz" -C ~/.local/opt/vibe-toolkit --strip-components=1
 echo 'export PATH="$PATH:$HOME/.local/opt/vibe-toolkit/tools"' >> ~/.bashrc
 source ~/.bashrc
-setup-vibe.sh --help
 ```
 
-## Available Commands
+**Snap (secondary):** see [INSTALL_SNAP.md](INSTALL_SNAP.md) for strict
+confinement connections and Snap-prefixed command names.
 
-Snap runs commands as `vibe-toolkit.<command>`; tar.gz runs them by their plain
-name (`<command>`). Each supports `--help`.
+## First Run
+
+Preview and apply project setup:
 
 ```bash
-setup-vibe                # One-command greenfield setup
-recommend-models          # Model selection and cost analysis
-setup-model-choices       # Install model choices (project-local by default)
-show-model-setup          # Show global/local/effective model config
-guard-project             # Project guardrails setup
-compare-opencode-runs     # Compare session costs
-active-compute-time       # Report assistant message timing
-zdrcompliant-model-search # Search ZDR-compliant models
+setup-vibe.sh --dry-run       # snap: vibe-toolkit.setup-vibe --dry-run
+setup-vibe.sh                 # snap: vibe-toolkit.setup-vibe
 ```
 
-`setup-global-model-choices` is deprecated: it still works, but prefer
-`setup-model-choices` (pass `--global` for the old global-config behavior).
-`setup-global-model-choices`, `select-openrouter-models-optimized-for-cost.py`,
-and hidden `recommend-models.py --save`/`--auto-select` aliases are scheduled for
-removal in v3.0.0.
+For an existing project or manual control, follow
+[Quickstart Option B](docs/quickstart.md#option-b-existing-project-or-manual-setup).
 
-Setup and guard entry points also accept `--version` to print the toolkit and
-installed OpenCode versions (`python3 toolkit_version.py` prints the same data;
-`--json` is available for scripts).
+## Choose Your Path
 
-## Scenarios
+| Need | Start here |
+| --- | --- |
+| Greenfield project, fastest setup | [Quickstart](docs/quickstart.md) |
+| Existing project or manual model/guard setup | [Quickstart Option B](docs/quickstart.md#option-b-existing-project-or-manual-setup) / [User Guide](docs/user-guide.md) |
+| Model selection, cost analysis, and telemetry | [User Guide](docs/user-guide.md) |
+| Slash commands, collisions, or custom commands | [docs/commands.md](docs/commands.md) |
+| Project guardrails and access rules | [guard-project.md](guard-project.md), [docs/agent-policy.md](docs/agent-policy.md) |
+| Engineering practices and HITL doctrine | [docs/engineering-practices.md](docs/engineering-practices.md) |
+| Contributing or repository protections | [contributors.md](contributors.md) |
 
-### New Project (Greenfield)
-```bash
-mkdir my-project && cd my-project
-git init
-setup-vibe            # snap: vibe-toolkit.setup-vibe
-```
-
-### Existing Project
-```bash
-cd existing-project
-setup-vibe --global-models
-```
-
-### Dry-run (No Changes)
-```bash
-cd my-project
-setup-vibe --dry-run
-# View the plan, then run without --dry-run to apply
-```
-
-## Configuration
-
-- **Local setup (default):** writes to `.opencode/` in the current project.
-- **Global setup:** `--global-models --global-commands` writes to
-  `~/.config/opencode/`.
+## Toolkit Entrypoints
 
 ```bash
-setup-vibe --global-models --global-commands
+setup-vibe.sh               # One-command setup (plan -> confirm)
+recommend-models.py         # Model selection and cost analysis
+setup-model-choices.sh      # Install model choices (project-local by default)
+show-model-setup.py         # Show global/local/effective model config
+guard-project.py            # Project guardrails setup
+setup-handoff.sh            # Install local command catalog
+global-handoff-setup.sh     # Install global command catalog
+compare_opencode_runs.py    # Compare session costs
+active_compute_time.py      # Report assistant message timing
+zdrcompliant-model-search.sh # Search ZDR-compliant models
 ```
 
-## Features
+Each entrypoint supports `--help` and `--version` where applicable. See
+[`docs/user-guide.md`](docs/user-guide.md) for full command details. The
+deprecated `setup-global-model-choices.sh`,
+`select-openrouter-models-optimized-for-cost.py`, and hidden
+`recommend-models.py --save`/`--auto-select` aliases are scheduled for removal
+in v3.0.0; see [CHANGELOG.md](CHANGELOG.md).
 
-- **Automatic Model Selection** — analyzes recent OpenCode sessions and recommends
-  frontier/cheap model tiers with cost estimates.
-- **Project Guardrails** — creates `.scratch/`, merges a hardened permission
-  policy, writes `docs/agent-policy.md` and `docs/engineering-practices.md`,
-  and installs `.opencode/` command templates with `--install-commands`.
-- **Slash Commands** — `handoff`, `handoff-auto`, `resume`, `resume-auto`,
-  `guard-project`, `adopt-best-practices`, `review-design`, `review-code`, and
-  `ux-review` templates. See [`docs/commands.md`](docs/commands.md) for the
-  simple user-authorable command format under `.opencode/commands`.
-- **Cost Analysis** — compare model costs across sessions, track active compute
-  time, and find ZDR-compliant models.
-- **Offline-friendly** — catalog caching with graceful fallback when the network
-  or OpenCode CLI is unavailable.
+## Requirements and Limitations
 
-## Requirements
+- Bash, Python 3.10+, and Git; OpenCode CLI is optional but recommended for
+  config validation. Snap requires Snapd.
+- Offline/network limits, config validation fallback, backup behavior, and
+  compatibility details are documented in the
+  [User Guide](docs/user-guide.md), [Compatibility](docs/compatibility.md), and
+  install guides.
 
-- **Git** — project version control
-- **Bash** and **Python 3.10+**
-- **OpenCode** — optional but recommended (enables config validation)
-  ```bash
-  snap install opencode
-  # or install via GitHub
-  ```
-- **Snap** for the snap channel; otherwise use the tar.gz channel.
+## Documentation Map
 
-## Documentation
-
-- [`INSTALL_SNAP.md`](INSTALL_SNAP.md) — snap installation
-- [`INSTALL_TARBALL.md`](INSTALL_TARBALL.md) — tar.gz installation
-- [`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md) — full workflow guide (all users)
-- [`docs/compatibility.md`](docs/compatibility.md) — toolkit/OpenCode compatibility matrix
-- [`docs/commands.md`](docs/commands.md) — slash commands and simple user-authorable format
-- [`docs/release-notes-2.0.1.md`](docs/release-notes-2.0.1.md) — v2.0.1 release notes
-- [`docs/release-notes-2.0.0.md`](docs/release-notes-2.0.0.md) — v2.0.0 release notes
-- [`contributors.md`](contributors.md) — contribution guide and repository protection checklist
-- [`guard-project.md`](guard-project.md) — project guardrails reference
-- [`SPEC.md`](SPEC.md) — technical specification (repo only)
+- [Quickstart](docs/quickstart.md) — five-minute setup path
+- [User Guide](docs/user-guide.md) — detailed workflows, scenarios, telemetry, recovery, troubleshooting
+- [INSTALL_TARBALL.md](INSTALL_TARBALL.md) / [INSTALL_SNAP.md](INSTALL_SNAP.md) — installation and upgrades
+- [docs/compatibility.md](docs/compatibility.md) — OpenCode version support
+- [docs/commands.md](docs/commands.md) — command catalog, authoring, and extensibility
+- [docs/agent-policy.md](docs/agent-policy.md) / [docs/engineering-practices.md](docs/engineering-practices.md) — policy and practices
+- [guard-project.md](guard-project.md) — project guardrails reference
+- [contributors.md](contributors.md) — contribution guide and protection checklist
+- [docs/release-notes-2.0.1.md](docs/release-notes-2.0.1.md) — latest release notes
+- [CHANGELOG.md](CHANGELOG.md) — change history
+- [SPEC.md](SPEC.md) — technical specification (repository only)
 
 ## Troubleshooting
 
-- **`command not found`**
-  - Snap: use the full name `vibe-toolkit.setup-vibe`.
-  - tar.gz: ensure `tools/` is on `PATH` (`echo $PATH`) and reload your shell.
-- **`opencode CLI not found`** — the toolkit works without it but skips config
-  validation. Install OpenCode to enable validation.
-- More help in each install guide and via `--help`.
+- **`command not found`:** for snap use `vibe-toolkit.setup-vibe`; for tar.gz
+  ensure the toolkit `tools/` directory is on `PATH` and reload your shell.
+- **OpenCode CLI not found:** setup works without it but skips configuration
+  validation; install OpenCode to enable validation.
+- More cases: [User Guide §Troubleshooting](docs/user-guide.md#9-troubleshooting)
+  and the install guides.
 
 ## Links
 
 - GitHub: https://github.com/samkamer/smk-vibe-tooling
-- Snap Store: https://snapcraft.io/vibe-toolkit
 - Issues: https://github.com/samkamer/smk-vibe-tooling/issues
 
 ## License
