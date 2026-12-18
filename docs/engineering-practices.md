@@ -20,7 +20,9 @@ review, loosening a permission, disabling a gate) requires explicit human approv
   linear/protected default branch.
 - Build and tests pass before merge.
 - Lint/format/type-or-static analysis pass in CI (tool chosen per project).
-- Behavior changes carry tests; a coverage expectation is defined.
+- Behavior changes carry tests; coverage minimums are configured in the project's
+  native CI/test-tool configuration (for example test-runner thresholds or a CI
+  coverage job), not as a toolkit policy schema or gate framework.
 - Reproducible builds: pinned dependencies/lockfiles; checksummed release artifacts.
 - Secret scanning and dependency-vulnerability review; no secrets in version control.
 - Packaging verified: the distributable installs/starts.
@@ -43,6 +45,9 @@ not hardcoded here.
 - External data / privacy / retention decisions.
 - Incident and rollback sign-off.
 - Session-handoff QA: a human confirms `/handoff` and `/resume` match workspace state.
+- User-experience sign-off (accessibility, keyboard/screen-reader use, states,
+  copy/i18n, permissions/consent, docs): evidence is required and approval is
+  recorded via PR review, design record, or checklist; no automated score.
 
 ## Recommended platform settings (manual; not enforceable in-repo)
 - Require an approving review and passing status checks before merge.

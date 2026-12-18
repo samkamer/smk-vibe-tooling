@@ -2,6 +2,31 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [2.0.0] - 2026-12-18
+
+### Added
+- OpenCode v2-native support with v1.19.6+ parity, Dockerfile and compatibility
+  CI matrix, and architecture tests.
+- Command-first v2 practice layer: `/review-design`, `/review-code`, and
+  `/ux-review` templates through the single command catalog.
+- Simple user-authorable command format documented in `docs/commands.md`.
+- v2.0.0 release notes in `docs/release-notes-2.0.0.md`.
+
+### Changed
+- `guard-project --install-commands` and `setup-vibe` install the expanded
+  catalog additively and idempotently while preserving unrelated user commands.
+- Review prompts challenge assumptions, failure modes, spec deviations, and test
+  gaps and distinguish self-review from independent review.
+- UX review requires evidence and human approval via PR/design record/checklist
+  (no automated score); coverage minimums are native CI/test-tool configuration.
+- Synchronized `policy_version` and access constraints across
+  `docs/agent-policy.md`, root templates, installed `.opencode/commands` copies,
+  and `POLICY_VERSION` in `guard-project.py`.
+
+### Fixed
+- Template drift where installed command copies lagged root templates; drift is
+  now test-enforced.
+
 ## [1.3.0] - 2026-12-13
 
 ### Added

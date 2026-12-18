@@ -133,6 +133,9 @@ parts:
       "resume-auto.md": bin/resume-auto.md
       "guard-project.md": bin/guard-project.md
       "adopt-best-practices.md": bin/adopt-best-practices.md
+      "review-design.md": bin/review-design.md
+      "review-code.md": bin/review-code.md
+      "ux-review.md": bin/ux-review.md
       "README.md": share/doc/README.md
       "CHANGELOG.md": share/doc/CHANGELOG.md
       "INSTALL_SNAP.md": share/doc/INSTALL_SNAP.md

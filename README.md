@@ -103,7 +103,9 @@ setup-vibe --global-models --global-commands
   policy, writes `docs/agent-policy.md` and `docs/engineering-practices.md`,
   and installs `.opencode/` command templates with `--install-commands`.
 - **Slash Commands** — `handoff`, `handoff-auto`, `resume`, `resume-auto`,
-  `guard-project`, and `adopt-best-practices` templates.
+  `guard-project`, `adopt-best-practices`, `review-design`, `review-code`, and
+  `ux-review` templates. See [`docs/commands.md`](docs/commands.md) for the
+  simple user-authorable command format under `.opencode/commands`.
 - **Cost Analysis** — compare model costs across sessions, track active compute
   time, and find ZDR-compliant models.
 - **Offline-friendly** — catalog caching with graceful fallback when the network
@@ -126,6 +128,8 @@ setup-vibe --global-models --global-commands
 - [`INSTALL_TARBALL.md`](INSTALL_TARBALL.md) — tar.gz installation
 - [`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md) — full workflow guide (all users)
 - [`docs/compatibility.md`](docs/compatibility.md) — toolkit/OpenCode compatibility matrix
+- [`docs/commands.md`](docs/commands.md) — slash commands and simple user-authorable format
+- [`docs/release-notes-2.0.0.md`](docs/release-notes-2.0.0.md) — v2.0.0 release notes
 - [`guard-project.md`](guard-project.md) — project guardrails reference
 - [`SPEC.md`](SPEC.md) — technical specification (repo only)
 
