@@ -50,7 +50,7 @@ Installation is additive and idempotent:
 - Re-running with no changes produces no backups or spurious diffs.
 - A missing catalog template fails cleanly without a partial install.
 
-Catalog templates shipped in v2.0:
+Catalog templates shipped in v2.0.x:
 
 | Command | Purpose |
 | --- | --- |
@@ -68,6 +68,21 @@ approval. `/ux-review` covers accessibility, keyboard/screen-reader use,
 loading/empty/error states, copy/i18n, permissions/consent, and docs; evidence is
 required and a human records approval via PR review, design record, or checklist
 (never an automated score).
+
+## Adding or extending commands
+
+- **User-authored project/global commands:** add a Markdown file under
+  `.opencode/commands/` (project) or `~/.config/opencode/commands/` (global)
+  using the format above. Project-local commands take precedence over global
+  ones. Keep prompts read-only by default and require explicit human approval
+  for mutating actions.
+- **Toolkit-shipped catalog commands:** add the root template `<name>.md` with
+  frontmatter `description`, add a `CommandSpec` entry to `COMMAND_CATALOG` in
+  `vibe_toolkit/catalogs.py`, update the catalog table in this document and
+  related user-doc references, and add tests covering catalog discovery,
+  packaging (tarball and snap), and collision/backup behavior. The installers
+  are additive and preserve customized/unrelated files; never bypass the
+  catalog installer with a separate command list.
 
 ## Policy and template drift
 

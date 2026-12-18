@@ -5418,6 +5418,47 @@ def test_v2_0_1_deprecation_schedule_and_release_notes():
     assert "M2.7 (v2.0.1 maintenance)" in architecture
 
 
+def test_m28_docs_restructure_and_canonical_links():
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    for target in (
+        "docs/quickstart.md",
+        "docs/user-guide.md",
+        "docs/compatibility.md",
+        "docs/commands.md",
+        "docs/engineering-practices.md",
+        "docs/agent-policy.md",
+        "setup-handoff.sh",
+    ):
+        assert target in readme, target
+
+    quickstart = (REPO_ROOT / "docs" / "quickstart.md").read_text(encoding="utf-8")
+    assert "setup-vibe.sh --dry-run" in quickstart
+    assert "setup-handoff.sh" in quickstart
+    for command in COMMAND_FILES:
+        assert Path(command).stem in quickstart, command
+    for stale in ("no minimum OpenCode version", "defaults to **ask**"):
+        assert stale not in quickstart
+
+    guide = (REPO_ROOT / "docs" / "user-guide.md").read_text(encoding="utf-8")
+    for stale in (
+        "no minimum OpenCode version",
+        "defaults to **ask**",
+        "uninstall or manage backups",
+        "Make all four handoff/resume",
+        "makes all four handoff/resume",
+        "all four handoff/resume",
+    ):
+        assert stale not in guide, stale
+    assert "compatibility.md" in guide
+    assert "no uninstall option" in guide
+    assert "vibe_toolkit/sessions.py" in guide
+
+    commands = (REPO_ROOT / "docs" / "commands.md").read_text(encoding="utf-8")
+    assert "Adding or extending commands" in commands
+    contributors = (REPO_ROOT / "contributors.md").read_text(encoding="utf-8")
+    assert "docs/commands.md" in contributors
+
+
 def test_release_tarball_includes_all_command_templates(tmp_path):
     # Regression: every template the installers read from SCRIPT_DIR (tools/)
     # must be packaged there — guard-project.md was missing from 1.1.0/1.1.1.
@@ -5444,8 +5485,52 @@ def test_release_tarball_includes_all_command_templates(tmp_path):
         assert f"vibe-toolkit-0.0.0-test/tools/{name}" in names
     assert "vibe-toolkit-0.0.0-test/tools/vibe_toolkit/__init__.py" in names
     assert "vibe-toolkit-0.0.0-test/docs/engineering-practices.md" in names
-    for name in ("commands.md", "release-notes-2.0.0.md", "release-notes-2.0.1.md"):
+    for name in (
+        "commands.md",
+        "agent-policy.md",
+        "quickstart.md",
+        "user-guide.md",
+        "release-notes-2.0.0.md",
+        "release-notes-2.0.1.md",
+    ):
         assert f"vibe-toolkit-0.0.0-test/docs/{name}" in names
+
+
+def test_release_tarball_docs_links_resolve(tmp_path):
+    import re
+    import tarfile
+
+    dist = tmp_path / "dist"
+    result = subprocess.run(
+        [
+            "bash",
+            str(REPO_ROOT / "scripts" / "build_release_tarball.sh"),
+            "0.0.0-links",
+            str(dist),
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+    archive = dist / "vibe-toolkit-0.0.0-links.tar.gz"
+    extract = tmp_path / "extract"
+    extract.mkdir()
+    with tarfile.open(archive) as tar:
+        tar.extractall(extract)
+    docs = extract / "vibe-toolkit-0.0.0-links" / "docs"
+    assert (docs / "agent-policy.md").is_file()
+
+    broken = []
+    for path in sorted(docs.glob("*.md")):
+        for target in re.findall(r"\]\(([^)#]+\.md)\)", path.read_text(encoding="utf-8")):
+            if target.startswith(("http://", "https://")):
+                continue
+            resolved = (path.parent / target).resolve()
+            if not resolved.is_file():
+                broken.append((path.name, target))
+    assert broken == [], f"broken archive doc links: {broken}"
 
 
 def test_guard_generated_policy_docs_match_embedded_constants():
@@ -5910,6 +5995,24 @@ def test_setup_vibe_python_dry_run_and_apply(tmp_path):
     assert (project / "candidate_models.json").is_file()
     for name in COMMAND_FILES:
         assert f"/{Path(name).stem}" in applied.stdout
+    assert f"Quickstart: {REPO_ROOT / 'docs' / 'quickstart.md'}" in applied.stdout
+
+
+def test_setup_vibe_quickstart_fallback_reference(tmp_path):
+    import sys
+
+    added = str(REPO_ROOT) not in sys.path
+    if added:
+        sys.path.insert(0, str(REPO_ROOT))
+    try:
+        from vibe_toolkit import setup
+    finally:
+        if added:
+            sys.path.remove(str(REPO_ROOT))
+    assert (
+        setup._quickstart_reference(tmp_path)
+        == "docs/quickstart.md in the toolkit"
+    )
 
 
 def test_setup_vibe_falls_back_to_defaults_on_catalog_failure(tmp_path):
@@ -6848,18 +6951,84 @@ def test_architecture_package_modules_discovered_and_layers_enforced():
         "import-graph test enforces their layer"
     )
     layers = {"__init__": 0, **expected_layers}
+    graph: dict[str, set[str]] = {}
     for module, layer in layers.items():
         path = package_dir / f"{module}.py"
         deps = _package_import_dependencies(path) & set(layers)
         deps.discard(module)
+        graph[module] = deps
         for dependency in deps:
             dependency_layer = layers[dependency]
             if layer == 0:
                 assert dependency_layer == 0, f"L0 {module} imports {dependency}"
             elif layer == 1:
-                assert dependency_layer == 0, f"L1 {module} imports {dependency}"
+                assert dependency_layer <= 1, f"L1 {module} imports {dependency}"
             else:
                 assert dependency_layer <= 1, f"L2 {module} imports {dependency}"
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(node: str) -> None:
+        if node in visiting:
+            raise AssertionError(f"package import cycle involving {node}")
+        if node in visited:
+            return
+        visiting.add(node)
+        for dependency in graph.get(node, set()):
+            visit(dependency)
+        visiting.remove(node)
+        visited.add(node)
+
+    for module in layers:
+        visit(module)
+
+
+def test_architecture_root_scripts_respect_package_layers():
+    import sys
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from vibe_toolkit import LAYER_OF
+
+    # Transitional allowlist: remove entries as root wrappers become thin (DF1).
+    root_python_allowlist = {
+        "active_compute_time.py",
+        "compare_opencode_runs.py",
+        "guard-project.py",
+        "opencode_config.py",
+        "opencode_sessions.py",
+        "recommend-models.py",
+        "select-openrouter-models-optimized-for-cost.py",
+        "show-model-setup.py",
+        "toolkit_version.py",
+    }
+    discovered = {path.name for path in REPO_ROOT.glob("*.py")}
+    assert discovered == root_python_allowlist, (
+        "classify new root scripts or move implementation into vibe_toolkit; "
+        "update the transitional root-script allowlist"
+    )
+    layers = {"__init__": 0, **LAYER_OF}
+    for path in sorted(REPO_ROOT.glob("*.py")):
+        deps = _package_import_dependencies(path) & set(layers)
+        for dependency in deps:
+            assert layers[dependency] <= 1, (
+                f"root script {path.name} imports L2 {dependency}"
+            )
+        import ast
+
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            imported: list[str] = []
+            if isinstance(node, ast.Import):
+                imported = [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported = [node.module.split(".")[0]]
+            for name in imported:
+                assert name not in {"opencode_config", "opencode_sessions"}, (
+                    f"{path.name} imports legacy root module {name}; "
+                    "import vibe_toolkit owners directly"
+                )
 
 
 def test_architecture_single_owners_and_no_duplicate_helpers():
@@ -6898,6 +7067,17 @@ def test_architecture_single_owners_and_no_duplicate_helpers():
         "detect_collisions": "vibe_toolkit/commands.py",
         "install_commands": "vibe_toolkit/commands.py",
         "validate_templates": "vibe_toolkit/commands.py",
+        "get_opencode_home": "vibe_toolkit/config_io.py",
+        "get_opencode_config_home": "vibe_toolkit/config_io.py",
+        "extract_configured_models": "vibe_toolkit/models.py",
+        "validate_candidates": "vibe_toolkit/models.py",
+        "connect_readonly": "vibe_toolkit/sessions.py",
+        "has_column": "vibe_toolkit/sessions.py",
+        "expand_with_subagents": "vibe_toolkit/sessions.py",
+        "assistant_intervals": "vibe_toolkit/sessions.py",
+        "summed_interval_ms": "vibe_toolkit/sessions.py",
+        "union_interval_ms": "vibe_toolkit/sessions.py",
+        "fetch_recent_root_sessions": "vibe_toolkit/sessions.py",
     }
     shim_only = {
         "validate_config_with_opencode_cli": "vibe_toolkit/config_io.py",
@@ -6946,6 +7126,8 @@ def test_architecture_single_owners_and_no_duplicate_helpers():
                     if isinstance(target, ast.Name) and target.id in (
                         "COMMAND_FILES",
                         "COMMAND_CATALOG",
+                        "CANDIDATE_MODELS",
+                        "MODEL_TIERS",
                     ):
                         assert rel == "vibe_toolkit/catalogs.py", (
                             f"{target.id} duplicated in {rel}"
@@ -6986,6 +7168,29 @@ def test_architecture_single_owners_and_no_duplicate_helpers():
                 assert match.group(1) not in forbidden_shell_helpers, (
                     f"shell duplicate helper {match.group(1)} in {path.name}"
                 )
+
+
+def test_legacy_root_shims_delegate_to_package_owners():
+    import sys
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from vibe_toolkit import catalogs, config_io, models, sessions
+
+    opencode_config = _load_opencode_config_module()
+    assert opencode_config.CANDIDATE_MODELS is catalogs.CANDIDATE_MODELS
+    assert opencode_config.MODEL_TIERS is catalogs.MODEL_TIERS
+    assert opencode_config.get_opencode_home is config_io.get_opencode_home
+    assert opencode_config.get_opencode_config_home is config_io.get_opencode_config_home
+    assert opencode_config.extract_configured_models is models.extract_configured_models
+    assert opencode_config.validate_candidates is models.validate_candidates
+
+    opencode_sessions = _load_opencode_sessions_module()
+    assert opencode_sessions.connect_readonly is sessions.connect_readonly
+    assert (
+        opencode_sessions.fetch_recent_root_sessions
+        is sessions.fetch_recent_root_sessions
+    )
 
 
 def test_architecture_debug_config_only_in_config_io():
@@ -7302,7 +7507,7 @@ def test_m26_practice_command_templates_cover_required_topics():
         assert phrase in ux, phrase
 
     guide = (
-        REPO_ROOT / "opencode_toolkit_getting_started_guide.md"
+        REPO_ROOT / "docs" / "user-guide.md"
     ).read_text(encoding="utf-8")
     for name in COMMAND_FILES:
         assert Path(name).stem in guide, f"getting started guide omits {name}"

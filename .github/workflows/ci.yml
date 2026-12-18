@@ -128,6 +128,8 @@ jobs:
             tools/recommend-models.py \
             tools/guard-project.py \
             docs/INSTALL_TARBALL.md \
+            docs/quickstart.md \
+            docs/user-guide.md \
             docs/release-notes-2.0.1.md \
             README.md; do
             grep -qx "vibe-toolkit-0.0.0-ci/${path}" dist/contents.txt

@@ -25,9 +25,13 @@ code or the toolkit gate. Maintainers must keep them enabled:
 
 Contributions are welcome. Before opening a pull request:
 
-- Read the workflow guide: [`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md).
+- Read the [User Guide](docs/user-guide.md) and [Quickstart](docs/quickstart.md).
 - For v2 architecture, layering, and the hard contract, read
   [`docs/v2-architecture-review.md`](docs/v2-architecture-review.md).
+- For slash-command catalog behavior and adding/extending commands, read
+  [`docs/commands.md`](docs/commands.md). User-authored commands belong in
+  `.opencode/commands/`; toolkit-shipped commands require a root template, a
+  `vibe_toolkit/catalogs.py` `COMMAND_CATALOG` entry, docs, and tests.
 - Run the offline test suite and syntax checks:
 
   ```bash

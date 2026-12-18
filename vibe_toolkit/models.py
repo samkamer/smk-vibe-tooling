@@ -11,6 +11,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .catalogs import MODEL_TIERS
 from .config_io import (
     config_home,
     deep_merge,
@@ -22,9 +23,9 @@ from .config_io import (
 from .fsutil import atomic_write_text, backup_file, next_backup_path, timestamp_now
 from .version import TOOLKIT_VERSION
 
-DEFAULT_COMPLEX_MODEL = "openrouter/anthropic/claude-sonnet-4.6"
-DEFAULT_ROUTINE_MODEL = "openrouter/deepseek/deepseek-v4.1-flash-1017"
-DEFAULT_EXPLORE_MODEL = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+DEFAULT_COMPLEX_MODEL = f"openrouter/{MODEL_TIERS['frontier'][0]}"
+DEFAULT_ROUTINE_MODEL = f"openrouter/{MODEL_TIERS['cheap'][0]}"
+DEFAULT_EXPLORE_MODEL = f"openrouter/{MODEL_TIERS['cheap'][0]}"
 
 COMPLEX_DESCRIPTION = (
     "Frontier model for multi-file refactors, architecture, and complex debugging"
@@ -103,6 +104,42 @@ def configured_model_entries(cfg: dict) -> list[tuple[tuple[str, ...], str]]:
                     ((agents_key, agent_name, "model"), model_id.strip())
                 )
     return entries
+
+
+def extract_configured_models(config_path: Path) -> list[tuple[str, str]]:
+    """Return (config key path, model id) tuples from an OpenCode JSONC file."""
+    if not config_path.exists():
+        raise FileNotFoundError(f"Config file not found at: {config_path}")
+
+    cfg = parse_jsonc(config_path.read_text(encoding="utf-8"))
+    return [
+        (".".join(parts), model)
+        for parts, model in configured_model_entries(cfg)
+    ]
+
+
+def validate_candidates(override_file: Path) -> tuple[bool, str]:
+    """Validate a candidate model override file (permissive JSONC object)."""
+    if not override_file.exists():
+        return False, f"File not found: {override_file}"
+
+    try:
+        data = parse_jsonc(override_file.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        return False, f"JSON parse error: {exc}"
+
+    if not isinstance(data, dict):
+        return False, "Root must be a JSON object"
+
+    if "models" in data:
+        models = data["models"]
+        if not isinstance(models, list):
+            return False, "'models' key must be a list"
+        for idx, item in enumerate(models):
+            if not isinstance(item, str):
+                return False, f"'models[{idx}]' must be a string, got {type(item).__name__}"
+
+    return True, "valid"
 
 
 def _clean_model_id(value: object) -> str:

@@ -2,6 +2,31 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [Unreleased]
+
+### Added
+- Quickstart (`docs/quickstart.md`) and full User Guide (`docs/user-guide.md`)
+  split from the former getting-started guide; README is a landing page.
+- Canonical documentation ownership for compatibility, access policy, and
+  command catalog/extensibility.
+
+### Changed
+- Architecture contract allows acyclic L1-to-L1 reuse while keeping L0/L1/L2
+  boundaries; architecture tests cover package cycles, root-script imports,
+  and legacy shim delegation.
+- Model catalog constants and shared config helpers moved under package owners
+  (`vibe_toolkit.catalogs`, `config_io`, `models`, `sessions`); legacy root
+  modules remain compatibility shims.
+- Session SQLite helpers moved into `vibe_toolkit/sessions.py`.
+
+### Fixed
+- Corrected user-guide contradictions for OpenCode version support and v2
+  external-directory behavior, command catalog installation guidance, global
+  command removal steps, and existing-project setup guidance.
+- Release tarball docs now include `docs/agent-policy.md`, use archive-safe
+  documentation references/links, and ship quickstart apply commands; setup
+  output handles missing quickstart paths safely.
+
 ## [2.0.1] - 2026-12-18
 
 ### Added

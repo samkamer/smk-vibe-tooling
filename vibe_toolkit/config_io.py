@@ -116,6 +116,16 @@ def config_home() -> Path:
     return home_base() / ".config"
 
 
+def get_opencode_home() -> Path:
+    """Return the snap/XDG-aware OpenCode data directory."""
+    return home_base() / ".local" / "share" / "opencode"
+
+
+def get_opencode_config_home() -> Path:
+    """Return the snap/XDG-aware OpenCode configuration directory."""
+    return config_home() / "opencode"
+
+
 def find_config_file(directory: Path) -> Path | None:
     """Find opencode.jsonc or opencode.json in a directory (.jsonc wins)."""
     for name in ("opencode.jsonc", "opencode.json"):

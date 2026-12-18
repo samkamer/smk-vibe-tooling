@@ -3,9 +3,9 @@
 This guide installs the toolkit from a GitHub Releases `tar.gz` archive, for
 systems where you prefer not to (or cannot) use the Snap Store.
 
-For the full workflow guide after installation, see
-[`opencode_toolkit_getting_started_guide.md`](opencode_toolkit_getting_started_guide.md)
-(included in this archive under `docs/`).
+For the quick path after installation, see `docs/quickstart.md`; for full
+workflows and reference material, see `docs/user-guide.md` (both are included
+in this archive under `docs/` and live under `docs/` in the repository).
 
 ## Requirements
 
@@ -16,8 +16,9 @@ For the full workflow guide after installation, see
 - OpenCode CLI (optional but recommended for config validation)
 - Write access to the directory you extract into
 
-For deeper prerequisites and environment details, see the
-[getting started guide §Prerequisites](opencode_toolkit_getting_started_guide.md).
+Supported OpenCode versions are maintained in `docs/compatibility.md`. For
+deeper prerequisites and environment details, see `docs/user-guide.md` and
+`docs/compatibility.md` (under `docs/` in both the repository and this archive).
 
 ## Download
 
@@ -55,8 +56,8 @@ Resulting layout:
 ~/.local/opt/vibe-toolkit/
 ├── README.md
 ├── docs/
-│   ├── INSTALL_TARBALL.md
-│   ├── opencode_toolkit_getting_started_guide.md
+│   ├── quickstart.md
+│   ├── user-guide.md
 │   ├── compatibility.md
 │   ├── commands.md
 │   ├── release-notes-2.0.1.md
@@ -170,5 +171,5 @@ removed from each project separately.
 
 **Other issues**
 - Run any command with `--help` for usage.
-- See the full guide: `docs/opencode_toolkit_getting_started_guide.md`.
+- See the quick path: `docs/quickstart.md` and full guide: `docs/user-guide.md`.
 - Report issues: https://github.com/samkamer/smk-vibe-tooling/issues

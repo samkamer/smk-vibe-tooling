@@ -122,6 +122,16 @@ def _fallback_candidates() -> dict[str, str]:
     }
 
 
+def _quickstart_reference(toolkit_dir: Path) -> str:
+    for candidate in (
+        toolkit_dir / "docs" / "quickstart.md",
+        toolkit_dir.parent / "docs" / "quickstart.md",
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return "docs/quickstart.md in the toolkit"
+
+
 def _resolve_project_root(options: Options) -> Path:
     if options.project_root:
         return Path(options.project_root).expanduser().resolve()
@@ -500,9 +510,7 @@ def run(options: Options) -> int:
         print()
         print("Next:")
         print(f"  cd {project_root} && opencode      # press Tab to choose complex or routine")
-        print(
-            f"  Guide: {toolkit_dir}/opencode_toolkit_getting_started_guide.md §4"
-        )
+        print(f"  Quickstart: {_quickstart_reference(toolkit_dir)}")
         print()
         return 0
 

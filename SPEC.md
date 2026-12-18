@@ -3,7 +3,7 @@
 - Status: Draft (awaiting implementation)
 - Date: 2026-12-07
 - Owner: Toolkit maintainers
-- Related: `opencode_toolkit_getting_started_guide.md` §4 (Workflows by Scenario)
+- Related: `docs/user-guide.md` §4 (Workflows by Scenario)
 - Toolkit: vibe coding toolkit
 
 ---
@@ -87,7 +87,7 @@ Modified:
 - `setup-global-model-choices.sh` — `--config <path>` project target.
 
 Docs (follow-up commit):
-- `opencode_toolkit_getting_started_guide.md` §4 Scenario A: add the one-command path.
+- `docs/user-guide.md` §4 Scenario A: add the one-command path.
 - Repository layout table: add `setup-vibe.sh` row.
 
 Tests:
@@ -212,7 +212,7 @@ If unavailable → print `Config validation skipped (opencode CLI not found).` a
   Config validated: OK
 Next:
   cd <project> && opencode      # press Tab to choose complex or routine
-  Guide: <toolkit>/opencode_toolkit_getting_started_guide.md §4
+  Quickstart: <toolkit>/docs/quickstart.md
 ```
 Backups are still created by the sub-tools but are not enumerated here (keeps it short).
 Include the "Commands installed" line only when it fits within the ~10-line budget; if
@@ -638,7 +638,7 @@ Also required to pass: `bash -n ./*.sh`, `python3 -m py_compile ./*.py`, optiona
 
 ## 18. Documentation Updates
 
-- `opencode_toolkit_getting_started_guide.md` §4 Scenario A: lead with
+- `docs/user-guide.md` §4 Scenario A: lead with
   `./setup-greenfield.sh` as the one-command path; keep the manual steps as the
   "what it runs under the hood" reference.
 - Repository Layout table: add `setup-greenfield.sh` (Setup / Umbrella) row describing
@@ -714,14 +714,15 @@ Minimal, allows offline tests to stub network, keeps `setup-vibe.sh` thin.
 - Root `README.md` — distribution-agnostic choice page (snap vs tar.gz).
 - `INSTALL_SNAP.md` — snap-only instructions (repo only; NOT shipped in tar.gz).
 - `INSTALL_TARBALL.md` — tar.gz instructions (repo AND `docs/` inside tar.gz).
-- `opencode_toolkit_getting_started_guide.md` — shared by both channels; unchanged.
+- `docs/quickstart.md` and `docs/user-guide.md` — shared by both channels.
 
 ### tar.gz layout (`vibe-toolkit-<version>/`)
 ```
 README.md
 docs/
   INSTALL_TARBALL.md
-  opencode_toolkit_getting_started_guide.md
+  quickstart.md
+  user-guide.md
   guard-project.md
   handoff.md resume.md handoff-auto.md resume-auto.md   (reference copies)
 tools/
@@ -758,7 +759,7 @@ setup-vibe.sh --help
 - `--strip-components=1` keeps a **stable** `~/.local/opt/vibe-toolkit/tools`
   path across upgrades.
 - Prerequisites and deep troubleshooting remain centralized in
-  `opencode_toolkit_getting_started_guide.md`; install guides stay minimal.
+  `docs/user-guide.md`; install guides stay minimal.
 
 ---
 

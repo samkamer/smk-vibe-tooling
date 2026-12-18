@@ -11,6 +11,50 @@ from pathlib import Path
 
 TOOLKIT_DIR = Path(__file__).resolve().parent.parent
 
+CANDIDATE_MODELS: list[str] = [
+    # ZDR-compliant Flash & Reasoning models
+    "deepseek/deepseek-v4.1-flash-1017",
+    "z-ai/glm-5.3-flash",
+    "openai/gpt-oss-120b",
+    # Anthropic Claude 4.6 / 4.5
+    "anthropic/claude-sonnet-4.6",
+    "anthropic/claude-opus-4.6",
+    "anthropic/claude-haiku-4.5",
+    # OpenAI GPT-5.4
+    "openai/gpt-5.4",
+    "openai/gpt-5.4-mini",
+    # Google Gemini 3 / 3.1
+    "google/gemini-3.1-pro-preview",
+    "google/gemini-3-flash-preview",
+    # Qwen 3 Coder & Qwen 3.5
+    "qwen/qwen3-coder",
+    "qwen/qwen3-coder-next",
+    "qwen/qwen3.5-397b-a17b",
+    # DeepSeek V3.2
+    "deepseek/deepseek-v3.2",
+]
+
+MODEL_TIERS: dict[str, list[str]] = {
+    "frontier": [
+        "anthropic/claude-sonnet-4.6",
+        "anthropic/claude-opus-4.6",
+        "openai/gpt-5.4",
+        "google/gemini-3.1-pro-preview",
+        "qwen/qwen3.5-397b-a17b",
+        "deepseek/deepseek-v3.2",
+    ],
+    "cheap": [
+        "deepseek/deepseek-v4.1-flash-1017",
+        "z-ai/glm-5.3-flash",
+        "openai/gpt-oss-120b",
+        "anthropic/claude-haiku-4.5",
+        "openai/gpt-5.4-mini",
+        "google/gemini-3-flash-preview",
+        "qwen/qwen3-coder",
+        "qwen/qwen3-coder-next",
+    ],
+}
+
 
 @dataclass(frozen=True)
 class CommandSpec:

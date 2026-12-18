@@ -12,7 +12,7 @@ flow. OpenCode v2 forced a compatibility split:
 
 - `release/1.x` (v1.3.0, released): OpenCode v1 only; on v2, read-only and
   `--dry-run` are allowed, real writes are blocked, and users are told to upgrade.
-- `main` (2.0.1, unreleased): OpenCode v2-native while remaining compatible with
+- `main` (2.0.1, released): OpenCode v2-native while remaining compatible with
   OpenCode v1.19.6+.
 
 The architectural goal is a pyramid: each capability is independently runnable
@@ -70,7 +70,8 @@ vibe_toolkit/
 
 Layers:
 - **L0:** shared libraries above; no imports from L1/L2.
-- **L1:** independently runnable capabilities; imports only L0.
+- **L1:** independently runnable capabilities; imports L0 and may acyclically reuse
+  other L1 modules (same-level reuse); no imports from L2.
 - **L2:** composers (`setup-model-choices`, `setup-vibe`); orchestration only.
 
 Public L1 filenames are preserved as thin wrappers so expert workflows and
@@ -81,7 +82,8 @@ snap/tarball entrypoints stay stable: `recommend-models.py`, `guard-project.py`,
 
 ## 4. Hard contract (CI-enforced)
 
-- L0 imports nothing from L1/L2; L1 imports only L0; L2 composes L1.
+- L0 imports nothing from L1/L2; L1 imports L0 and may acyclically reuse other
+  L1 modules; L1 imports nothing from L2; L2 composes L0/L1.
 - Exactly one implementation of JSONC parse/merge, config resolve/validate,
   backup naming, and the command file list.
 - No `opencode debug config` call outside `config_io`.
@@ -310,3 +312,66 @@ a dogfooding/stabilization buffer for M3 extensions.
   cross-artifact rewrites or full-wiki context loading.
 - v2.5+ / M4.4 extensions are added only after demonstrated demand and remain
   command-first, human-approved, and compatible with the L0/L1 hard contract.
+
+## 13. M2.8 remediation execution plan (v2.0.2)
+
+Post-v2.0.1 architecture and documentation remediation from the two-layer review
+(L0/L1/L2 layering and user documentation). Tracked in independent GitHub
+milestone `M2.8 — v2.0.2 remediation` (extends the closed M2 maintenance line
+without reopening M2).
+
+- **MD1 (#81):** Establish canonical documentation ownership: compatibility and
+  version facts in `docs/compatibility.md`, access policy in
+  `docs/agent-policy.md`, command catalog/extensibility in `docs/commands.md`;
+  other docs link instead of duplicating mutable facts.
+- **MD2 (#75):** Fix user-facing factual/instruction errors: minimum OpenCode
+  version contradiction, v2 external-directory default, incomplete Quickstart
+  command catalog copy, nonexistent global uninstall guidance, and README
+  existing-project side effects.
+- **MD3 (#76):** Update the layer contract: L1 may import L0 and acyclically reuse
+  other L1 modules; L1 must not import L2; align architecture tests/docs and
+  record/remove false compliance claims for legacy root wrappers as appropriate.
+- **NH1 (#82):** Restructure docs: README landing page, `docs/quickstart.md`
+  true 5-minute quickstart, `docs/user-guide.md` full guide content; update
+  links, packaging, install docs, discoverability, and contributor extensibility
+  guidance (UX-6/UX-7).
+- **NH2 (#79):** Move read-only session SQLite helpers from
+  `opencode_sessions.py` into `vibe_toolkit/sessions.py`; keep legacy shim;
+  update imports/tests.
+- **NH3 (#83):** Consolidate model catalog and legacy config ownership: move
+  `CANDIDATE_MODELS`/`MODEL_TIERS` and remaining helpers into package L0 owners
+  or thin shims; align `models.py` defaults and tests.
+- **NH4 (#80):** Harden architecture tests with an explicit transitional
+  allowlist for root scripts, L1→L1 cycle-safe reuse, and session/model-catalog
+  single-owner checks.
+
+Deferred/no-action items from the same review are recorded in §14 `M-New`.
+
+## 14. M-New
+
+Deferred and no-action items from the two-layer review, recorded only here; no
+GitHub milestone or issues are created for this section.
+
+Deferred:
+- **DF1:** Extract large root L1 implementations (`recommend-models.py`,
+  `compare_opencode_runs.py`, `show-model-setup.py`, `active_compute_time.py`,
+  `guard-project.py`) into package L1 modules and make root filenames thin
+  wrappers; then enable full wrapper-thinness enforcement.
+- **DF2:** Consolidate duplicated project-root resolution across
+  `vibe_toolkit/setup.py`, `show-model-setup.py`, and
+  `setup-global-model-choices.sh`.
+- **DF3:** Remove transitional architecture-test allowlist entries and legacy
+  compatibility shims after NH2/NH3/DF1 complete.
+
+No-action decisions:
+- **NX1:** Do not rewrite substantive guide content; preserve/move valid sections
+  into `docs/user-guide.md`.
+- **NX2:** Do not implement an uninstall feature in `global-handoff-setup.sh`
+  solely for documentation; document actual removal/backup restore.
+- **NX3:** Do not build an M3 gate/evidence framework or additional documentation
+  layers; current dogfooding does not justify it.
+- **NX4:** Do not rework already-valid internal owners (`config_io` sole
+  `debug config`, `guard`/`models` templates, command catalog/installer).
+- **NX5:** No dedicated terminal accessibility/screen-reader evidence for CLI
+  text docs now; keep those UX-review rows Unverified unless terminal UI docs
+  are introduced.
