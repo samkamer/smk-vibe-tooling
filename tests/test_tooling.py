@@ -7064,6 +7064,12 @@ def test_m26_practice_command_templates_cover_required_topics():
     ):
         assert phrase in ux, phrase
 
+    guide = (
+        REPO_ROOT / "opencode_toolkit_getting_started_guide.md"
+    ).read_text(encoding="utf-8")
+    for name in COMMAND_FILES:
+        assert Path(name).stem in guide, f"getting started guide omits {name}"
+
 
 def test_m26_policy_version_and_access_constraints_drift_synced():
     import re

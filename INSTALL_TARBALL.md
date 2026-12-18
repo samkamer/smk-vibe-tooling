@@ -126,7 +126,7 @@ Re-download and re-extract over the same directory; the PATH entry does not
 change:
 
 ```bash
-VERSION=1.3.0
+VERSION=2.0.0
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz.sha256"

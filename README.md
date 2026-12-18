@@ -30,7 +30,7 @@ vibe-toolkit.setup-vibe
 ### tar.gz (quick)
 
 ```bash
-VERSION=1.3.0
+VERSION=2.0.0
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
 mkdir -p ~/.local/opt/vibe-toolkit

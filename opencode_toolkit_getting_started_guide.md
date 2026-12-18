@@ -23,7 +23,7 @@ python3 /path/to/toolkit/guard-project.py --dry-run
 python3 /path/to/toolkit/guard-project.py
 ```
 
-This creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy, and writes `docs/agent-policy.md` plus `docs/engineering-practices.md`. Add `--install-commands` to also install/update the command templates (`handoff`, `handoff-auto`, `resume`, `resume-auto`, `guard-project`, `adopt-best-practices`).
+This creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy, and writes `docs/agent-policy.md` plus `docs/engineering-practices.md`. Add `--install-commands` to also install/update the command templates (`handoff`, `handoff-auto`, `resume`, `resume-auto`, `guard-project`, `adopt-best-practices`, `review-design`, `review-code`, `ux-review`).
 
 External-directory access defaults to **ask**: the agent must state the absolute path, read/write intent, reason, scope, and rejected local alternative first. Secrets (`~/.ssh`, `~/.aws`, `~/.gnupg`) stay denied.
 
@@ -110,7 +110,7 @@ The auto variants add a `ROUTINE` or `COMPLEX` routing hint for use with `openro
 
 ## 1. Repository Layout & File Roles
 
-Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/`). Notice that `global-handoff-setup.sh` reads `handoff.md`, `resume.md`, `handoff-auto.md`, `resume-auto.md`, `guard-project.md`, and `adopt-best-practices.md` from its own directory (`SCRIPT_DIR`), and the Python analytics scripts import `opencode_sessions.py` from the same folder.
+Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/`). Notice that `global-handoff-setup.sh` reads `handoff.md`, `resume.md`, `handoff-auto.md`, `resume-auto.md`, `guard-project.md`, `adopt-best-practices.md`, `review-design.md`, `review-code.md`, and `ux-review.md` from its own directory (`SCRIPT_DIR`), and the Python analytics scripts import `opencode_sessions.py` from the same folder.
 
 | File | Category | Purpose |
 | ----- | ----- | ----- |
@@ -128,6 +128,9 @@ Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/
 | `toolkit_version.py` | Utility | Prints the toolkit and detected OpenCode versions (`--json`, `--major`); setup and guard entry points also accept `--version`. |
 | `guard-project.md` | Slash Command | Asks the agent to run `guard-project.py` (preview first) to initialize or refresh guardrails in the current project. |
 | `adopt-best-practices.md` | Slash Command | Asks the agent to recommend project-specific SWE best practices + human-in-the-loop gates (grounded in `docs/agent-policy.md`) and, after human approval, file the drafted GitHub issues. Advisory only; never edits code/CI or merges/tags. |
+| `review-design.md` | Slash Command | Read-only design/architecture review challenging assumptions, failure modes, spec deviations, and test gaps; must state self-review vs independent review and never replaces human approval. |
+| `review-code.md` | Slash Command | Read-only code review with the same lens plus `path:line` evidence, distinguishing self-review from independent review. |
+| `ux-review.md` | Slash Command | Evidence-required UX review covering accessibility, keyboard/screen-reader use, loading/empty/error states, copy/i18n, permissions/consent, and docs; human approval via PR/design record/checklist, no automated score. |
 | `recommend-models.py` | Telemetry & Audit | Audits configured slugs against OpenRouter's live catalog and simulates costs across candidate models using recorded token buckets. Five optimization modes: `--optimize-for cheapest` (Regime 1 for all roles, cost minimization), `--optimize-for balanced` (Regime 2 median for complex/routine, Regime 1 for explore, **recommended default**), `--optimize-for optimal` (Regime 3 for complex, Regime 2 for routine, Regime 1 for explore), `--optimize-for open-weighted` (prioritize open-source with fallback cascade), `--optimize-for maxxed` (Regime 3 for all roles, maximum capability). Features: `--engine-select` (regime-based auto-selection), `--rank-select` (role-aware rank defaults), `--catalog-only` (price-only ranking), `--top N` (limit summary output), and automatic fallback from session metrics to catalog to hardcoded defaults. Exit code 3 signals catalog unavailability for graceful degradation. ZDR filtering is on by default; pass `--no-zdr-ok` to include non-ZDR models. Selection is saved by a selection mode: use `--complex-model <rank> --routine-model <rank>` (optionally `--explore-model <rank>`) or `--rank-select`, with `--output PATH` (default `candidate_models.json`) to write the sidecar, then `--check-file candidate_models.json` to re-validate it. `--catalog-cache <path>` caches the catalog and `--offline` reuses it. Simulations are estimates, not actual charges. |
 | `compare_opencode_runs.py` | Telemetry | Lists recent sessions (`--list`) with recorded cost, working directory, and a total-cost footer, optionally filtered by `--days N` or `--dir`; `--estimate-auto-cost SLUG` estimates the missing cost of zero-cost `openrouter/auto` messages. Also compares recorded token/cost fields, cache-rate estimates, and root-assistant interval sums between a continuous session and handoff sessions. |
 | `active_compute_time.py` | Telemetry | Reports overlapping (`union`) versus raw (`sum`) assistant-message wall-clock intervals. These are observational durations, not guaranteed LLM execution time. |
