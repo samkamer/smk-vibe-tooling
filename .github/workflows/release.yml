@@ -40,33 +40,43 @@ jobs:
           chmod +x scripts/build_release_tarball.sh
           scripts/build_release_tarball.sh "$VERSION" .
 
+      - name: Compose release body
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          notes="docs/release-notes-${VERSION}.md"
+          test -f "$notes"
+          {
+            cat "$notes"
+            printf '\n---\n\n## Install from tar.gz\n\n```bash\n'
+            printf 'VERSION=%s\n' "$VERSION"
+            printf '%s\n' \
+              'BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"' \
+              'curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"' \
+              'curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz.sha256"' \
+              'sha256sum -c "vibe-toolkit-${VERSION}.tar.gz.sha256"' \
+              '' \
+              'mkdir -p ~/.local/opt/vibe-toolkit' \
+              'tar xzf "vibe-toolkit-${VERSION}.tar.gz" -C ~/.local/opt/vibe-toolkit --strip-components=1' \
+              '' \
+              '# bash' \
+              "echo 'export PATH=\"\$PATH:\$HOME/.local/opt/vibe-toolkit/tools\"' >> ~/.bashrc" \
+              'source ~/.bashrc' \
+              '# zsh: use ~/.zshrc instead; fish: fish_add_path "$HOME/.local/opt/vibe-toolkit/tools"' \
+              '' \
+              'setup-vibe.sh --help' \
+              '```' \
+              '' \
+              'Detailed instructions: see `docs/INSTALL_TARBALL.md` inside the archive.' \
+              'Snap packaging is currently on ice; use the tarball above.'
+          } > release-body.md
+          test -s release-body.md
+
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
-          body: |
-            ## Install from tar.gz
-
-            ```bash
-            VERSION=${{ steps.version.outputs.version }}
-            BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
-            curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
-            curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz.sha256"
-            sha256sum -c "vibe-toolkit-${VERSION}.tar.gz.sha256"
-
-            mkdir -p ~/.local/opt/vibe-toolkit
-            tar xzf "vibe-toolkit-${VERSION}.tar.gz" -C ~/.local/opt/vibe-toolkit --strip-components=1
-
-            # bash
-            echo 'export PATH="$PATH:$HOME/.local/opt/vibe-toolkit/tools"' >> ~/.bashrc
-            source ~/.bashrc
-            # zsh: use ~/.zshrc instead; fish: fish_add_path "$HOME/.local/opt/vibe-toolkit/tools"
-
-            setup-vibe.sh --help
-            ```
-
-            Detailed instructions: see `docs/INSTALL_TARBALL.md` inside the archive.
-            Snap packaging is currently on ice; use the tarball above.
+          body_path: release-body.md
           files: |
             vibe-toolkit-${{ steps.version.outputs.version }}.tar.gz
             vibe-toolkit-${{ steps.version.outputs.version }}.tar.gz.sha256
