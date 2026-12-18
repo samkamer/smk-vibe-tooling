@@ -2,6 +2,32 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [2.0.1] - 2026-12-18
+
+### Added
+- Native CI coverage baseline for `vibe_toolkit` (40% fail-under), Gitleaks
+  secret scanning, and dependency review checks (#67).
+- `.github/CODEOWNERS` and maintainers' branch/tag-protection checklist for
+  sensitive paths (#68).
+- v2.0.1 release notes.
+
+### Changed
+- Release examples and tarball docs reference v2.0.1.
+
+### Fixed
+- `guard-project.py` on OpenCode v2 now migrates legacy `permission` and `agent`
+  blocks into `permissions` and `agents`, preserving custom rules and agent
+  model settings instead of leaving mixed-schema config.
+- `guard-project.py --help` and the getting-started guide now describe the full
+  v2 command catalog and v2 external-directory guardrails accurately.
+
+### Deprecated
+- Scheduled removal in v3.0.0 of `setup-global-model-choices.sh`,
+  `select-openrouter-models-optimized-for-cost.py`, and hidden
+  `recommend-models.py --save`/`--auto-select` aliases (#69). Existing 2.x
+  compatibility wrappers remain; migrate to `setup-model-choices.sh`, the pinned
+  `recommend-models.py --engine-select --output` flow, and `--output`.
+
 ## [2.0.0] - 2026-12-18
 
 ### Added

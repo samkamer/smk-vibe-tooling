@@ -4615,6 +4615,193 @@ def test_guard_v2_does_not_append_weaker_rule():
     assert ext_star[0]["effect"] == "deny"
 
 
+def test_guard_v2_migrates_legacy_permission_and_agents():
+    module = _load_guard_project_module()
+    existing = {
+        "permission": {
+            "external_directory": "ask",
+            "bash": {"sudo *": "allow", "git *": "deny"},
+            "read": {"$HOME/.ssh/*": "allow", "$HOME/.config/*": "ask"},
+            "task": {"*": "allow", "general": "deny"},
+        },
+        "agent": {
+            "explore": {
+                "mode": "subagent",
+                "model": "openrouter/x",
+                "disable": False,
+                "permission": {"bash": "deny"},
+            },
+            "complex": {
+                "mode": "primary",
+                "model": "openrouter/y",
+                "disable": True,
+            },
+        },
+    }
+    out = module.apply_policy(existing, "v2")
+
+    assert "permission" not in out
+    assert "agent" not in out
+    assert module._last_rule_effect(out["permissions"], "read", "$HOME/.config/*") == "ask"
+    assert module._last_rule_effect(out["permissions"], "shell", "git *") == "deny"
+    assert module._last_rule_effect(out["permissions"], "shell", "sudo *") == "deny"
+    assert module._last_rule_effect(out["permissions"], "subagent", "general") == "deny"
+    assert module._last_rule_effect(out["permissions"], "read", "$HOME/.ssh/*") == "deny"
+    explore = out["agents"]["explore"]
+    assert explore["model"] == "openrouter/x"
+    assert explore["mode"] == "subagent"
+    assert explore["disabled"] is False
+    assert module._last_rule_effect(explore["permissions"], "shell", "*") == "deny"
+    assert out["agents"]["complex"]["model"] == "openrouter/y"
+    assert out["agents"]["complex"]["disabled"] is True
+    assert module.semantic_problems(out, "v2") == []
+    assert module.apply_policy(out, "v2") == out
+
+
+def test_guard_v2_migration_does_not_weaken_existing_v2_rules():
+    module = _load_guard_project_module()
+    existing = {
+        "permissions": [
+            {"action": "read", "resource": "$HOME/.ssh/*", "effect": "deny"},
+            {"action": "shell", "resource": "*", "effect": "deny"},
+        ],
+        "permission": {
+            "read": {"$HOME/.ssh/*": "allow"},
+            "bash": {"git *": "allow"},
+        },
+        "agents": {
+            "explore": {
+                "model": "openrouter/v2",
+                "permissions": [
+                    {"action": "shell", "resource": "*", "effect": "deny"}
+                ],
+            }
+        },
+        "agent": {
+            "explore": {
+                "model": "openrouter/v1",
+                "permission": {"bash": "allow"},
+            }
+        },
+    }
+    out = module.apply_policy(existing, "v2")
+    assert module._last_rule_effect(out["permissions"], "read", "$HOME/.ssh/*") == "deny"
+    assert module._last_rule_effect(out["permissions"], "shell", "git *") == "deny"
+    explore = out["agents"]["explore"]
+    assert explore["model"] == "openrouter/v2"
+    assert module._last_rule_effect(explore["permissions"], "shell", "*") == "deny"
+    assert module.semantic_problems(out, "v2") == []
+
+
+def test_guard_v2_migration_preserves_specific_rules_after_wildcard():
+    module = _load_guard_project_module()
+    out = module.apply_policy(
+        {
+            "agent": {
+                "complex": {
+                    "mode": "primary",
+                    "model": "openrouter/x",
+                    "permission": {
+                        "edit": "allow",
+                        "bash": "allow",
+                        "task": {"explore": "allow", "*": "deny"},
+                    },
+                }
+            }
+        },
+        "v2",
+    )
+    agent_perms = out["agents"]["complex"]["permissions"]
+    assert module._last_rule_effect(agent_perms, "subagent", "explore") == "allow"
+    assert module._last_rule_effect(agent_perms, "subagent", "general") == "deny"
+
+    top = module.apply_policy(
+        {
+            "permission": {
+                "read": {"docs/*": "allow", "*": "deny"},
+                "bash": {"git *": "allow", "*": "deny"},
+            }
+        },
+        "v2",
+    )
+    assert module._last_rule_effect(top["permissions"], "read", "docs/*") == "allow"
+    assert module._last_rule_effect(top["permissions"], "read", "other") == "deny"
+    assert module._last_rule_effect(top["permissions"], "shell", "git push") == "allow"
+    assert module._last_rule_effect(top["permissions"], "shell", "rm -rf") == "deny"
+    assert module.semantic_problems(out, "v2") == []
+    assert module.apply_policy(out, "v2") == out
+
+
+def test_guard_v2_migration_wildcard_does_not_weaken_existing_specific_deny():
+    module = _load_guard_project_module()
+    out = module.apply_policy(
+        {
+            "permissions": [
+                {"action": "read", "resource": "$HOME/.ssh/*", "effect": "deny"}
+            ],
+            "permission": {"read": "allow"},
+        },
+        "v2",
+    )
+    assert module._last_rule_effect(out["permissions"], "read", "$HOME/.ssh/*") == "deny"
+    assert module._last_rule_effect(out["permissions"], "read", "docs/*") == "allow"
+    assert module.semantic_problems(out, "v2") == []
+
+
+def test_guard_v2_migrates_string_legacy_permission_as_baseline():
+    module = _load_guard_project_module()
+    out = module.apply_policy(
+        {
+            "permission": "allow",
+            "permissions": [
+                {"action": "read", "resource": "$HOME/.ssh/*", "effect": "deny"}
+            ],
+        },
+        "v2",
+    )
+    assert "permission" not in out
+    # Global baseline is prepended so existing specific deny keeps precedence.
+    assert out["permissions"][0] == {
+        "action": "*",
+        "resource": "*",
+        "effect": "allow",
+    }
+    assert module._last_rule_effect(out["permissions"], "read", "$HOME/.ssh/*") == "deny"
+    assert module.semantic_problems(out, "v2") == []
+
+    denied = module.apply_policy({"permission": "deny"}, "v2")
+    assert "permission" not in denied
+    assert denied["permissions"][0] == {
+        "action": "*",
+        "resource": "*",
+        "effect": "deny",
+    }
+
+
+def test_guard_v2_migration_deep_merges_agent_fields():
+    module = _load_guard_project_module()
+    out = module.apply_policy(
+        {
+            "agent": {
+                "complex": {
+                    "model": "openrouter/legacy",
+                    "tools": {"a": True, "b": False},
+                }
+            },
+            "agents": {
+                "complex": {
+                    "model": "openrouter/v2",
+                    "tools": {"b": True},
+                }
+            },
+        },
+        "v2",
+    )
+    complex_cfg = out["agents"]["complex"]
+    assert complex_cfg["model"] == "openrouter/v2"
+    assert complex_cfg["tools"] == {"a": True, "b": True}
+
+
 def test_guard_instructions_merge_preserves_existing():
     module = _load_guard_project_module()
     out = module.apply_policy({"instructions": ["docs/keep.md"]}, "v1")
@@ -5181,6 +5368,56 @@ def test_select_script_prints_deprecation_warning(monkeypatch, tmp_path, capsys)
     assert "deprecated" in capsys.readouterr().err.lower()
 
 
+def test_ci_has_coverage_secret_and_dependency_checks():
+    ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "--cov=vibe_toolkit" in ci
+    assert "--cov-fail-under=40" in ci
+    assert "pytest-cov" in ci
+    assert "gitleaks/gitleaks-action@v2" in ci
+    assert "fetch-depth: 0" in ci
+    assert "actions/dependency-review-action@v4" in ci
+
+
+def test_codeowners_and_protection_checklist_cover_sensitive_paths():
+    codeowners = (REPO_ROOT / ".github" / "CODEOWNERS").read_text(
+        encoding="utf-8"
+    )
+    for path in (
+        "/guard-project.py",
+        "/vibe_toolkit/guard.py",
+        "/.github/workflows/",
+        "/scripts/build_release_tarball.sh",
+        "/docs/agent-policy.md",
+    ):
+        assert path in codeowners
+    contributors = (REPO_ROOT / "contributors.md").read_text(encoding="utf-8")
+    assert "Repository protection checklist" in contributors
+    assert "Protect `main` and `release/1.x`" in contributors
+    assert "Protect release tags" in contributors
+
+
+def test_v2_0_1_deprecation_schedule_and_release_notes():
+    changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert "## [2.0.1]" in changelog
+    assert "Scheduled removal in v3.0.0" in changelog
+    for name in (
+        "setup-global-model-choices.sh",
+        "select-openrouter-models-optimized-for-cost.py",
+        "`recommend-models.py --save`/`--auto-select`",
+    ):
+        assert name in changelog
+    notes = (REPO_ROOT / "docs" / "release-notes-2.0.1.md").read_text(
+        encoding="utf-8"
+    )
+    assert "2.0.1" in notes
+    architecture = (REPO_ROOT / "docs" / "v2-architecture-review.md").read_text(
+        encoding="utf-8"
+    )
+    assert "M2.7 (v2.0.1 maintenance)" in architecture
+
+
 def test_release_tarball_includes_all_command_templates(tmp_path):
     # Regression: every template the installers read from SCRIPT_DIR (tools/)
     # must be packaged there — guard-project.md was missing from 1.1.0/1.1.1.
@@ -5207,7 +5444,7 @@ def test_release_tarball_includes_all_command_templates(tmp_path):
         assert f"vibe-toolkit-0.0.0-test/tools/{name}" in names
     assert "vibe-toolkit-0.0.0-test/tools/vibe_toolkit/__init__.py" in names
     assert "vibe-toolkit-0.0.0-test/docs/engineering-practices.md" in names
-    for name in ("commands.md", "release-notes-2.0.0.md"):
+    for name in ("commands.md", "release-notes-2.0.0.md", "release-notes-2.0.1.md"):
         assert f"vibe-toolkit-0.0.0-test/docs/{name}" in names
 
 

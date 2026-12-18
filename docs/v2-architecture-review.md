@@ -12,7 +12,7 @@ flow. OpenCode v2 forced a compatibility split:
 
 - `release/1.x` (v1.3.0, released): OpenCode v1 only; on v2, read-only and
   `--dry-run` are allowed, real writes are blocked, and users are told to upgrade.
-- `main` (2.0.0, unreleased): OpenCode v2-native while remaining compatible with
+- `main` (2.0.1, unreleased): OpenCode v2-native while remaining compatible with
   OpenCode v1.19.6+.
 
 The architectural goal is a pyramid: each capability is independently runnable
@@ -163,6 +163,11 @@ Fix v1 bugs in the legacy code directly. Do not cherry-pick refactor commits.
   constraints across `docs/agent-policy.md`, root command templates, installed
   `.opencode/commands/` copies, and `POLICY_VERSION` in `guard-project.py`. No
   L0/L1 gate framework, policy schema, parser, or registry in v2.0.
+- **M2.7 (v2.0.1 maintenance)** Post-v2.0 adoption hardening from dogfooding:
+  native CI coverage baseline plus secret/dependency scans (#67); `.github/CODEOWNERS`
+  and manual branch/tag-protection checklist for sensitive paths (#68); schedule
+  removal of deprecated installer/legacy flags with migration notice (#69). Keep
+  M3 conditional and M4 project-wiki scope unchanged.
 
 Engineering-practice tooling is phased across releases. v2.0.0 includes the
 low-cost command-first review/UX practice layer within M2.0-M2.6 (M2.3/M2.6),
@@ -287,6 +292,9 @@ a dogfooding/stabilization buffer for M3 extensions.
   detect/report collisions with existing user/OpenCode commands without
   silently overwriting customizations; no evidence/gate framework is required
   for release.
+- v2.0.1 (M2.7 maintenance): guard v2 legacy config migration, accurate CLI/guide
+  documentation, native CI coverage/secret/dependency checks, CODEOWNERS and
+  branch-protection checklist, and v3.0.0 deprecation removal schedule documented.
 - v2.1.0 / M3.0 (if built): the thin generic gate is layered,
   model-free/deterministic, and rejects missing/stale review or UX evidence,
   missing required human approval, and configured threshold failures without

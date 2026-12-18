@@ -4,6 +4,23 @@
 
 - **Samir Kamerkar** — <samir.kamerkar@canonical.com>
 
+## Repository protection checklist (manual)
+
+These GitHub repository settings are manual and are not enforced by repository
+code or the toolkit gate. Maintainers must keep them enabled:
+
+- Protect `main` and `release/1.x`: require PR review and passing CI checks
+  (`pytest (py3.10)`, `pytest (py3.12)`, `static`, `secret-scan`, `package`,
+  `opencode-compat`, `dependency-review` on PRs), require linear history, and
+  block force-push and deletion.
+- Require CODEOWNERS review for the sensitive paths listed in
+  [`.github/CODEOWNERS`](.github/CODEOWNERS): guard/permission policy, command
+  catalog/installer, CI/release workflows, release build script, packaging, and
+  agent policy.
+- Protect release tags matching `v*`; require human release approval before
+  tagging/publishing and verify `VERSION`, `snapcraft.yaml`, and
+  `docs/release-notes-<version>.md` match the tag.
+
 ## Contributing
 
 Contributions are welcome. Before opening a pull request:
