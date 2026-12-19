@@ -8161,3 +8161,72 @@ def test_m41_setup_commands_install_wiki_now_works(tmp_path):
         if "wiki" in spec.tags:
             assert (global_dir / spec.filename).is_file()
     assert not (tmp_path / "wiki").exists()
+
+
+# ---------------------------------------------------------------------------
+# M4.2 wiki plan and design command templates
+# ---------------------------------------------------------------------------
+
+
+def test_m42_wiki_plan_design_templates_cover_contracts():
+    catalogs, _, _ = _load_commands_module()
+    by_name = {spec.name: spec for spec in catalogs.COMMAND_CATALOG}
+    expected = {
+        "build-project-plan": ("build-project-plan.md", "practices", ("wiki",)),
+        "build-design": ("build-design.md", "practices", ("wiki",)),
+    }
+    for name, (filename, group, tags) in expected.items():
+        spec = by_name[name]
+        assert spec.filename == filename
+        assert spec.group == group
+        assert spec.tags == tags
+        path = REPO_ROOT / filename
+        assert path.is_file()
+        text = path.read_text(encoding="utf-8")
+        lower = text.lower()
+        for phrase in (
+            "docs/agent-policy.md",
+            "wiki/index.md",
+            "never glob",
+            "impact summary",
+            "subsequent turn",
+            "auto-commit",
+            "status: draft",
+            "self-approve",
+            "## links",
+        ):
+            assert phrase in lower, (name, phrase)
+        assert "never mark `status: approved`" in lower or "never set `status: approved`" in lower
+
+    plan = (REPO_ROOT / "build-project-plan.md").read_text(encoding="utf-8")
+    for phrase in (
+        "dependency",
+        "cross-coupling",
+        "session-sized",
+        "releases",
+        "exit criteria",
+        "verification",
+        "risks",
+        "buffers",
+        "assumptions",
+        "MS-###",
+        "ITER-###",
+    ):
+        assert phrase in plan
+    design = (REPO_ROOT / "build-design.md").read_text(encoding="utf-8")
+    lower_design = design.lower()
+    for phrase in (
+        "context",
+        "options considered",
+        "decision",
+        "consequences",
+        "invariants",
+        "security",
+        "ux",
+        "testing/verification",
+        "rejected options",
+        "design-###",
+        "adr-###",
+    ):
+        assert phrase in lower_design
+    assert "wiki/architecture-design/" in design

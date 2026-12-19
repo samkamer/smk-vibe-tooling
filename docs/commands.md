@@ -81,6 +81,8 @@ Catalog templates shipped in v2.0.x:
 | `/ux-review` | practices | Evidence-required UX review with human approval (no auto-score) |
 | `/analyse-requirements` | practices / wiki | Draft `wiki/requirements/REQ-*` pages preserving raw input separately with impact summary and no self-approval |
 | `/build-user-stories` | practices / wiki | Create/update INVEST user stories with T-shirt sizing, rubric self-check, REQ links, and explicit approval |
+| `/build-project-plan` | practices / wiki | Create/update `MS-*`/`ITER-*` plan pages with dependency/cross-coupling analysis and verification |
+| `/build-design` | practices / wiki | Create/update `DESIGN-*`/`ADR-*` architecture/design pages with trade-offs, invariants, security, UX, testing |
 
 Wiki commands inherit `docs/agent-policy.md`, are read-only until explicit
 human confirmation in a subsequent turn, never self-approve or silently rewrite

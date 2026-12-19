@@ -134,6 +134,18 @@ COMMAND_CATALOG: tuple[CommandSpec, ...] = (
         group="practices",
         tags=("wiki",),
     ),
+    CommandSpec(
+        "build-project-plan.md",
+        "Create or update project-plan milestones and bounded iterations with dependency and impact analysis",
+        group="practices",
+        tags=("wiki",),
+    ),
+    CommandSpec(
+        "build-design.md",
+        "Create or update architecture/design and ADR wiki pages with trade-offs, invariants, and explicit approval",
+        group="practices",
+        tags=("wiki",),
+    ),
 )
 
 COMMAND_FILES: tuple[str, ...] = tuple(spec.filename for spec in COMMAND_CATALOG)
