@@ -59,6 +59,48 @@ Rules:
 - `wiki/` is loaded on demand only. Commands read `wiki/index.md` and the
   relevant linked pages, never the whole tree by default.
 
+### Index format
+
+`wiki/index.md` uses one fixed Markdown table:
+
+```md
+| ID | Title | Group | Status | Link |
+| --- | --- | --- | --- | --- |
+| REQ-001 | Short title | requirements | draft | [REQ-001](requirements/REQ-001.md) |
+```
+
+- Columns are fixed in this order; `Group` is the page group directory and
+  `Status` is the page lifecycle status.
+- Rows are ordered by group (`requirements`, `user-stories`, `project-plan`,
+  `architecture-design`) then ID sequence.
+- Links are relative POSIX paths from `wiki/index.md`; titles must not contain
+  unescaped `|` (escape as `\|` if needed).
+- Commands update only the row for the page they create/update and preserve all
+  unrelated rows.
+
+### Link format
+
+The `## Links` section uses fixed typed relative-link bullets:
+
+```md
+## Links
+
+- Upstream: [REQ-001](../requirements/REQ-001.md)
+- Downstream: [US-001](../user-stories/US-001.md)
+```
+
+- Recognized types are `Upstream`, `Downstream`, `Supersedes`, and
+  `Superseded by`; repeat a bullet for multiple links of one type.
+- Links use relative POSIX paths from the current page to the target `.md` file;
+  target ID is derived from the target filename.
+- Deterministic checks parse Markdown links only within `## Links`, normalize
+  paths relative to the page, and verify reciprocity for `Upstream`/`Downstream`;
+  `Supersedes`/`Superseded by` consistency is reported separately.
+- A newly created draft page may temporarily have asymmetric links until the
+  human applies the proposed reciprocal backlink edit; checks report this as a
+  warning/finding, not a silent rewrite. No richer link syntax is required for
+  v2.4.
+
 ## 3. Stable IDs and page metadata
 
 ### ID format
@@ -73,9 +115,14 @@ Rules:
 | `ADR-` | ADR-style decision record | `ADR-001.md` |
 
 IDs use a three-digit zero-padded sequence (expand digits if needed, never
-reuse or renumber). Once assigned, an ID is immutable and never reused even if
-an artifact is superseded. Commands allocate the next unused ID per prefix
-under the target group and report the allocation in the impact summary.
+reuse). Once assigned, an ID is immutable and never reused even if an artifact
+is superseded. Immutability applies once an ID is merged into shared history: if
+two unmerged drafts allocate the same ID, a human may reallocate one draft
+before merge after recording the resolution in the impact summary/PR; duplicate
+IDs discovered at merge or validation are reported for resolution. No
+reservation or locking system is required. Commands allocate the next unused ID
+per prefix under the target group and report the allocation in the impact
+summary.
 
 ### Required front matter
 
@@ -91,7 +138,8 @@ created: 2026-12-18
 updated: 2026-12-18
 provenance:
   command: /build-user-stories
-  base: <git commit or explicit reference>
+  base: <git commit SHA or null>
+  dirty: false            # true when working tree had uncommitted changes
 approval:
   required: true
   approved_by: null      # human name/handle only
@@ -102,6 +150,17 @@ supersedes: null
 ```
 
 Metadata rules:
+- Front matter uses a restricted canonical YAML subset owned by one L0 stdlib
+  parser/serializer in `vibe_toolkit/` (classified in `LAYER_OF`): fixed keys,
+  scalar values, and one-level nested maps only; no anchors, aliases, flow
+  collections, block scalars, custom tags, or arbitrary YAML. Commands emit only
+  this subset; checks parse it deterministically and report malformed metadata.
+  Existing command frontmatter parsing remains separate unless a shared
+  implementation is justified.
+- `provenance.base` is a full git commit SHA or `null` when unavailable;
+  `dirty` records whether the working tree had uncommitted inputs at generation.
+  Staleness checks use `base`/`dirty` deterministically; when `base` is `null` or
+  not in git, staleness is reported as unknown rather than guessed.
 - `status` lifecycle: `draft` -> `approved` -> `stale` or `superseded`.
   `stale` means the artifact may no longer match upstream input; `superseded`
   points to the replacement ID via `supersedes`/links.
@@ -172,6 +231,33 @@ All four commands:
 - Never mark human approval, never silently rewrite upstream artifacts, and
   never load the whole wiki into context.
 
+### Catalog grouping and install selection
+
+All catalog commands keep one `COMMAND_CATALOG` with `CommandSpec` metadata for:
+
+- `group`:
+  - `workflow`: `/handoff`, `/resume`, `/handoff-auto`, `/resume-auto`,
+    `/guard-project`.
+  - `practices`: `/review-design`, `/review-code`, `/ux-review`,
+    `/adopt-best-practices`, `/analyse-requirements`, `/build-user-stories`,
+    `/build-project-plan`, `/build-design`.
+- an opt-in `wiki` marker on the four wiki commands so group filtering does not
+  duplicate command lists.
+
+Installers select catalog specs through one shared group/wiki filter helper:
+
+- `setup-vibe.sh`: installs `workflow` and `practices` (including wiki scaffold
+  and the four wiki commands) by default; `--no-wiki` excludes the wiki scaffold
+  and four wiki commands.
+- `guard-project.py --install-commands` / existing-project refresh: installs
+  `workflow` and non-wiki `practices` commands by default; `--install-wiki`
+  additionally installs the wiki scaffold and four wiki commands.
+- `setup-handoff.sh` and `global-handoff-setup.sh`: install `workflow` and
+  non-wiki `practices` commands by default; explicit `--install-wiki` adds the
+  four wiki commands (project-scoped scaffold only in project-scoped flows).
+- `--no-wiki` and `--install-wiki` are mutually exclusive; unknown or
+  conflicting flags fail before any write.
+
 ### `/analyse-requirements`
 
 - Inputs: raw user request/wording, clarifications/constraints, target `REQ-*`
@@ -234,14 +320,25 @@ Before any wiki write (create or update), the command prints an impact summary:
 6. Open questions/rubric failures and which write behavior needs human approval.
 
 Write behavior:
-- New draft page: write only after human confirmation; never modify unrelated
-  pages.
+- Commands print the impact summary and stop before any write; confirmation must
+  be an explicit human response in a subsequent turn and is never inferred from
+  the initial request or a one-shot approval.
+- New draft page: write only after that confirmation; never modify unrelated
+  pages. Write the page first, then its own index row, then re-read/show the
+  resulting diff. Do not auto-commit. If the second write fails or is
+  interrupted, report the partial state and leave changes visible for human
+  review; git history is the recovery path.
 - Update existing page: show diff; preserve approved sections/IDs unless the
-  human explicitly approves each change. Back up or keep enough provenance to
-  recover prior content via normal git history.
+  human explicitly approves each change. Rely on normal git history (and
+  explicit backups where a deterministic scaffold replaces a custom file) for
+  recovery. Re-running with no content/metadata change produces no write,
+  backup, or spurious diff.
 - Cross-artifact changes (backlinks, superseded IDs, status changes): apply only
   after explicit human confirmation, one artifact at a time. No silent
   cross-artifact rewrites.
+- Python scaffold writes use existing L0 atomic-write/backup utilities
+  (`fsutil`); no custom transaction framework is required for agent-run command
+  templates.
 - A human approval record is captured in the page/PR/design record/checklist by
   the human; commands may only add a reference to an already-recorded approval.
 
@@ -250,24 +347,32 @@ Write behavior:
 - Setup scaffolding creates missing `wiki/` directories, `wiki/index.md`, and
   page templates idempotently. Re-running with no changes produces no diffs or
   backups.
-- Existing custom files are backed up before replacement; never silently
-  overwrite customized pages/indexes. `--skip-customized` behavior may reuse the
-  existing catalog installer conventions.
-- Wiki scaffolding is opt-outable (`--no-wiki` for flows that include it by
-  default; existing-project guard refresh requires explicit `--install-wiki`).
-- Register the four wiki commands through `vibe_toolkit/catalogs.py` and ship
-  root templates; missing templates fail cleanly with no partial install.
+- Existing custom files are backed up before replacement by default; customized
+  pages/indexes are never silently overwritten. `--skip-customized` preserves
+  customized files unchanged and skips their backups. Unrelated custom files and
+  directories under `wiki/` are preserved. File-vs-directory collisions fail
+  cleanly before any write.
+- Install defaults follow §5: `setup-vibe.sh` includes wiki scaffold/commands by
+  default with `--no-wiki` opt-out; `guard-project.py` refresh and
+  `--install-commands`, `setup-handoff.sh`, and `global-handoff-setup.sh`
+  exclude wiki commands/scaffold unless explicit `--install-wiki` is passed.
+  Conflicting `--no-wiki`/`--install-wiki` flags fail cleanly.
+- Register the four wiki commands through `vibe_toolkit/catalogs.py` with the
+  grouping/opt-in metadata from §5 and ship root templates; validate all required
+  templates before writing and missing templates fail cleanly with no partial
+  install.
 - Setup/guard does not create approvals, content artifacts, or auto-populate
   requirements; it only creates empty scaffold/template pages.
 
 ## 8. Catalog, discoverability, security, and context budget
 
-- Catalog entries and root templates carry the same simple frontmatter
+- Catalog entries include the `group` (`workflow`/`practices`) and wiki opt-in
+  metadata from §5, and root templates carry the same simple frontmatter
   `description` format as existing commands; installation uses the single
   catalog path and existing collision/backup behavior.
 - Discoverability: README/getting-started/docs/commands tables list the four
-  commands and their read-only/confirm-write behavior; help/CLI side effects do
-  not imply automatic wiki writes.
+  wiki commands under `practices` and their read-only/confirm-write behavior;
+  help/CLI side effects do not imply automatic wiki writes.
 - Security: wiki commands inherit `docs/agent-policy.md`; never read/write
   outside the workspace without explicit approval, never store secrets in wiki
   pages, and remain advisory (no self-approval or silent policy weakening).
@@ -290,6 +395,14 @@ Write behavior:
 
 - Single `wiki/` scaffold and four commands installed through the catalog/setup
   and covered by tests; collision/backup behavior preserves customizations.
+- Catalog grouping (`workflow`/`practices` with wiki opt-in marker) and install
+  selection (`--no-wiki`/`--install-wiki`) are tested across setup, guard, and
+  handoff installers.
+- Restricted stdlib metadata parser/serializer, index table, and `## Links`
+  format are deterministic and covered by round-trip/malformed fixtures.
+- Write protocol requires subsequent-turn confirmation, ordered page/index writes
+  with post-write verification, no auto-commit, visible partial state, and
+  idempotent unchanged re-runs; scaffold uses atomic/backup utilities.
 - Requirements/stories/plan/design artifacts use stable IDs, backlinks,
   lifecycle statuses, provenance, and create-or-update upserts.
 - Story rubric/T-shirt sizing and explicit human approval are enforced by
@@ -299,6 +412,14 @@ Write behavior:
   or full-wiki context loading.
 - Out-of-scope extensions stay postponed until demonstrated demand and remain
   command-first, human-approved, and compatible with L0/L1 layering.
+
+## Review record
+
+- Independent design review: 2026-12-19 (separate reviewer; author rationale
+  not treated as evidence). Resolved decisions: two catalog groups
+  (`workflow`/`practices` with wiki opt-in marker), restricted stdlib metadata
+  format/parser, low-cost write protocol, normative index/link schemas,
+  draft-only ID reallocation, and canonical provenance base/dirty fields.
 
 ## Approval record
 
