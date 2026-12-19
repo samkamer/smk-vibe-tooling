@@ -1,5 +1,5 @@
 name: vibe-toolkit
-version: '2.0.1'
+version: '2.0.2'
 base: core22
 summary: OpenCode cost & context optimization toolkit
 description: |

@@ -2,7 +2,7 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
-## [Unreleased]
+## [2.0.2] - 2026-12-19
 
 ### Added
 - Quickstart (`docs/quickstart.md`) and full User Guide (`docs/user-guide.md`)
