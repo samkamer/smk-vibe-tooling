@@ -28,7 +28,7 @@ done
 cp "${ROOT}/candidate_models.example.json" "${BUILD}/tools/"
 
 # User-facing docs bundled in the archive.
-cp "${ROOT}/INSTALL_TARBALL.md" "${ROOT}/docs/quickstart.md" "${ROOT}/docs/user-guide.md" "${ROOT}/guard-project.md" "${ROOT}/docs/agent-policy.md" "${ROOT}/docs/engineering-practices.md" "${ROOT}/docs/compatibility.md" "${ROOT}/docs/commands.md" "${ROOT}/docs/release-notes-2.0.0.md" "${ROOT}/docs/release-notes-2.0.1.md" "${ROOT}/docs/release-notes-2.0.2.md" "${BUILD}/docs/"
+cp "${ROOT}/INSTALL_TARBALL.md" "${ROOT}/docs/quickstart.md" "${ROOT}/docs/user-guide.md" "${ROOT}/guard-project.md" "${ROOT}/docs/agent-policy.md" "${ROOT}/docs/engineering-practices.md" "${ROOT}/docs/compatibility.md" "${ROOT}/docs/commands.md" "${ROOT}/docs/release-notes-2.0.0.md" "${ROOT}/docs/release-notes-2.0.1.md" "${ROOT}/docs/release-notes-2.0.2.md" "${ROOT}/docs/release-notes-2.1.0.md" "${BUILD}/docs/"
 # Reference copies of the templates alongside the docs.
 for template in "${COMMAND_TEMPLATES[@]}"; do
   if [ "$template" != "guard-project.md" ]; then

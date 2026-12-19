@@ -2,7 +2,7 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
-## [Unreleased]
+## [2.1.0] - 2026-12-19
 
 ### Added
 - M4.1 foundation: restricted stdlib wiki metadata/index/link parser and

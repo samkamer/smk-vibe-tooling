@@ -2,7 +2,7 @@
 
 - **Phase:** `v2 transition`
 - **Trigger:** OpenCode v2 compatibility work (gates implementation of M2)
-- **Status:** approved; M2–M4.3 implemented (M4 targeted for v2.1.0); M3.0 conditional/unversioned; M4.4 postponed
+- **Status:** approved; M2–M4.3 implemented (M4 in v2.1.0); M3.0 conditional/unversioned; M4.4 postponed
 - **Scope:** toolkit architecture, layering, language choice, backport and lifecycle policy
 
 ## 1. Context
@@ -12,7 +12,7 @@ flow. OpenCode v2 forced a compatibility split:
 
 - `release/1.x` (v1.3.0, released): OpenCode v1 only; on v2, read-only and
   `--dry-run` are allowed, real writes are blocked, and users are told to upgrade.
-- `main` (2.0.2, released): OpenCode v2-native while remaining compatible with
+- `main` (2.1.0, released): OpenCode v2-native while remaining compatible with
   OpenCode v1.19.6+.
 
 The architectural goal is a pyramid: each capability is independently runnable
