@@ -241,22 +241,50 @@ All catalog commands keep one `COMMAND_CATALOG` with `CommandSpec` metadata for:
   - `practices`: `/review-design`, `/review-code`, `/ux-review`,
     `/adopt-best-practices`, `/analyse-requirements`, `/build-user-stories`,
     `/build-project-plan`, `/build-design`.
-- an opt-in `wiki` marker on the four wiki commands so group filtering does not
-  duplicate command lists.
+- `tags`/markers:
+  - `handoff` on the four handoff/resume flavors.
+  - `wiki` on the four wiki commands.
 
-Installers select catalog specs through one shared group/wiki filter helper:
+All installers select catalog specs through one shared filter helper; no
+duplicate command lists.
 
-- `setup-vibe.sh`: installs `workflow` and `practices` (including wiki scaffold
-  and the four wiki commands) by default; `--no-wiki` excludes the wiki scaffold
-  and four wiki commands.
+Default install matrix:
+
+- `setup-vibe.sh`: installs `workflow` only by default.
+  `--install-practices` additionally installs all `practices` commands
+  (including the four wiki commands and, in project-scoped flows, the wiki
+  scaffold); `--no-wiki` is a modifier for `--install-practices` that excludes
+  the wiki scaffold and four wiki commands. `--no-wiki` without
+  `--install-practices` fails cleanly.
 - `guard-project.py --install-commands` / existing-project refresh: installs
   `workflow` and non-wiki `practices` commands by default; `--install-wiki`
   additionally installs the wiki scaffold and four wiki commands.
-- `setup-handoff.sh` and `global-handoff-setup.sh`: install `workflow` and
-  non-wiki `practices` commands by default; explicit `--install-wiki` adds the
-  four wiki commands (project-scoped scaffold only in project-scoped flows).
-- `--no-wiki` and `--install-wiki` are mutually exclusive; unknown or
+- `setup-handoff.sh` and `global-handoff-setup.sh`: install only the `handoff`
+  tagged commands (`/handoff`, `/resume`, `/handoff-auto`, `/resume-auto`).
+- `--install-wiki` and `--no-wiki` are mutually exclusive; unknown or
   conflicting flags fail before any write.
+
+### `setup-commands.sh` power-user installer
+
+Add a thin documented `setup-commands.sh` wrapper over the shared installer
+(`vibe_toolkit/commands.py`, currently exposed only as an internal module CLI)
+for granular per-command control. It must reuse the single catalog/filter/
+installer and add no separate command list or registry.
+
+Interface:
+
+- Scope: `--local` (default), `--global`, `--project-root PATH`.
+- Selection: `--group workflow|practices`, `--tag handoff|wiki`,
+  `--commands name[,name...]`, `--all`; `--list` shows commands, groups, tags,
+  and installed status (read-only).
+- Existing safety flags: `--dry-run`, `--skip-customized`,
+  `--on-conflict backup|skip|ask`, `--version`, `--help`.
+- If no selector is given, default to `workflow` (consistent with
+  `setup-vibe.sh`); unknown command/group/tag names and conflicting selectors
+  fail before any write; validate selected templates before partial writes.
+- `--install-wiki` is accepted as a convenience alias for `--tag wiki` in
+  project-scoped flows (creating scaffold only in project-scoped flows);
+  conflict rules with `--no-wiki` stay explicit.
 
 ### `/analyse-requirements`
 
@@ -352,13 +380,15 @@ Write behavior:
   customized files unchanged and skips their backups. Unrelated custom files and
   directories under `wiki/` are preserved. File-vs-directory collisions fail
   cleanly before any write.
-- Install defaults follow §5: `setup-vibe.sh` includes wiki scaffold/commands by
-  default with `--no-wiki` opt-out; `guard-project.py` refresh and
-  `--install-commands`, `setup-handoff.sh`, and `global-handoff-setup.sh`
-  exclude wiki commands/scaffold unless explicit `--install-wiki` is passed.
-  Conflicting `--no-wiki`/`--install-wiki` flags fail cleanly.
+- Install defaults follow §5: `setup-vibe.sh` installs `workflow` only by
+  default and adds wiki scaffold only with `--install-practices` (minus wiki
+  when `--no-wiki`); `guard-project.py` refresh and `--install-commands` include
+  non-wiki practices and add wiki scaffold/commands with `--install-wiki`;
+  `setup-handoff.sh` and `global-handoff-setup.sh` install only `handoff` tagged
+  commands and do not create wiki scaffold. Conflicting `--no-wiki`/
+  `--install-wiki` flags fail cleanly.
 - Register the four wiki commands through `vibe_toolkit/catalogs.py` with the
-  grouping/opt-in metadata from §5 and ship root templates; validate all required
+  group/tag metadata from §5 and ship root templates; validate all required
   templates before writing and missing templates fail cleanly with no partial
   install.
 - Setup/guard does not create approvals, content artifacts, or auto-populate
@@ -366,13 +396,14 @@ Write behavior:
 
 ## 8. Catalog, discoverability, security, and context budget
 
-- Catalog entries include the `group` (`workflow`/`practices`) and wiki opt-in
+- Catalog entries include the `group` (`workflow`/`practices`) and tag/marker
   metadata from §5, and root templates carry the same simple frontmatter
   `description` format as existing commands; installation uses the single
   catalog path and existing collision/backup behavior.
 - Discoverability: README/getting-started/docs/commands tables list the four
-  wiki commands under `practices` and their read-only/confirm-write behavior;
-  help/CLI side effects do not imply automatic wiki writes.
+  wiki commands under `practices`, their read-only/confirm-write behavior, and
+  the `setup-commands.sh` power-user selector; help/CLI side effects do not
+  imply automatic wiki writes.
 - Security: wiki commands inherit `docs/agent-policy.md`; never read/write
   outside the workspace without explicit approval, never store secrets in wiki
   pages, and remain advisory (no self-approval or silent policy weakening).
@@ -395,9 +426,11 @@ Write behavior:
 
 - Single `wiki/` scaffold and four commands installed through the catalog/setup
   and covered by tests; collision/backup behavior preserves customizations.
-- Catalog grouping (`workflow`/`practices` with wiki opt-in marker) and install
-  selection (`--no-wiki`/`--install-wiki`) are tested across setup, guard, and
-  handoff installers.
+- Catalog grouping/tags (`workflow`/`practices`; `handoff`/`wiki` markers),
+  corrected install defaults per §5 (`setup-vibe.sh` workflow-only default with
+  `--install-practices`/`--no-wiki`; guard with `--install-wiki`; handoff
+  scripts handoff-only), and `setup-commands.sh` granular selectors/list/
+  validation are tested and documented across installers.
 - Restricted stdlib metadata parser/serializer, index table, and `## Links`
   format are deterministic and covered by round-trip/malformed fixtures.
 - Write protocol requires subsequent-turn confirmation, ordered page/index writes
@@ -417,9 +450,13 @@ Write behavior:
 
 - Independent design review: 2026-12-19 (separate reviewer; author rationale
   not treated as evidence). Resolved decisions: two catalog groups
-  (`workflow`/`practices` with wiki opt-in marker), restricted stdlib metadata
-  format/parser, low-cost write protocol, normative index/link schemas,
-  draft-only ID reallocation, and canonical provenance base/dirty fields.
+  (`workflow`/`practices` with `handoff`/`wiki` tags), restricted stdlib
+  metadata format/parser, low-cost write protocol, normative index/link
+  schemas, draft-only ID reallocation, and canonical provenance base/dirty
+  fields.
+- Follow-up decision 2026-12-19: corrected installer defaults (`setup-vibe.sh`
+  workflow-only by default, guard workflow + non-wiki practices, handoff scripts
+  handoff-only) and added `setup-commands.sh` granular power-user contract.
 
 ## Approval record
 
