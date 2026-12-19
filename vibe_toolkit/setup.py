@@ -11,7 +11,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import catalogs, commands
+from . import catalogs, commands, wiki
 from .config_io import validate_config_text
 from .fsutil import atomic_write_text, default_file_mode
 from .models import (
@@ -36,6 +36,9 @@ Options:
   --local-models           Install models locally (default)
   --global-commands        Install commands globally (default: local)
   --local-commands         Install commands locally (default)
+  --install-practices      Also install practices commands and wiki scaffold
+  --no-wiki                With --install-practices, omit wiki scaffold/commands
+  --skip-customized        Preserve customized command/wiki files instead of updating
   --recent N               Root-session sample size (default: 20)
   --no-zdr-ok              Include non-ZDR models
   --project-root PATH      Project root (default: git top-level or cwd)
@@ -52,6 +55,9 @@ class Options:
     yes_apply: bool = False
     global_models: bool = False
     global_commands: bool = False
+    install_practices: bool = False
+    no_wiki: bool = False
+    skip_customized: bool = False
     verbose: bool = False
     recent: str = "20"
     no_zdr_ok: bool = False
@@ -76,6 +82,12 @@ def parse_args(argv: list[str]) -> Options | None:
             options.global_commands = True
         elif arg == "--local-commands":
             options.global_commands = False
+        elif arg == "--install-practices":
+            options.install_practices = True
+        elif arg == "--no-wiki":
+            options.no_wiki = True
+        elif arg == "--skip-customized":
+            options.skip_customized = True
         elif arg == "--no-zdr-ok":
             options.no_zdr_ok = True
         elif arg in ("-v", "--verbose"):
@@ -108,7 +120,19 @@ def parse_args(argv: list[str]) -> Options | None:
             print(f"Unknown option: {arg}", file=sys.stderr)
             raise SystemExit(1)
         index += 1
+    if options.no_wiki and not options.install_practices:
+        print(
+            "Error: --no-wiki requires --install-practices.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
     return options
+
+
+def _selected_specs(options: Options) -> tuple[catalogs.CommandSpec, ...]:
+    groups = ("workflow", "practices") if options.install_practices else ("workflow",)
+    exclude_tags = ("wiki",) if options.no_wiki else ()
+    return catalogs.select_commands(groups=groups, exclude_tags=exclude_tags)
 
 
 def _fallback_candidates() -> dict[str, str]:
@@ -207,7 +231,6 @@ def _guard_command(
     toolkit_dir: Path,
     project_root: Path,
     *,
-    install_commands: bool,
     dry_run: bool,
 ) -> list[str]:
     command = [
@@ -218,8 +241,6 @@ def _guard_command(
         "--config",
         str(project_root / "opencode.jsonc"),
     ]
-    if install_commands:
-        command.append("--install-commands")
     if dry_run:
         command.append("--dry-run")
     return command
@@ -229,13 +250,11 @@ def _guard_plan(
     toolkit_dir: Path,
     project_root: Path,
     *,
-    install_commands: bool,
     verbose: bool,
 ) -> tuple[int, list[str]]:
     command = _guard_command(
         toolkit_dir,
         project_root,
-        install_commands=install_commands,
         dry_run=True,
     )
     result = subprocess.run(command, text=True, capture_output=True, check=False)
@@ -255,13 +274,11 @@ def _guard_apply(
     toolkit_dir: Path,
     project_root: Path,
     *,
-    install_commands: bool,
     verbose: bool,
 ) -> int:
     command = _guard_command(
         toolkit_dir,
         project_root,
-        install_commands=install_commands,
         dry_run=False,
     )
     if verbose:
@@ -276,21 +293,26 @@ def _guard_apply(
     return result.returncode
 
 
-def _global_commands_plan(
+def _commands_plan(
     toolkit_dir: Path,
+    target_dir: Path,
+    specs: tuple[catalogs.CommandSpec, ...],
     *,
     verbose: bool,
+    on_conflict: str = "backup",
 ) -> tuple[int, list[str]]:
     try:
         report = commands.install_commands(
-            commands.global_commands_dir(),
+            target_dir,
+            specs=specs,
             dry_run=True,
+            on_conflict=on_conflict,
             template_dir=toolkit_dir,
         )
     except (FileNotFoundError, commands.CommandInstallError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1, []
-    commands.warn_report(report, on_conflict="backup")
+    commands.warn_report(report, on_conflict=on_conflict)
     lines = [
         f"[dry-run] Target directory: {report.target_dir}",
         *(
@@ -306,17 +328,26 @@ def _global_commands_plan(
     return 0, ["   " + line for line in lines]
 
 
-def _global_commands_apply(toolkit_dir: Path, *, verbose: bool) -> int:
+def _commands_apply(
+    toolkit_dir: Path,
+    target_dir: Path,
+    specs: tuple[catalogs.CommandSpec, ...],
+    *,
+    verbose: bool,
+    on_conflict: str = "backup",
+) -> int:
     try:
         report = commands.install_commands(
-            commands.global_commands_dir(),
+            target_dir,
+            specs=specs,
             dry_run=False,
+            on_conflict=on_conflict,
             template_dir=toolkit_dir,
         )
     except (FileNotFoundError, commands.CommandInstallError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
-    commands.warn_report(report, on_conflict="backup")
+    commands.warn_report(report, on_conflict=on_conflict)
     if verbose:
         for target, backup in report.backed_up:
             print(f"Backed up: {target} -> {backup}")
@@ -327,8 +358,8 @@ def _global_commands_apply(toolkit_dir: Path, *, verbose: bool) -> int:
     return 0
 
 
-def _commands_summary() -> str:
-    names = [f"/{spec.name}" for spec in catalogs.COMMAND_CATALOG]
+def _commands_summary(specs: tuple[catalogs.CommandSpec, ...]) -> str:
+    names = [f"/{spec.name}" for spec in specs]
     return " ".join(names)
 
 
@@ -356,11 +387,19 @@ def run(options: Options) -> int:
         if not path.is_file():
             print(f"Error: Missing required file: {path}", file=sys.stderr)
             return 1
+    selected_specs = _selected_specs(options)
     try:
-        commands.validate_templates(template_dir=toolkit_dir)
+        commands.validate_templates(specs=selected_specs, template_dir=toolkit_dir)
     except FileNotFoundError as exc:
         print(f"Error: missing template file: {exc}", file=sys.stderr)
         return 1
+    include_wiki_scaffold = options.install_practices and not options.no_wiki
+    if include_wiki_scaffold:
+        try:
+            wiki.validate_scaffold_paths(project_root)
+        except wiki.WikiScaffoldError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
 
     with tempfile.TemporaryDirectory(prefix="vibe-setup-") as tmp:
         candidate_path = Path(tmp) / "candidate_models.json"
@@ -401,7 +440,6 @@ def run(options: Options) -> int:
         code, lines = _guard_plan(
             toolkit_dir,
             project_root,
-            install_commands=not options.global_commands,
             verbose=options.verbose,
         )
         if code != 0:
@@ -409,16 +447,46 @@ def run(options: Options) -> int:
         for line in lines:
             print(line)
 
-        if options.global_commands:
+        commands_scope = "global" if options.global_commands else "local"
+        commands_target = (
+            commands.global_commands_dir()
+            if options.global_commands
+            else commands.project_commands_dir(project_root)
+        )
+        print()
+        print(f"3. Slash commands ({commands_scope}):")
+        on_conflict = "skip" if options.skip_customized else "backup"
+        code, lines = _commands_plan(
+            toolkit_dir,
+            commands_target,
+            selected_specs,
+            verbose=options.verbose,
+            on_conflict=on_conflict,
+        )
+        if code != 0:
+            return code
+        for line in lines:
+            print(line)
+
+        if include_wiki_scaffold:
             print()
-            print("3. Global slash commands:")
-            code, lines = _global_commands_plan(
-                toolkit_dir, verbose=options.verbose
-            )
-            if code != 0:
-                return code
-            for line in lines:
-                print(line)
+            print("4. Wiki scaffold (wiki/):")
+            scaffold_changes: list[str] = []
+            try:
+                wiki.scaffold_wiki(
+                    project_root,
+                    dry_run=True,
+                    on_conflict=on_conflict,
+                    changes=scaffold_changes,
+                )
+            except wiki.WikiScaffoldError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            if scaffold_changes:
+                for change in scaffold_changes:
+                    print(f"   [dry-run] {change}")
+            else:
+                print("   [dry-run] wiki scaffold unchanged")
 
         print()
         print(SEPARATOR)
@@ -463,18 +531,31 @@ def run(options: Options) -> int:
         code = _guard_apply(
             toolkit_dir,
             project_root,
-            install_commands=not options.global_commands,
             verbose=options.verbose,
         )
         if code != 0:
             return code
 
-        if options.global_commands:
-            code = _global_commands_apply(
-                toolkit_dir, verbose=options.verbose
-            )
-            if code != 0:
-                return code
+        code = _commands_apply(
+            toolkit_dir,
+            commands_target,
+            selected_specs,
+            verbose=options.verbose,
+            on_conflict=on_conflict,
+        )
+        if code != 0:
+            return code
+
+        if include_wiki_scaffold:
+            try:
+                wiki.scaffold_wiki(
+                    project_root,
+                    dry_run=False,
+                    on_conflict=on_conflict,
+                )
+            except wiki.WikiScaffoldError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
 
         if shutil.which("opencode"):
             try:
@@ -497,7 +578,6 @@ def run(options: Options) -> int:
         routine_model = payload.get("routine", "unknown")
         explore_model = payload.get("explore", "unknown")
         models_scope = "global" if options.global_models else "local"
-        commands_scope = "global" if options.global_commands else "local"
         print()
         print(f"✓ Vibe setup complete: {project_root.name}")
         print(
@@ -505,7 +585,7 @@ def run(options: Options) -> int:
             f"routine={routine_model} · explore={explore_model}"
         )
         print("  Guardrails: .scratch/ · opencode.jsonc · docs/agent-policy.md")
-        print(f"  Commands ({commands_scope}): {_commands_summary()}")
+        print(f"  Commands ({commands_scope}): {_commands_summary(selected_specs)}")
         print(f"  Config validated: {validation_status}")
         print()
         print("Next:")

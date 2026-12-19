@@ -36,11 +36,29 @@ Installing through any entry point reads root templates from the toolkit
 directory:
 
 ```bash
-setup-handoff.sh                         # project-local commands
-global-handoff-setup.sh                  # global commands
-python3 guard-project.py --install-commands
-setup-vibe.sh                            # guard commands by default
+setup-vibe.sh                            # workflow commands only by default
+setup-vibe.sh --install-practices        # add practices commands + wiki scaffold
+setup-vibe.sh --install-practices --no-wiki  # practices without wiki commands/scaffold
+setup-handoff.sh                         # handoff/resume commands (project-local)
+global-handoff-setup.sh                  # handoff/resume commands (global)
+python3 guard-project.py --install-commands  # workflow + non-wiki practices
+python3 guard-project.py --install-wiki      # also wiki scaffold/commands
+setup-commands.sh --help                 # granular power-user installer
 ```
+
+Catalog entries carry a `group` (`workflow` for handoff/resume flavors and
+`/guard-project`; `practices` for review/UX/adopt-best-practices and wiki
+commands) plus `handoff`/`wiki` tags:
+
+- `setup-vibe.sh` defaults to `workflow`; `--install-practices` adds practices
+  (and wiki scaffold unless `--no-wiki` is passed).
+- `guard-project.py --install-commands` installs workflow and non-wiki practices;
+  `--install-wiki` adds the wiki scaffold and wiki-tagged commands.
+- `setup-handoff.sh` and `global-handoff-setup.sh` install only `handoff`-tagged
+  commands.
+- `setup-commands.sh` supports `--local`/`--global`, `--group`, `--tag`,
+  `--commands`, `--all`, `--install-wiki`, `--no-wiki`, and read-only `--list`
+  with installed status. It defaults to `workflow` when no selector is given.
 
 Installation is additive and idempotent:
 
@@ -52,15 +70,15 @@ Installation is additive and idempotent:
 
 Catalog templates shipped in v2.0.x:
 
-| Command | Purpose |
-| --- | --- |
-| `/handoff`, `/resume` | Session handoff and resume with explicit access constraints |
-| `/handoff-auto`, `/resume-auto` | Routing-aware variants for `openrouter/auto` |
-| `/guard-project` | Initialize or refresh project guardrails and permissions |
-| `/adopt-best-practices` | Recommend project-specific SWE/HITL practices (advisory) |
-| `/review-design` | Design review: assumptions, failure modes, spec deviations, test gaps |
-| `/review-code` | Code review: the same lens with diff evidence and self vs independent review |
-| `/ux-review` | Evidence-required UX review with human approval (no auto-score) |
+| Command | Group / tags | Purpose |
+| --- | --- | --- |
+| `/handoff`, `/resume` | workflow / handoff | Session handoff and resume with explicit access constraints |
+| `/handoff-auto`, `/resume-auto` | workflow / handoff | Routing-aware variants for `openrouter/auto` |
+| `/guard-project` | workflow | Initialize or refresh project guardrails and permissions |
+| `/adopt-best-practices` | practices | Recommend project-specific SWE/HITL practices (advisory) |
+| `/review-design` | practices | Design review: assumptions, failure modes, spec deviations, test gaps |
+| `/review-code` | practices | Code review: the same lens with diff evidence and self vs independent review |
+| `/ux-review` | practices | Evidence-required UX review with human approval (no auto-score) |
 
 `/review-design` and `/review-code` must state whether the review is a
 **self-review** or an **independent review**; neither replaces human merge
@@ -78,11 +96,12 @@ required and a human records approval via PR review, design record, or checklist
   for mutating actions.
 - **Toolkit-shipped catalog commands:** add the root template `<name>.md` with
   frontmatter `description`, add a `CommandSpec` entry to `COMMAND_CATALOG` in
-  `vibe_toolkit/catalogs.py`, update the catalog table in this document and
-  related user-doc references, and add tests covering catalog discovery,
-  packaging (tarball and snap), and collision/backup behavior. The installers
-  are additive and preserve customized/unrelated files; never bypass the
-  catalog installer with a separate command list.
+  `vibe_toolkit/catalogs.py` with `group` and optional `tags` metadata, update
+  the catalog table in this document and related user-doc references, and add
+  tests covering catalog discovery, selection, packaging (tarball and snap), and
+  collision/backup behavior. The installers are additive and preserve
+  customized/unrelated files; never bypass the catalog installer or add a
+  separate command list.
 
 ## Policy and template drift
 

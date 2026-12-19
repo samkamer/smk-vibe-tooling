@@ -7,6 +7,7 @@ LAYER_OF: dict[str, int] = {
     "fsutil": 0,
     "catalogs": 0,
     "sessions": 0,
+    "wiki": 0,
     "guard": 1,
     "models": 1,
     "commands": 1,

@@ -9,13 +9,18 @@ from pathlib import Path
 
 from .catalogs import (
     COMMAND_CATALOG,
+    COMMAND_GROUP_NAMES,
+    COMMAND_TAG_NAMES,
     DOCUMENTED_OPENCODE_BUILTIN_COMMANDS,
     TOOLKIT_DIR,
     CommandSpec,
+    normalize_command_name,
+    select_commands,
 )
 from .config_io import config_home
 from .fsutil import atomic_write_bytes, backup_file, next_backup_path, timestamp_now
 from .version import TOOLKIT_VERSION
+from .wiki import WikiScaffoldError, scaffold_wiki, validate_scaffold_paths
 
 RUNTIME_LIMITATION = (
     "OpenCode built-in command enumeration is unavailable; collision checks use "
@@ -296,12 +301,16 @@ def install_project_commands(
     changes: list[str],
     *,
     on_conflict: str = "backup",
+    specs: tuple[CommandSpec, ...] = COMMAND_CATALOG,
+    template_dir: Path = TOOLKIT_DIR,
 ) -> InstallReport:
     """Install project-local commands into ``<root>/.opencode/commands``."""
     report = install_commands(
         project_commands_dir(root),
         dry_run=dry_run,
         on_conflict=on_conflict,
+        specs=specs,
+        template_dir=template_dir,
         changes=changes,
     )
     warn_report(report, on_conflict=on_conflict)
@@ -310,13 +319,20 @@ def install_project_commands(
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="vibe-toolkit commands",
+        prog="setup-commands.sh",
         description="Install toolkit slash command templates locally or globally.",
     )
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--local", action="store_true", help="Install project-local commands (default).")
     scope.add_argument("--global", dest="global_scope", action="store_true", help="Install global commands.")
     parser.add_argument("--project-root", type=Path, default=None, help="Project root for --local.")
+    parser.add_argument("--group", choices=COMMAND_GROUP_NAMES, help="Select a catalog group.")
+    parser.add_argument("--tag", choices=COMMAND_TAG_NAMES, help="Select commands by tag.")
+    parser.add_argument("--commands", metavar="NAME[,NAME...]", help="Select exact command names.")
+    parser.add_argument("--all", dest="all_commands", action="store_true", help="Select all catalog commands.")
+    parser.add_argument("--install-wiki", action="store_true", help="Install wiki-tagged commands (project scaffold for local scope).")
+    parser.add_argument("--no-wiki", action="store_true", help="Exclude wiki-tagged commands/scaffold.")
+    parser.add_argument("--list", action="store_true", help="List catalog selection and installed status.")
     parser.add_argument("-n", "--dry-run", action="store_true", help="Show planned changes without writing.")
     parser.add_argument(
         "--on-conflict",
@@ -347,6 +363,21 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _list_command_selection(specs: tuple[CommandSpec, ...], target_dir: Path) -> None:
+    for spec in specs:
+        target = target_dir / spec.filename
+        if not target.is_file():
+            status = "missing"
+        else:
+            template = TOOLKIT_DIR / spec.filename
+            if template.is_file() and target.read_bytes() == template.read_bytes():
+                status = "installed"
+            else:
+                status = "customized"
+        tags = f" [{', '.join(spec.tags)}]" if spec.tags else ""
+        print(f"/{spec.name} ({spec.group}{tags}): {status}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -355,6 +386,53 @@ def main(argv: list[str] | None = None) -> int:
         on_conflict = "skip"
     if args.ask:
         on_conflict = "ask"
+    if args.global_scope and args.project_root is not None:
+        parser.error("--project-root is only valid with --local")
+
+    selector_flags = [
+        args.group is not None,
+        args.tag is not None,
+        args.commands is not None,
+        args.all_commands,
+        args.install_wiki,
+    ]
+    if sum(selector_flags) > 1:
+        parser.error("select only one of --group, --tag, --commands, --all, --install-wiki")
+    if args.install_wiki and args.no_wiki:
+        parser.error("--install-wiki and --no-wiki are mutually exclusive")
+    if args.no_wiki and args.tag == "wiki":
+        parser.error("--tag wiki and --no-wiki are mutually exclusive")
+
+    names: tuple[str, ...] | None = None
+    if args.commands is not None:
+        raw_names = [part.strip() for part in args.commands.split(",") if part.strip()]
+        if not raw_names:
+            parser.error("--commands requires at least one command name")
+        normalized = [normalize_command_name(name) for name in raw_names]
+        known = {spec.name for spec in COMMAND_CATALOG}
+        unknown = [name for name in normalized if name not in known]
+        if unknown:
+            parser.error(f"unknown command name(s): {', '.join(unknown)}")
+        names = tuple(normalized)
+
+    explicit_selector = any(selector_flags)
+    if args.list and not explicit_selector:
+        selected = COMMAND_CATALOG
+    elif args.all_commands:
+        selected = COMMAND_CATALOG
+    elif args.group is not None:
+        selected = select_commands(groups=(args.group,))
+    elif args.tag is not None:
+        selected = select_commands(tags=(args.tag,))
+    elif args.install_wiki:
+        selected = select_commands(tags=("wiki",))
+    elif names is not None:
+        selected = select_commands(names=names)
+    else:
+        selected = select_commands(groups=("workflow",))
+    if args.no_wiki:
+        selected = select_commands(specs=selected, exclude_tags=("wiki",))
+
     if args.global_scope and args.project_root is not None:
         parser.error("--project-root is only valid with --local")
     root = (args.project_root or Path.cwd()).expanduser().resolve()
@@ -369,11 +447,32 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: project root not found: {root}", file=sys.stderr)
         return 1
     target_dir = global_commands_dir() if args.global_scope else project_commands_dir(root)
+    if args.list:
+        _list_command_selection(selected, target_dir)
+        return 0
+    if not selected:
+        print("Error: no commands match the requested selection.", file=sys.stderr)
+        return 1
+
+    include_scaffold = (
+        not args.global_scope
+        and not args.no_wiki
+        and any("wiki" in spec.tags for spec in selected)
+    )
+    if include_scaffold:
+        try:
+            validate_scaffold_paths(root)
+        except WikiScaffoldError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
     try:
         report = install_commands(
             target_dir,
             dry_run=args.dry_run,
             on_conflict=on_conflict,
+            specs=selected,
+            template_dir=TOOLKIT_DIR,
         )
     except FileNotFoundError as exc:
         print(f"Error: missing template file: {exc}", file=sys.stderr)
@@ -400,6 +499,22 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Installed: {target}")
         for target in report.skipped:
             print(f"Preserved customized: {target}")
+
+    if include_scaffold:
+        scaffold_changes: list[str] = []
+        try:
+            scaffold_wiki(
+                root,
+                dry_run=args.dry_run,
+                on_conflict=on_conflict,
+                changes=scaffold_changes,
+            )
+        except WikiScaffoldError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        prefix = "[dry-run] " if args.dry_run else ""
+        for line in scaffold_changes:
+            print(f"{prefix}{line}")
     return 0
 
 

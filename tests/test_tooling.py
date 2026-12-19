@@ -14,17 +14,21 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _catalog_command_files():
+def _catalog_specs():
     import sys
 
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
-    from vibe_toolkit.catalogs import COMMAND_FILES
+    from vibe_toolkit.catalogs import COMMAND_CATALOG
 
-    return list(COMMAND_FILES)
+    return list(COMMAND_CATALOG)
 
 
-COMMAND_FILES = _catalog_command_files()
+CATALOG_SPECS = _catalog_specs()
+COMMAND_FILES = [spec.filename for spec in CATALOG_SPECS]
+HANDOFF_FILES = [spec.filename for spec in CATALOG_SPECS if "handoff" in spec.tags]
+WORKFLOW_FILES = [spec.filename for spec in CATALOG_SPECS if spec.group == "workflow"]
+NON_WIKI_FILES = [spec.filename for spec in CATALOG_SPECS if "wiki" not in spec.tags]
 
 
 def run(script, *args, cwd, env=None, input_text=None, stdin=None):
@@ -81,10 +85,12 @@ def test_project_installer_dry_run_install_backup_and_exclude(tmp_path):
 
     result = run("setup-handoff.sh", cwd=project)
     assert result.returncode == 0, result.stderr
-    for name in COMMAND_FILES:
+    for name in HANDOFF_FILES:
         assert (project / ".opencode" / "commands" / name).read_bytes() == (
             REPO_ROOT / name
         ).read_bytes()
+    for name in sorted(set(COMMAND_FILES) - set(HANDOFF_FILES)):
+        assert not (project / ".opencode" / "commands" / name).exists()
 
     (project / ".opencode" / "commands" / "handoff.md").write_text("changed\n")
     result = run("setup-handoff.sh", "--exclude", cwd=project)
@@ -117,8 +123,10 @@ def test_global_installer_dry_run_install_and_backup(tmp_path):
     result = run("global-handoff-setup.sh", cwd=tmp_path, env=env)
     assert result.returncode == 0, result.stderr
     command_dir = home / ".config" / "opencode" / "commands"
-    for name in COMMAND_FILES:
+    for name in HANDOFF_FILES:
         assert (command_dir / name).read_bytes() == (REPO_ROOT / name).read_bytes()
+    for name in sorted(set(COMMAND_FILES) - set(HANDOFF_FILES)):
+        assert not (command_dir / name).exists()
 
     (command_dir / "resume-auto.md").write_text("changed\n")
     result = run("global-handoff-setup.sh", cwd=tmp_path, env=env)
@@ -1703,7 +1711,7 @@ def test_guard_project_install_commands_is_opt_in(tmp_path):
     )
 
     assert result.returncode == 0, result.stderr
-    for name in COMMAND_FILES:
+    for name in NON_WIKI_FILES:
         assert (project / ".opencode" / "commands" / name).is_file()
 
 
@@ -5484,6 +5492,8 @@ def test_release_tarball_includes_all_command_templates(tmp_path):
     for name in COMMAND_FILES:
         assert f"vibe-toolkit-0.0.0-test/tools/{name}" in names
     assert "vibe-toolkit-0.0.0-test/tools/vibe_toolkit/__init__.py" in names
+    assert "vibe-toolkit-0.0.0-test/tools/vibe_toolkit/wiki.py" in names
+    assert "vibe-toolkit-0.0.0-test/tools/setup-commands.sh" in names
     assert "vibe-toolkit-0.0.0-test/docs/engineering-practices.md" in names
     for name in (
         "commands.md",
@@ -5990,10 +6000,13 @@ def test_setup_vibe_python_dry_run_and_apply(tmp_path):
     cfg = json.loads((project / "opencode.jsonc").read_text())
     assert cfg["model"] == "openrouter/anthropic/claude-opus-4.6"
     assert cfg["agent"]["build"]["disable"] is True
-    for name in COMMAND_FILES:
+    for name in WORKFLOW_FILES:
         assert (project / ".opencode" / "commands" / name).is_file()
+    for name in sorted(set(COMMAND_FILES) - set(WORKFLOW_FILES)):
+        assert not (project / ".opencode" / "commands" / name).exists()
+    assert not (project / "wiki").exists()
     assert (project / "candidate_models.json").is_file()
-    for name in COMMAND_FILES:
+    for name in WORKFLOW_FILES:
         assert f"/{Path(name).stem}" in applied.stdout
     assert f"Quickstart: {REPO_ROOT / 'docs' / 'quickstart.md'}" in applied.stdout
 
@@ -7607,9 +7620,409 @@ def test_m26_guard_install_commands_is_additive_and_idempotent(tmp_path):
             cwd=project, env=env,
         )
         assert result.returncode == 0, result.stderr
-        for name in COMMAND_FILES:
+        for name in NON_WIKI_FILES:
             assert (commands_dir / name).read_bytes() == (
                 REPO_ROOT / name
             ).read_bytes()
         assert custom.read_text(encoding="utf-8") == custom_text
         assert not (commands_dir / "backups").exists()
+
+
+# ---------------------------------------------------------------------------
+# M4.1 (#86-#89): wiki canonical formats, catalog selection, setup-commands,
+# and idempotent wiki scaffold
+# ---------------------------------------------------------------------------
+
+
+def _sample_wiki_metadata():
+    return {
+        "id": "US-001",
+        "type": "user-story",
+        "title": "Short title",
+        "status": "draft",
+        "created": "2026-12-18",
+        "updated": "2026-12-18",
+        "provenance": {
+            "command": "/build-user-stories",
+            "base": None,
+            "dirty": False,
+        },
+        "approval": {
+            "required": True,
+            "approved_by": None,
+            "approved_at": None,
+            "evidence": None,
+        },
+        "supersedes": None,
+    }
+
+
+def test_m41_wiki_restricted_metadata_parser_roundtrip_and_errors():
+    from vibe_toolkit import wiki
+
+    metadata = _sample_wiki_metadata()
+    text = wiki.serialize_front_matter(metadata)
+    parsed, body = wiki.parse_page(text + "\n# Heading\n")
+    assert parsed == metadata
+    assert body == "\n# Heading\n"
+    assert wiki.serialize_front_matter(parsed) == text
+
+    # Restricted subset failures: flow maps, anchors, tabs, duplicates, deep maps.
+    bad_front_matters = (
+        "---\nid: {a: 1}\n---\nbody\n",
+        "---\ntitle: &anchor value\n---\nbody\n",
+        "---\ntitle:\tvalue\n---\nbody\n",
+        "---\ntitle: a\ntitle: b\n---\nbody\n",
+        "---\nprovenance:\n    command: /x\n---\nbody\n",
+        "---\ntitle: missing close\n",
+        "---\nprovenance:\n---\nbody\n",
+    )
+    for malformed in bad_front_matters:
+        with pytest.raises(wiki.WikiFormatError):
+            wiki.parse_front_matter(malformed)
+
+    # Schema errors.
+    bad_schema = dict(metadata)
+    bad_schema["status"] = "unknown"
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.validate_page_metadata(bad_schema)
+    bad_schema = dict(metadata)
+    bad_schema["extra"] = "x"
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.validate_page_metadata(bad_schema)
+    bad_schema = dict(metadata)
+    bad_schema["provenance"] = {"command": "/x", "base": None, "dirty": "no"}
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.validate_page_metadata(bad_schema)
+    assert not wiki.is_valid_wiki_id("REQ-1")
+
+
+def test_m41_wiki_index_and_links_canonical_formats():
+    from vibe_toolkit import wiki
+
+    rows = [
+        wiki.IndexRow(
+            "US-001", "Story | title", "user-stories", "draft", "user-stories/US-001.md"
+        ),
+        wiki.IndexRow(
+            "REQ-001", "Requirement", "requirements", "approved", "requirements/REQ-001.md"
+        ),
+    ]
+    index_text = wiki.serialize_index(rows)
+    parsed = wiki.parse_index(index_text)
+    assert [row.id for row in parsed] == ["REQ-001", "US-001"]
+    assert parsed[1].title == "Story | title"
+    assert "| REQ-001 |" in index_text.splitlines()[2]
+
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.parse_index("| ID | Title | Group | Status | Link |\n")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.parse_index(
+            "| ID | Title | Group | Status | Link |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| REQ-001 | Title | requirements | draft | [REQ-001](wrong/REQ-001.md) |\n"
+        )
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.serialize_index([rows[0], rows[0]])
+
+    links = [
+        wiki.WikiLink("Downstream", "US-001", "../user-stories/US-001.md"),
+        wiki.WikiLink("Upstream", "REQ-001", "../requirements/REQ-001.md"),
+    ]
+    links_text = wiki.serialize_links(links)
+    parsed_links = wiki.parse_links(links_text, page_path="requirements/REQ-001.md")
+    assert [link.kind for link in parsed_links] == ["Upstream", "Downstream"]
+    assert parsed_links[0].target_id == "REQ-001"
+    assert wiki.resolve_wiki_link(
+        "requirements/REQ-001.md", "../user-stories/US-001.md"
+    ) == "user-stories/US-001.md"
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.resolve_wiki_link("requirements/REQ-001.md", "../../outside.md")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.parse_links("## Links\n\n- Related: [REQ-001](../requirements/REQ-001.md)\n")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.parse_links("## Links\n\n- Upstream: not-a-link\n")
+
+
+def test_m41_catalog_groups_tags_and_shared_selection():
+    catalogs, _, _ = _load_commands_module()
+    by_name = {spec.name: spec for spec in catalogs.COMMAND_CATALOG}
+    assert by_name["handoff"].group == "workflow"
+    assert set(by_name["handoff"].tags) == {"handoff"}
+    assert by_name["guard-project"].group == "workflow"
+    assert by_name["guard-project"].tags == ()
+    for name in ("review-design", "review-code", "ux-review", "adopt-best-practices"):
+        assert by_name[name].group == "practices"
+    assert set(catalogs.select_commands(tags=("handoff",))) == {
+        by_name["handoff"],
+        by_name["handoff-auto"],
+        by_name["resume"],
+        by_name["resume-auto"],
+    }
+    workflow_names = {
+        spec.name for spec in catalogs.select_commands(groups=("workflow",))
+    }
+    assert workflow_names == {
+        "handoff",
+        "handoff-auto",
+        "resume",
+        "resume-auto",
+        "guard-project",
+    }
+    practices_names = {
+        spec.name for spec in catalogs.select_commands(groups=("practices",))
+    }
+    assert {"review-design", "review-code", "ux-review", "adopt-best-practices"} <= practices_names
+    assert not {"handoff", "guard-project"} & practices_names
+    assert {
+        spec.name
+        for spec in catalogs.select_commands(exclude_tags=("wiki",))
+    } == {spec.name for spec in catalogs.COMMAND_CATALOG if "wiki" not in spec.tags}
+    assert catalogs.normalize_command_name("/review-design.md") == "review-design"
+
+
+def test_m41_setup_commands_wrapper_selectors_list_and_errors(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+
+    help_result = run("setup-commands.sh", "--help", cwd=project)
+    assert help_result.returncode == 0, help_result.stderr
+    for flag in ("--group", "--tag", "--commands", "--all", "--list", "--install-wiki"):
+        assert flag in help_result.stdout
+    version_result = run("setup-commands.sh", "--version", cwd=project)
+    assert version_result.returncode == 0
+    assert "vibe-toolkit" in version_result.stdout + version_result.stderr
+
+    dry = run(
+        "setup-commands.sh", "--local", "--project-root", str(project), "--dry-run",
+        cwd=tmp_path,
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert not (project / ".opencode").exists()
+    assert not (project / "wiki").exists()
+
+    applied = run(
+        "setup-commands.sh", "--local", "--project-root", str(project), cwd=tmp_path
+    )
+    assert applied.returncode == 0, applied.stderr
+    commands_dir = project / ".opencode" / "commands"
+    for name in WORKFLOW_FILES:
+        assert (commands_dir / name).is_file()
+    for name in sorted(set(COMMAND_FILES) - set(WORKFLOW_FILES)):
+        assert not (commands_dir / name).exists()
+
+    listing = run(
+        "setup-commands.sh", "--local", "--project-root", str(project), "--list",
+        cwd=tmp_path,
+    )
+    assert listing.returncode == 0, listing.stderr
+    assert "/handoff (workflow [handoff]): installed" in listing.stdout
+    assert "/review-design (practices): missing" in listing.stdout
+
+    selected = run(
+        "setup-commands.sh", "--local", "--project-root", str(project),
+        "--commands", "/handoff,review-design", cwd=tmp_path,
+    )
+    assert selected.returncode == 0, selected.stderr
+    assert (commands_dir / "handoff.md").is_file()
+    assert (commands_dir / "review-design.md").is_file()
+    assert not (commands_dir / "review-code.md").exists()
+
+    practices = run(
+        "setup-commands.sh", "--local", "--project-root", str(project),
+        "--group", "practices", "--no-wiki", cwd=tmp_path,
+    )
+    assert practices.returncode == 0, practices.stderr
+    for name in COMMAND_FILES:
+        if CATALOG_SPECS[COMMAND_FILES.index(name)].group == "practices":
+            assert (commands_dir / name).is_file()
+
+    bad = run(
+        "setup-commands.sh", "--local", "--project-root", str(project),
+        "--commands", "not-a-command", cwd=tmp_path,
+    )
+    assert bad.returncode != 0
+    conflict = run(
+        "setup-commands.sh", "--local", "--project-root", str(project),
+        "--group", "workflow", "--all", cwd=tmp_path,
+    )
+    assert conflict.returncode != 0
+    wiki_conflict = run(
+        "setup-commands.sh", "--local", "--project-root", str(project),
+        "--install-wiki", "--no-wiki", cwd=tmp_path,
+    )
+    assert wiki_conflict.returncode != 0
+
+
+def test_m41_setup_commands_tag_and_global_scope(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    result = run(
+        "setup-commands.sh", "--global", "--tag", "handoff",
+        cwd=tmp_path, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    command_dir = home / ".config" / "opencode" / "commands"
+    for name in HANDOFF_FILES:
+        assert (command_dir / name).is_file()
+    for name in sorted(set(COMMAND_FILES) - set(HANDOFF_FILES)):
+        assert not (command_dir / name).exists()
+    assert not (tmp_path / "wiki").exists()
+
+
+def test_m41_wiki_scaffold_idempotency_custom_backup_and_collision(tmp_path):
+    from vibe_toolkit import wiki
+
+    project = tmp_path / "project"
+    project.mkdir()
+    changes: list[str] = []
+    report = wiki.scaffold_wiki(project, changes=changes)
+    wiki_root = project / "wiki"
+    assert wiki_root.is_dir()
+    for group in wiki.WIKI_GROUPS:
+        assert (wiki_root / group).is_dir()
+    assert (wiki_root / "index.md").read_text() == wiki.serialize_index([])
+    for template in wiki.PAGE_TEMPLATES:
+        assert (wiki_root / "templates" / template).is_file()
+    assert report.created
+    assert not report.backed_up
+    fresh_changes = list(changes)
+
+    rerun_changes: list[str] = []
+    report2 = wiki.scaffold_wiki(project, changes=rerun_changes)
+    assert not report2.created
+    assert not report2.updated
+    assert not report2.backed_up
+    assert rerun_changes == []
+    assert not (wiki_root / "backups").exists()
+
+    # Unrelated custom artifact is preserved; changed index is backed up.
+    custom_artifact = wiki_root / "requirements" / "REQ-001.md"
+    custom_artifact.write_text("# custom requirement\n")
+    (wiki_root / "index.md").write_text("custom index\n")
+    backup_changes: list[str] = []
+    report3 = wiki.scaffold_wiki(project, changes=backup_changes)
+    assert report3.backed_up
+    assert custom_artifact.read_text() == "# custom requirement\n"
+    assert (wiki_root / "index.md").read_text() == wiki.serialize_index([])
+    assert list((wiki_root / "backups").glob("index.md.*.bak"))
+    assert fresh_changes != backup_changes
+
+    # --skip-customized preserves customized file and creates no backup.
+    (wiki_root / "index.md").write_text("custom index again\n")
+    before_backups = set((wiki_root / "backups").glob("*.bak"))
+    skip_report = wiki.scaffold_wiki(project, on_conflict="skip")
+    assert (wiki_root / "index.md").read_text() == "custom index again\n"
+    assert wiki_root / "index.md" in skip_report.skipped
+    assert set((wiki_root / "backups").glob("*.bak")) == before_backups
+
+    # Dry-run writes nothing.
+    dry_project = tmp_path / "dry"
+    dry_project.mkdir()
+    dry_changes: list[str] = []
+    dry_report = wiki.scaffold_wiki(dry_project, dry_run=True, changes=dry_changes)
+    assert dry_report.created
+    assert dry_changes
+    assert not (dry_project / "wiki").exists()
+
+    # File-vs-directory collisions fail before any writes.
+    bad_project = tmp_path / "bad"
+    bad_project.mkdir()
+    (bad_project / "wiki").write_text("not a dir\n")
+    collide = tmp_path / "collide"
+    collide.mkdir()
+    (collide / "wiki").mkdir()
+    (collide / "wiki" / "templates").write_text("file\n")
+    for bad in (bad_project, collide):
+        with pytest.raises(wiki.WikiScaffoldError):
+            wiki.scaffold_wiki(bad)
+    assert not (collide / "wiki" / "index.md").exists()
+
+
+def test_m41_guard_install_wiki_creates_scaffold_and_flags(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    env = _init_env(tmp_path)
+
+    result = run(
+        "guard-project.py", "--project-root", str(project),
+        "--install-commands", cwd=project, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not (project / "wiki").exists()
+    for name in NON_WIKI_FILES:
+        assert (project / ".opencode" / "commands" / name).is_file()
+
+    wiki_result = run(
+        "guard-project.py", "--project-root", str(project),
+        "--install-wiki", cwd=project, env=env,
+    )
+    assert wiki_result.returncode == 0, wiki_result.stderr
+    assert (project / "wiki" / "index.md").is_file()
+    for template in ("requirement.md", "user-story.md", "milestone.md", "iteration.md", "design.md", "adr.md"):
+        assert (project / "wiki" / "templates" / template).is_file()
+    for name in COMMAND_FILES:
+        assert (project / ".opencode" / "commands" / name).is_file()
+
+    (project / "wiki" / "index.md").write_text("custom index\n", encoding="utf-8")
+    skipped = run(
+        "guard-project.py", "--project-root", str(project),
+        "--install-wiki", "--skip-customized", cwd=project, env=env,
+    )
+    assert skipped.returncode == 0, skipped.stderr
+    assert (project / "wiki" / "index.md").read_text(encoding="utf-8") == "custom index\n"
+
+
+def test_m41_setup_vibe_practices_and_no_wiki_flags(tmp_path):
+    project, env, args = _setup_vibe_confirm_env(tmp_path)
+
+    no_wiki_only = run(
+        "setup-vibe.sh", "--no-wiki", "--yes-apply", *args,
+        cwd=tmp_path, env=env,
+    )
+    assert no_wiki_only.returncode != 0
+    assert "--no-wiki requires --install-practices" in no_wiki_only.stderr
+    _assert_nothing_applied(project)
+
+    dry = run(
+        "setup-vibe.sh", "--dry-run", "--install-practices", *args,
+        cwd=tmp_path, env=env,
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert "Wiki scaffold" in dry.stdout
+    assert "wiki/index.md" in dry.stdout
+    assert not (project / "wiki").exists()
+    assert not (project / ".opencode").exists()
+
+    applied = run(
+        "setup-vibe.sh", "--yes-apply", "--install-practices", *args,
+        cwd=tmp_path, env=env,
+    )
+    assert applied.returncode == 0, applied.stderr
+    assert (project / "wiki" / "index.md").is_file()
+    for name in COMMAND_FILES:
+        assert (project / ".opencode" / "commands" / name).is_file()
+
+    project2 = tmp_path / "project2"
+    project2.mkdir()
+    home2 = tmp_path / "home2"
+    env2 = _with_v1_opencode(tmp_path, {
+        "HOME": str(home2),
+        "XDG_CONFIG_HOME": str(home2 / ".config"),
+        "SNAP_REAL_HOME": "",
+    })
+    fake2 = _write_fake_recommend(tmp_path / "fake_recommend2.py")
+    env2["VIBE_RECOMMEND_CMD"] = str(fake2)
+    args2 = ["--project-root", str(project2), "--toolkit-dir", str(REPO_ROOT)]
+    applied2 = run(
+        "setup-vibe.sh", "--yes-apply", "--install-practices", "--no-wiki",
+        *args2, cwd=tmp_path, env=env2,
+    )
+    assert applied2.returncode == 0, applied2.stderr
+    assert not (project2 / "wiki").exists()
+    for name in NON_WIKI_FILES:
+        assert (project2 / ".opencode" / "commands" / name).is_file()
+    for spec in CATALOG_SPECS:
+        if spec.group == "practices" and "wiki" not in spec.tags:
+            assert (project2 / ".opencode" / "commands" / spec.filename).is_file()

@@ -69,8 +69,9 @@ recommend-models.py         # Model selection and cost analysis
 setup-model-choices.sh      # Install model choices (project-local by default)
 show-model-setup.py         # Show global/local/effective model config
 guard-project.py            # Project guardrails setup
-setup-handoff.sh            # Install local command catalog
-global-handoff-setup.sh     # Install global command catalog
+setup-handoff.sh            # Install local handoff/resume commands
+global-handoff-setup.sh     # Install global handoff/resume commands
+setup-commands.sh           # Granular command selection/status power-user tool
 compare_opencode_runs.py    # Compare session costs
 active_compute_time.py      # Report assistant message timing
 zdrcompliant-model-search.sh # Search ZDR-compliant models

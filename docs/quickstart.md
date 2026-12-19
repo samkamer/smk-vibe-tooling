@@ -34,8 +34,10 @@ setup-vibe.sh                 # snap: vibe-toolkit.setup-vibe
 - selects model profiles (falling back to built-in defaults if the network is
   unavailable);
 - writes `opencode.jsonc` for the project, unless `--global-models` is chosen;
-- installs the full command catalog locally, unless `--global-commands` is
-  chosen;
+- installs the `workflow` commands locally (handoff/resume flavors and
+  `/guard-project`), unless `--global-commands` is chosen; add
+  `--install-practices` for practices commands and the wiki scaffold, and
+  `--no-wiki` to omit wiki scaffold/commands;
 - validates the candidate configuration when the OpenCode CLI is available.
 
 Use `--yes-apply` for non-interactive apply or `--dry-run` to inspect the plan
@@ -54,12 +56,13 @@ existing repository.
    guard-project.py --install-commands
    ```
 
-   `--install-commands` installs the full toolkit catalog (`handoff.md`,
-   `resume.md`, `handoff-auto.md`, `resume-auto.md`, `guard-project.md`,
-   `adopt-best-practices.md`, `review-design.md`, `review-code.md`, and
-   `ux-review.md`) through the single catalog installer. Existing customized
-   commands are backed up by default; use `--skip-customized` or
-   `--on-conflict ask` to preserve them.
+   `--install-commands` installs the workflow and non-wiki practices commands
+   (`handoff.md`, `resume.md`, `handoff-auto.md`, `resume-auto.md`,
+   `guard-project.md`, `adopt-best-practices.md`, `review-design.md`,
+   `review-code.md`, and `ux-review.md`) through the single catalog installer.
+   Add `--install-wiki` to install wiki-tagged commands and the `wiki/`
+   scaffold. Existing customized commands are backed up by default; use
+   `--skip-customized` or `--on-conflict ask` to preserve them.
 
    Access and workspace rules are documented in
    [`docs/agent-policy.md`](agent-policy.md); schema differences between
@@ -85,10 +88,10 @@ existing repository.
    `--install-commands` above):
 
    ```bash
-   setup-handoff.sh --dry-run              # optional preview: project-local catalog
-   setup-handoff.sh                        # apply project-local catalog
-   global-handoff-setup.sh --dry-run       # optional preview: global catalog for all repos
-   global-handoff-setup.sh                 # apply global catalog
+   setup-handoff.sh --dry-run              # optional preview: handoff/resume commands
+   setup-handoff.sh                        # apply project-local handoff/resume commands
+   global-handoff-setup.sh --dry-run       # optional preview: global handoff/resume commands
+   global-handoff-setup.sh                 # apply global handoff/resume commands
    ```
 
    See [`docs/commands.md`](commands.md) for catalog contents, command

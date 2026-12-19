@@ -22,17 +22,18 @@ Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/
 
 | File | Category | Purpose |
 | ----- | ----- | ----- |
-| `setup-vibe.sh` | Setup | One-command greenfield setup for new projects. Auto-selects models (frontier/cheap tiers), installs guardrails, installs optional commands, and validates the final config. No flags needed for first-time use; supports `--dry-run`, `--yes-apply`, `--global-models`, `--global-commands`, and other options for repeat runs. Gracefully falls back from session metrics → catalog → hardcoded defaults if network is unavailable. **Recommended for first-time users.** |
+| `setup-vibe.sh` | Setup | One-command greenfield setup for new projects. Auto-selects models (frontier/cheap tiers), installs guardrails, installs `workflow` commands by default, and validates the final config. Add `--install-practices` for practices commands and wiki scaffold (`--no-wiki` omits wiki); supports `--dry-run`, `--yes-apply`, `--global-models`, `--global-commands`, `--skip-customized`, and other options for repeat runs. Gracefully falls back from session metrics → catalog → hardcoded defaults if network is unavailable. **Recommended for first-time users.** |
 | `setup-model-choices.sh` | Installer | **Recommended** wrapper that installs model choices into the **project-local** `opencode.jsonc` by default (pass `--global` for `~/.config/opencode/opencode.jsonc`). Model-only by default (`model`, `small_model`, `complex`/`routine`/`explore` profiles); does not modify permissions, compaction, or the `build` agent. `--with-profile-defaults` adds compaction and disables `build`. Forwards `--models-file`, `--dry-run`, `--overwrite`, `--strict`, and `--project-root`; rejects `--config` (use the deprecated script for a custom path). |
 | `setup-global-model-choices.sh` | Installer (deprecated) | Legacy installer. Safely deep-merges (or overwrites model-owned keys with `--overwrite`, preserving other keys) the `complex` / `routine` Tab profiles and cheap `@explore` sub-agent pinning into `~/.config/opencode/opencode.jsonc` with schema pre-validation and backups. Supports `--local`/`--global`/`--project-root`, `--with-profile-defaults`, and `--config <path>`. Prints a deprecation warning; use `setup-model-choices.sh` instead. Scheduled for removal in v3.0.0. |
 | `show-model-setup.py` | Viewer | Read-only report of configured models: global, project-local, and merged effective config, plus optional TUI state. Flags: `--global`, `--local`, `--effective`, `--state` (additive), `--json`, and `--project-root`. Honors `XDG_CONFIG_HOME`/`XDG_STATE_HOME`/`SNAP_REAL_HOME`. |
-| `global-handoff-setup.sh` | Installer | Installs the command catalog into `~/.config/opencode/commands/` with `644` permissions, timestamped backups of changed files, and collision handling for customized files (`--skip-customized`, `--on-conflict backup|skip|ask`, `--version`). |
-| `setup-handoff.sh` | Installer | Installs the same command catalog into `./.opencode/commands/` (local scope) with the same collision handling/options; `--exclude` adds `.opencode/` and `.handoff.md` to `.git/info/exclude`. |
+| `global-handoff-setup.sh` | Installer | Installs the `handoff`-tagged commands (`handoff`, `resume`, `handoff-auto`, `resume-auto`) into `~/.config/opencode/commands/` with `644` permissions, timestamped backups of changed files, and collision handling for customized files (`--skip-customized`, `--on-conflict backup|skip|ask`, `--version`). |
+| `setup-handoff.sh` | Installer | Installs the same `handoff`-tagged commands into `./.opencode/commands/` (local scope) with the same collision handling/options; `--exclude` adds `.opencode/` and `.handoff.md` to `.git/info/exclude`. |
+| `setup-commands.sh` | Installer | Granular power-user command installer over the single catalog: `--local`/`--global`, `--group workflow|practices`, `--tag handoff|wiki`, `--commands`, `--all`, `--list` with installed status, `--install-wiki`/`--no-wiki`, plus dry-run/collision flags. Defaults to `workflow`. |
 | `handoff.md` & `resume.md` | Slash Commands | Standard checkpoint pair (< 350 words) with an explicit `Active File Map` (`path:start-end`) so fresh sessions read target files directly without `@explore` scans. |
 | `handoff-auto.md` & `resume-auto.md` | Slash Commands | Variants that add a `## Routing Hint` (`ROUTINE` vs. `COMPLEX`) for sessions using `openrouter/auto` or `openrouter/auto-code`. |
 | `opencode_config.py` | Compatibility shim | Re-exports package owners: model catalog constants (`vibe_toolkit/catalogs.py`), JSONC/path helpers (`vibe_toolkit/config_io.py`), backups (`vibe_toolkit/fsutil.py`), and configured-model extraction/validation (`vibe_toolkit/models.py`). Kept for existing scripts and callers. |
 | `opencode_sessions.py` | Compatibility shim | Thin re-export of read-only SQLite helpers in `vibe_toolkit/sessions.py`; analytics scripts use the package module directly. |
-| `guard-project.py` | Setup | Re-runnable project guard: creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy (V1 `permission` or V2 `permissions`, auto-detected), and writes `docs/agent-policy.md` plus `docs/engineering-practices.md`; `--install-commands` additionally installs command templates through the same catalog installer (backs up changed files, reports collisions, and exits non-zero if a template is missing). |
+| `guard-project.py` | Setup | Re-runnable project guard: creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy (V1 `permission` or V2 `permissions`, auto-detected), and writes `docs/agent-policy.md` plus `docs/engineering-practices.md`; `--install-commands` additionally installs workflow and non-wiki practices commands through the same catalog installer, and `--install-wiki` adds the wiki scaffold and wiki-tagged commands (backs up changed files, reports collisions, and exits non-zero if a template is missing). |
 | `toolkit_version.py` | Utility | Prints the toolkit and detected OpenCode versions (`--json`, `--major`); setup and guard entry points also accept `--version`. |
 | `guard-project.md` | Slash Command | Asks the agent to run `guard-project.py` (preview first) to initialize or refresh guardrails in the current project. |
 | `adopt-best-practices.md` | Slash Command | Asks the agent to recommend project-specific SWE best practices + human-in-the-loop gates (grounded in `docs/agent-policy.md`) and, after human approval, file the drafted GitHub issues. Advisory only; never edits code/CI or merges/tags. |
@@ -171,7 +172,7 @@ Choose the workflow that matches your starting context, then follow the tool seq
    python3 /path/to/toolkit/guard-project.py --dry-run
    python3 /path/to/toolkit/guard-project.py --install-commands
    ```
-   This installs the full command catalog locally in `.opencode/commands/` through the single catalog installer.
+   This installs workflow and non-wiki practices commands locally in `.opencode/commands/` through the single catalog installer; add `--install-wiki` for wiki scaffold and wiki-tagged commands.
 
 3. **Choose models** (optional; uses built-in defaults if no sessions yet):
    ```bash
@@ -291,7 +292,7 @@ Choose the workflow that matches your starting context, then follow the tool seq
    /path/to/toolkit/global-handoff-setup.sh
    ```
    
-   This installs the full command catalog to `~/.config/opencode/commands/` for all repositories.
+   This installs the `handoff`-tagged commands (`handoff`, `resume`, `handoff-auto`, `resume-auto`) to `~/.config/opencode/commands/` for all repositories.
 
 2. **Choose models once** (for all projects):
    ```bash
@@ -670,7 +671,8 @@ The toolkit is opinionated: most tools produce a useful result with **no flags**
 | `setup-model-choices.sh` | Install models into project `opencode.jsonc` (local) | yes |
 | `setup-global-model-choices.sh` | Deprecated; installs global config | yes |
 | `setup-handoff.sh` | Install command templates into `./.opencode/commands/` | yes |
-| `global-handoff-setup.sh` | Install command templates globally | yes |
+| `global-handoff-setup.sh` | Install handoff/resume command templates globally | yes |
+| `setup-commands.sh` | Granular command selection/status installation | yes (with `--dry-run`) |
 | `guard-project.py` | Inside a project: apply hardened policy. Outside a project: `--dry-run` preview + guidance | in-project only |
 | `recommend-models.py` | Analyze last 20 sessions; `balanced` top-3 report (no save) | no |
 | `show-model-setup.py` | Show global + local + effective config (+ TUI hint) | no |

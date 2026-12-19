@@ -90,6 +90,13 @@ apps:
     plugs:
       - home
       - network
+
+  setup-commands:
+    command: bin/setup-commands.sh
+    environment:
+      SNAP_REAL_HOME: $SNAP_REAL_HOME
+    plugs:
+      - home
   
   compare-opencode-runs:
     command: bin/compare_opencode_runs.py

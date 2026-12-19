@@ -56,10 +56,16 @@ MODEL_TIERS: dict[str, list[str]] = {
 }
 
 
+COMMAND_GROUP_NAMES: tuple[str, ...] = ("workflow", "practices")
+COMMAND_TAG_NAMES: tuple[str, ...] = ("handoff", "wiki")
+
+
 @dataclass(frozen=True)
 class CommandSpec:
     filename: str
     description: str
+    group: str = "workflow"
+    tags: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -70,42 +76,92 @@ COMMAND_CATALOG: tuple[CommandSpec, ...] = (
     CommandSpec(
         "handoff.md",
         "Write a high-density, state-aware .handoff.md with an explicit Active File Map and exit cleanly",
+        group="workflow",
+        tags=("handoff",),
     ),
     CommandSpec(
         "resume.md",
         "Resume work from .handoff.md without cold-start codebase exploration",
+        group="workflow",
+        tags=("handoff",),
     ),
     CommandSpec(
         "handoff-auto.md",
         "Write a complexity-tagged .handoff.md optimized for openrouter/auto-code routing",
+        group="workflow",
+        tags=("handoff",),
     ),
     CommandSpec(
         "resume-auto.md",
         "Resume from .handoff.md using Routing Hint complexity calibration and zero cold-start exploration",
+        group="workflow",
+        tags=("handoff",),
     ),
     CommandSpec(
         "guard-project.md",
         "Initialize or refresh project agent guardrails (.scratch, permissions, policy)",
+        group="workflow",
     ),
     CommandSpec(
         "adopt-best-practices.md",
         "Recommend project-specific SWE best practices + human-in-the-loop gates, then (with approval) file issues",
+        group="practices",
     ),
     CommandSpec(
         "review-design.md",
         "Review a design proposal for assumptions, failure modes, spec deviations, and test gaps",
+        group="practices",
     ),
     CommandSpec(
         "review-code.md",
         "Review code changes for assumptions, failure modes, spec deviations, and test gaps",
+        group="practices",
     ),
     CommandSpec(
         "ux-review.md",
         "Evidence-required UX review covering accessibility, states, copy/i18n, consent, and docs",
+        group="practices",
     ),
 )
 
 COMMAND_FILES: tuple[str, ...] = tuple(spec.filename for spec in COMMAND_CATALOG)
+
+
+def normalize_command_name(value: str) -> str:
+    name = value.strip()
+    if name.startswith("/"):
+        name = name[1:]
+    if name.endswith(".md"):
+        name = name[:-3]
+    return name
+
+
+def select_commands(
+    *,
+    specs: tuple[CommandSpec, ...] = COMMAND_CATALOG,
+    groups: tuple[str, ...] | None = None,
+    tags: tuple[str, ...] | None = None,
+    names: tuple[str, ...] | None = None,
+    exclude_tags: tuple[str, ...] = (),
+) -> tuple[CommandSpec, ...]:
+    """Filter catalog specs by group/tag/name metadata through one shared helper."""
+    selected = specs
+    if groups is not None:
+        selected = tuple(spec for spec in selected if spec.group in groups)
+    if tags is not None:
+        selected = tuple(
+            spec for spec in selected if any(tag in spec.tags for tag in tags)
+        )
+    if names is not None:
+        wanted = {normalize_command_name(name) for name in names}
+        selected = tuple(spec for spec in selected if spec.name in wanted)
+    if exclude_tags:
+        selected = tuple(
+            spec
+            for spec in selected
+            if not any(tag in spec.tags for tag in exclude_tags)
+        )
+    return selected
 
 # Documented OpenCode built-in slash command names used for collision checks when
 # the runtime cannot enumerate its own command set. Names only: descriptions are
