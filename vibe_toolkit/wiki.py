@@ -23,6 +23,7 @@ WIKI_LINK_TYPES: tuple[str, ...] = (
     "Downstream",
     "Supersedes",
     "Superseded by",
+    "Sources",
 )
 METADATA_KEYS: tuple[str, ...] = (
     "id",
@@ -443,6 +444,21 @@ def resolve_wiki_link(page_path: str, link_path: str) -> str:
     return resolved
 
 
+def resolve_source_link(page_path: str, link_path: str) -> str:
+    """Resolve a relative Sources link against the workspace (page_path is wiki-relative)."""
+    if not link_path or link_path.startswith("/") or "\\" in link_path:
+        raise WikiFormatError(f"invalid relative source link: {link_path!r}")
+    normalized_page = posixpath.normpath(page_path)
+    if normalized_page.startswith("../") or normalized_page == "..":
+        raise WikiFormatError(f"invalid wiki page path: {page_path!r}")
+    resolved = posixpath.normpath(
+        posixpath.join("wiki", posixpath.dirname(normalized_page), link_path)
+    )
+    if resolved in ("", ".", "..") or resolved.startswith("../"):
+        raise WikiFormatError(f"source link escapes workspace root: {link_path!r}")
+    return resolved
+
+
 def parse_links(text: str, *, page_path: str | None = None) -> list[WikiLink]:
     lines = text.splitlines()
     start = None
@@ -475,9 +491,12 @@ def parse_links(text: str, *, page_path: str | None = None) -> list[WikiLink]:
         if not path.endswith(".md"):
             raise WikiFormatError(f"link target must be a Markdown file: {path!r}")
         if page_path is not None:
-            resolved = resolve_wiki_link(page_path, path)
-            if Path(resolved).stem != Path(path).stem:
-                raise WikiFormatError("link target ID mismatch")
+            if kind == "Sources":
+                resolve_source_link(page_path, path)
+            else:
+                resolved = resolve_wiki_link(page_path, path)
+                if Path(resolved).stem != Path(path).stem:
+                    raise WikiFormatError("link target ID mismatch")
         links.append(WikiLink(kind, label, path))
     return links
 

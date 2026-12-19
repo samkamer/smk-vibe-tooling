@@ -20,7 +20,7 @@ cp "${ROOT}"/*.sh "${ROOT}"/*.py "${BUILD}/tools/"
 cp -R "${ROOT}/vibe_toolkit" "${BUILD}/tools/vibe_toolkit"
 cp "${ROOT}/VERSION" "${BUILD}/tools/"
 # Working copies of the command templates (installers read them from SCRIPT_DIR).
-COMMAND_TEMPLATES=(handoff.md resume.md handoff-auto.md resume-auto.md guard-project.md adopt-best-practices.md review-design.md review-code.md ux-review.md)
+COMMAND_TEMPLATES=(handoff.md resume.md handoff-auto.md resume-auto.md guard-project.md adopt-best-practices.md review-design.md review-code.md ux-review.md analyse-requirements.md build-user-stories.md)
 for template in "${COMMAND_TEMPLATES[@]}"; do
   cp "${ROOT}/${template}" "${BUILD}/tools/"
 done

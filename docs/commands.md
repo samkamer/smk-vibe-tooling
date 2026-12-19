@@ -79,6 +79,13 @@ Catalog templates shipped in v2.0.x:
 | `/review-design` | practices | Design review: assumptions, failure modes, spec deviations, test gaps |
 | `/review-code` | practices | Code review: the same lens with diff evidence and self vs independent review |
 | `/ux-review` | practices | Evidence-required UX review with human approval (no auto-score) |
+| `/analyse-requirements` | practices / wiki | Draft `wiki/requirements/REQ-*` pages preserving raw input separately with impact summary and no self-approval |
+| `/build-user-stories` | practices / wiki | Create/update INVEST user stories with T-shirt sizing, rubric self-check, REQ links, and explicit approval |
+
+Wiki commands inherit `docs/agent-policy.md`, are read-only until explicit
+human confirmation in a subsequent turn, never self-approve or silently rewrite
+cross-artifacts, and read only `wiki/index.md` plus relevant linked pages (never
+the whole tree).
 
 `/review-design` and `/review-code` must state whether the review is a
 **self-review** or an **independent review**; neither replaces human merge

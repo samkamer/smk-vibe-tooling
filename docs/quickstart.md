@@ -60,7 +60,8 @@ existing repository.
    (`handoff.md`, `resume.md`, `handoff-auto.md`, `resume-auto.md`,
    `guard-project.md`, `adopt-best-practices.md`, `review-design.md`,
    `review-code.md`, and `ux-review.md`) through the single catalog installer.
-   Add `--install-wiki` to install wiki-tagged commands and the `wiki/`
+   Add `--install-wiki` to install wiki-tagged commands
+   (`analyse-requirements.md`, `build-user-stories.md`) and the `wiki/`
    scaffold. Existing customized commands are backed up by default; use
    `--skip-customized` or `--on-conflict ask` to preserve them.
 
