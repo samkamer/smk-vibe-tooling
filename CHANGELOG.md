@@ -5,10 +5,6 @@ All notable changes to the Vibe Toolkit. Versions follow SemVer.
 ## [Unreleased]
 
 ### Added
-- Quickstart (`docs/quickstart.md`) and full User Guide (`docs/user-guide.md`)
-  split from the former getting-started guide; README is a landing page.
-- Canonical documentation ownership for compatibility, access policy, and
-  command catalog/extensibility.
 - M4.1 foundation: restricted stdlib wiki metadata/index/link parser and
   canonical formats (`vibe_toolkit/wiki.py`), idempotent `wiki/` scaffold with
   backups/`--skip-customized`, and `setup-commands.sh` granular command
@@ -35,6 +31,16 @@ All notable changes to the Vibe Toolkit. Versions follow SemVer.
   `guard-project.py --install-commands` installs workflow + non-wiki practices
   (`--install-wiki` adds wiki scaffold/commands); `setup-handoff.sh` and
   `global-handoff-setup.sh` install only `handoff`-tagged commands.
+
+## [2.0.2] - 2026-12-19
+
+### Added
+- Quickstart (`docs/quickstart.md`) and full User Guide (`docs/user-guide.md`)
+  split from the former getting-started guide; README is a landing page.
+- Canonical documentation ownership for compatibility, access policy, and
+  command catalog/extensibility.
+
+### Changed
 - Architecture contract allows acyclic L1-to-L1 reuse while keeping L0/L1/L2
   boundaries; architecture tests cover package cycles, root-script imports,
   and legacy shim delegation.

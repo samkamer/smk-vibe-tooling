@@ -25,7 +25,7 @@ see [INSTALL_TARBALL.md](INSTALL_TARBALL.md) for checksum verification and
 upgrading.
 
 ```bash
-VERSION=2.0.1
+VERSION=2.0.2
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
 mkdir -p ~/.local/opt/vibe-toolkit
@@ -103,7 +103,7 @@ in v3.0.0; see [CHANGELOG.md](CHANGELOG.md).
 - [docs/agent-policy.md](docs/agent-policy.md) / [docs/engineering-practices.md](docs/engineering-practices.md) — policy and practices
 - [guard-project.md](guard-project.md) — project guardrails reference
 - [contributors.md](contributors.md) — contribution guide and protection checklist
-- [docs/release-notes-2.0.1.md](docs/release-notes-2.0.1.md) — latest release notes
+- [docs/release-notes-2.0.2.md](docs/release-notes-2.0.2.md) — latest release notes
 - [CHANGELOG.md](CHANGELOG.md) — change history
 - [SPEC.md](SPEC.md) — technical specification (repository only)
 
