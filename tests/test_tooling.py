@@ -5381,8 +5381,10 @@ def test_ci_has_coverage_secret_and_dependency_checks():
         encoding="utf-8"
     )
     assert "--cov=vibe_toolkit" in ci
-    assert "--cov-fail-under=40" in ci
+    assert "--cov-fail-under=92" in ci
     assert "pytest-cov" in ci
+    assert "coverage_sitecustomize" in ci
+    assert "COVERAGE_PROCESS_START" in ci
     assert "gitleaks/gitleaks-action@v2" in ci
     assert "fetch-depth: 0" in ci
     assert "actions/dependency-review-action@v4" in ci
@@ -8448,3 +8450,722 @@ def test_m43_design_review_record_includes_independent_review_and_deferral():
     assert "`Sources` links" in design
     assert "Explicit deferral 2026-12-19" in design
     assert "uncommitted linked-source changes" in design
+
+
+# ---------------------------------------------------------------------------
+# Coverage hardening tests
+# ---------------------------------------------------------------------------
+
+
+def test_coverage_wiki_parser_format_and_scaffold_edge_branches(tmp_path):
+    from vibe_toolkit import wiki
+
+    # Inline comments, escapes, quoted scalars, blank comment lines.
+    text = (
+        "---\n"
+        "# full-line comment\n"
+        "title: \"a \\\"quoted\\\" # not comment\" # trailing\n"
+        "note: 'it''s fine' # comment\n"
+        "empty: \"\"\n"
+        "count: 1\n"
+        "flag: true\n"
+        "other: false\n"
+        "nothing: null\n"
+        "---\n"
+        "body\n"
+    )
+    metadata, body = wiki.parse_front_matter(text)
+    assert metadata["title"] == 'a "quoted" # not comment'
+    assert metadata["note"] == "it's fine"
+    assert metadata["empty"] == ""
+    assert metadata["nothing"] is None
+    assert metadata["flag"] is True and metadata["other"] is False
+    assert body == "body\n"
+
+    for raw in ("", '"unterminated', "'unterminated", "'a'b'", "~", "yes", "{flow}"):
+        with pytest.raises(wiki.WikiFormatError):
+            wiki._parse_scalar(raw, "loc")
+    assert wiki._parse_scalar("null", "loc") is None
+    assert wiki._parse_scalar("true", "loc") is True
+    assert wiki._parse_scalar("false", "loc") is False
+    assert wiki._strip_inline_comment('"x # y" # z').strip() == '"x # y"'
+    assert wiki._strip_inline_comment("x # y") == "x"
+
+    bad_front = (
+        "",
+        "no-start\n---\n",
+        "---\nbad key: x\n---\n",
+        "---\nno-colon\n---\n",
+        "---\n  child: x\n---\n",
+        "---\nparent:\n  child:\n---\n",
+        "---\nparent:\n  a: 1\n  a: 2\n---\n",
+        "---\n    deep: x\n---\n",
+        "---\nempty: # comment only\n---\n",
+        "---\ntitle:\tbad\n---\n",
+    )
+    for item in bad_front:
+        with pytest.raises(wiki.WikiFormatError):
+            wiki.parse_front_matter(item)
+    # Empty nested map and duplicate top-level key.
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.parse_front_matter("---\nparent:\n---\n")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.parse_front_matter("---\na: 1\na: 2\n---\n")
+
+    base = _sample_wiki_metadata()
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.validate_page_metadata([])
+    missing = dict(base)
+    missing.pop("title")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.validate_page_metadata(missing)
+    cases = [
+        {"id": "bad"},
+        {"title": ""},
+        {"status": "unknown"},
+        {"provenance": {"command": "x", "base": None}},
+        {"provenance": {"command": "", "base": None, "dirty": False}},
+        {"provenance": {"command": "x", "base": 123, "dirty": False}},
+        {"provenance": {"command": "x", "base": None, "dirty": "no"}},
+        {"approval": {"required": True}},
+        {"approval": {"required": "yes", "approved_by": None, "approved_at": None, "evidence": None}},
+        {"approval": {"required": True, "approved_by": 1, "approved_at": None, "evidence": None}},
+        {"supersedes": "bad-id"},
+    ]
+    for patch in cases:
+        candidate = dict(base)
+        candidate.update(patch)
+        with pytest.raises(wiki.WikiFormatError):
+            wiki.validate_page_metadata(candidate)
+
+    assert wiki._format_scalar(None, "x") == "null"
+    assert wiki._format_scalar(True, "x") == "true"
+    assert wiki._format_scalar(False, "x") == "false"
+    with pytest.raises(wiki.WikiFormatError):
+        wiki._format_scalar(1, "x")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki._format_scalar("line\nbreak", "x")
+    for value in ("", "null", "yes", "#tag", "a: b", "a # b", "-dash", " spaced "):
+        assert wiki._format_scalar(value, "x").startswith('"')
+    with pytest.raises(wiki.WikiFormatError):
+        wiki._split_table_row("not a table")
+    bad_index_texts = [
+        "| ID | Title | Group | Status | Link |\n",
+        "| Wrong | Header | Group | Status | Link |\n| --- | --- | --- | --- | --- |\n",
+        "| ID | Title | Group | Status | Link |\n| --- | --- | --- | --- | x |\n",
+        "| ID | Title | Group | Status | Link |\n| --- | --- | --- | --- | --- |\n| REQ-001 | a | requirements | draft | x | y |\n",
+        "| ID | Title | Group | Status | Link |\n| --- | --- | --- | --- | --- |\n| bad | T | requirements | draft | [bad](requirements/bad.md) |\n",
+        "| ID | Title | Group | Status | Link |\n| --- | --- | --- | --- | --- |\n| REQ-001 |  | requirements | draft | [REQ-001](requirements/REQ-001.md) |\n",
+        "| ID | Title | Group | Status | Link |\n| --- | --- | --- | --- | --- |\n| REQ-001 | T | bad | draft | [REQ-001](requirements/REQ-001.md) |\n",
+        "| ID | Title | Group | Status | Link |\n| --- | --- | --- | --- | --- |\n| REQ-001 | T | requirements | bad | [REQ-001](requirements/REQ-001.md) |\n",
+        "| ID | Title | Group | Status | Link |\n| --- | --- | --- | --- | --- |\n| REQ-001 | T | requirements | draft | not-a-link |\n",
+        "| ID | Title | Group | Status | Link |\n| --- | --- | --- | --- | --- |\n| REQ-001 | T | requirements | draft | [OTHER](requirements/REQ-001.md) |\n",
+        "| ID | Title | Group | Status | Link |\n| --- | --- | --- | --- | --- |\n| REQ-001 | T | requirements | draft | [REQ-001](wrong/REQ-001.md) |\n",
+    ]
+    for item in bad_index_texts:
+        with pytest.raises(wiki.WikiFormatError):
+            wiki.parse_index(item)
+
+    bad_rows = [
+        wiki.IndexRow("bad", "T", "requirements", "draft", "requirements/bad.md"),
+        wiki.IndexRow("REQ-001", "", "requirements", "draft", "requirements/REQ-001.md"),
+        wiki.IndexRow("REQ-001", "T", "bad", "draft", "requirements/REQ-001.md"),
+        wiki.IndexRow("REQ-001", "T", "requirements", "bad", "requirements/REQ-001.md"),
+        wiki.IndexRow("REQ-001", "T", "requirements", "draft", "wrong/REQ-001.md"),
+        wiki.IndexRow("REQ-001", "line\nbreak", "requirements", "draft", "requirements/REQ-001.md"),
+    ]
+    for row in bad_rows:
+        with pytest.raises(wiki.WikiFormatError):
+            wiki.serialize_index([row])
+
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.resolve_wiki_link("requirements/REQ-001.md", "")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.resolve_wiki_link("../outside.md", "a.md")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.resolve_wiki_link("requirements/REQ-001.md", "../../escape.md")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.resolve_source_link("requirements/REQ-001.md", "")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.resolve_source_link("../outside.md", "SPEC.md")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.resolve_source_link("requirements/REQ-001.md", "../../../escape.md")
+
+    assert wiki.parse_links("no links here") == []
+    assert wiki.parse_links("## Links\n\n- Upstream: [REQ-001](../requirements/REQ-001.md)\n## Other\n- x\n") == [
+        wiki.WikiLink("Upstream", "REQ-001", "../requirements/REQ-001.md")
+    ]
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.parse_links("## Links\n\n- Upstream: bad\n")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.parse_links("## Links\n\n- Bad: [REQ-001](../requirements/REQ-001.md)\n")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.parse_links("## Links\n\n- Upstream: [REQ-001](../requirements/REQ-001.txt)\n")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.serialize_links([wiki.WikiLink("Bad", "REQ", "x.md")])
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.serialize_links([wiki.WikiLink("Upstream", "", "x.md")])
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.serialize_links([wiki.WikiLink("Upstream", "REQ", "x.txt")])
+
+    # Scaffold edge paths: invalid policy, dry-run customized, collision targets.
+    project = tmp_path / "project"
+    project.mkdir()
+    with pytest.raises(ValueError):
+        wiki.scaffold_wiki(project, on_conflict="ask")
+    wiki.scaffold_wiki(project)
+    (project / "wiki" / "index.md").write_text("custom\n", encoding="utf-8")
+    report = wiki.scaffold_wiki(project, dry_run=True)
+    assert report.updated
+    assert (project / "wiki" / "index.md").read_text() == "custom\n"
+
+    for name, setup_target in (
+        ("group-file", lambda root: (root / "wiki" / "requirements").write_text("x")),
+        ("templates-file", lambda root: (root / "wiki" / "templates").write_text("x")),
+        ("index-dir", lambda root: (root / "wiki" / "index.md").mkdir(parents=True)),
+    ):
+        bad = tmp_path / name
+        (bad / "wiki").mkdir(parents=True)
+        setup_target(bad)
+        with pytest.raises(wiki.WikiScaffoldError):
+            wiki.validate_scaffold_paths(bad)
+
+
+def test_coverage_wiki_checks_edge_branches(tmp_path, monkeypatch, capsys):
+    from vibe_toolkit import wiki, wiki_checks
+
+    root = tmp_path / "empty"
+    root.mkdir()
+    assert [f.code for f in wiki_checks.check_wiki(root)] == ["wiki-missing"]
+    missing = tmp_path / "missing-root"
+    assert wiki_checks.main(["--root", str(missing)]) == 1
+
+    # _git error and source path skips.
+    monkeypatch.setattr(wiki_checks.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("no git")))
+    assert wiki_checks._git(root, "rev-parse") is None
+    monkeypatch.undo()
+    (root / "wiki").mkdir()
+    (root / "wiki" / "requirements").mkdir()
+    links_body = (
+        "\n# T\n\n"
+        "[web](https://example.com) [anchor](#x) [outside](../../../../outside.md) "
+        "[ok](../../SPEC.md)\n"
+    )
+    (root / "SPEC.md").write_text("spec\n", encoding="utf-8")
+    assert wiki_checks._source_paths(root, "requirements/REQ-001.md", links_body) == ["SPEC.md"]
+
+    # Missing index, missing groups, malformed index, duplicate rows.
+    findings = wiki_checks.check_wiki(root)
+    codes = {f.code for f in findings}
+    assert "index-missing" in codes
+    assert "group-missing" in codes
+    (root / "wiki" / "index.md").write_text("bad index\n", encoding="utf-8")
+    assert "index-malformed" in {f.code for f in wiki_checks.check_wiki(root)}
+    duplicate_index = (
+        "| ID | Title | Group | Status | Link |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| REQ-001 | T | requirements | draft | [REQ-001](requirements/REQ-001.md) |\n"
+        "| REQ-001 | T | requirements | draft | [REQ-001](requirements/REQ-001.md) |\n"
+    )
+    (root / "wiki" / "index.md").write_text(duplicate_index, encoding="utf-8")
+    assert "duplicate-index-id" in {f.code for f in wiki_checks.check_wiki(root)}
+
+    # Unreadable/malformed page and index mismatch branches.
+    page = root / "wiki" / "requirements" / "REQ-001.md"
+    page.write_bytes(b"\xff\xfe")
+    assert "page-unreadable" in {f.code for f in wiki_checks.check_wiki(root)}
+    page.write_text("not front matter\n", encoding="utf-8")
+    assert "page-malformed" in {f.code for f in wiki_checks.check_wiki(root)}
+    for group in ("user-stories", "project-plan", "architecture-design"):
+        (root / "wiki" / group).mkdir()
+    meta = _wiki_meta_for("REQ-001", "requirement", "Requirement")
+    page.write_text(_wiki_page(meta), encoding="utf-8")
+    mismatch_index = (
+        "| ID | Title | Group | Status | Link |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| REQ-001 | Wrong title | user-stories | approved | [REQ-001](user-stories/REQ-001.md) |\n"
+    )
+    (root / "wiki" / "index.md").write_text(mismatch_index, encoding="utf-8")
+    mismatch_codes = [f.code for f in wiki_checks.check_wiki(root)]
+    assert mismatch_codes.count("index-mismatch") >= 3
+
+    # Supersedes self, superseded unlinked, valid-format provenance outside git.
+    meta_sup = _wiki_meta_for("REQ-002", "requirement", "Sup", status="superseded", supersedes="REQ-002")
+    page2 = root / "wiki" / "requirements" / "REQ-002.md"
+    page2.write_text(_wiki_page(meta_sup), encoding="utf-8")
+    meta_unlinked = _wiki_meta_for(
+        "US-002", "user-story", "Unlinked", status="superseded", base="0" * 40
+    )
+    page3 = root / "wiki" / "user-stories" / "US-002.md"
+    page3.write_text(_wiki_page(meta_unlinked), encoding="utf-8")
+    codes = {f.code for f in wiki_checks.check_wiki(root)}
+    assert "supersedes-self" in codes
+    assert "superseded-unlinked" in codes
+    assert "staleness-unknown" in codes
+
+    # Malformed links and git diff failure branch.
+    page.write_text(_wiki_page(meta, "\n## Links\n\n- Upstream: bad\n"), encoding="utf-8")
+    assert "links-malformed" in {f.code for f in wiki_checks.check_wiki(root)}
+
+    git_root = tmp_path / "gitproject"
+    (git_root / "docs").mkdir(parents=True)
+    (git_root / "docs" / "source.md").write_text("one\n")
+    subprocess.run(["git", "init", "-q"], cwd=git_root, check=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=git_root, check=True)
+    subprocess.run(["git", "config", "user.name", "T"], cwd=git_root, check=True)
+    wiki.scaffold_wiki(git_root)
+    subprocess.run(["git", "add", "-A"], cwd=git_root, check=True)
+    subprocess.run(["git", "commit", "-qm", "init"], cwd=git_root, check=True)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=git_root, capture_output=True, text=True, check=True).stdout.strip()
+    unknown_base = _wiki_meta_for("REQ-001", "requirement", "Req", base="0" * 40)
+    (git_root / "wiki" / "requirements" / "REQ-001.md").write_text(
+        _wiki_page(unknown_base, extra_body="Source: [source](../../docs/source.md)"),
+        encoding="utf-8",
+    )
+    (git_root / "wiki" / "index.md").write_text(
+        wiki.serialize_index([wiki.IndexRow("REQ-001", "Req", "requirements", "draft", "requirements/REQ-001.md")]),
+        encoding="utf-8",
+    )
+    assert "provenance-base-unknown" in {f.code for f in wiki_checks.check_wiki(git_root)}
+
+    valid_base = _wiki_meta_for("REQ-001", "requirement", "Req", base=head)
+    (git_root / "wiki" / "requirements" / "REQ-001.md").write_text(
+        _wiki_page(valid_base, extra_body="Source: [source](../../docs/source.md)"),
+        encoding="utf-8",
+    )
+    orig_git = wiki_checks._git
+    def fail_diff(root, *args):
+        if "diff" in args:
+            return None
+        return orig_git(root, *args)
+    monkeypatch.setattr(wiki_checks, "_git", fail_diff)
+    assert "staleness-unknown" in {f.code for f in wiki_checks.check_wiki(git_root)}
+    monkeypatch.undo()
+
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    wiki.scaffold_wiki(clean)
+    assert wiki_checks.main(["--root", str(clean)]) == 0
+
+
+def test_coverage_config_io_edge_branches(tmp_path, monkeypatch, capsys):
+    module = _load_config_io_module()
+
+    with pytest.raises(ValueError):
+        module.parse_config("[1]")
+    merged, conflicts, overrides = module.merge_config(
+        {"a": {"b": 1}, "l": [1], "scalar": 1, "same": 1},
+        {"a": {"c": 2}, "l": [2], "scalar": 1, "same": 1, "new": 3},
+    )
+    assert merged["a"] == {"b": 1, "c": 2}
+    assert "$.l" in overrides
+    _, list_conflicts, _ = module.merge_config({"a": [1]}, {"a": "x"})
+    assert "$.a" in list_conflicts
+    _, dict_conflicts, _ = module.merge_config({"a": {"b": 1}}, {"a": [1]})
+    assert "$.a" in dict_conflicts
+    _, _scalar_conflicts, scalar_overrides = module.merge_config({"a": 1}, {"a": 2})
+    assert "$.a" in scalar_overrides
+
+    fake_info = SimpleNamespace(available=True, major=2, binary="oc")
+    monkeypatch.setattr(module, "detect_opencode", lambda: fake_info)
+    assert module.validate_config_text("[]") == (False, "config root must be a JSON object")
+    monkeypatch.setattr(module, "_run_debug_config", lambda *a: (_ for _ in ()).throw(OSError("boom")))
+    ok, detail = module.validate_config_text('{"a":1}')
+    assert ok is False and "boom" in detail
+    monkeypatch.setattr(module, "_run_debug_config", lambda *a: (1, "out", "err"))
+    ok, detail = module.validate_config_text('{"a":1}')
+    assert ok is False and detail == "err"
+    resolved, detail = module.resolve_config_text('{"a":1}')
+    assert resolved is None and detail == "err"
+    monkeypatch.setattr(module, "_run_debug_config", lambda *a: (_ for _ in ()).throw(OSError("boom")))
+    assert module.resolve_config_text('{"a":1}') == (None, "boom")
+    monkeypatch.setattr(module, "_run_debug_config", lambda *a: (0, "not-json", ""))
+    assert "could not parse resolved config" in module.resolve_config_text('{"a":1}')[1]
+    monkeypatch.setattr(module, "_run_debug_config", lambda *a: (0, "{}", ""))
+    assert "unexpected OpenCode v2 config source payload" in module.resolve_config_text('{"a":1}')[1]
+    monkeypatch.setattr(module, "_run_debug_config", lambda *a: (0, "[]", ""))
+    assert "contained no document" in module.resolve_config_text('{"a":1}')[1]
+    monkeypatch.setattr(module, "detect_opencode", lambda: SimpleNamespace(available=True, major=1, binary="oc"))
+    assert "root is not a JSON object" in module.resolve_config_text('{"a":1}')[1]
+    monkeypatch.setattr(module, "detect_opencode", lambda: SimpleNamespace(available=False, major=None, binary=None))
+    assert module.resolve_config_text('{"a":1}') == (None, "opencode CLI unavailable")
+    monkeypatch.undo()
+
+    # CLI commands and error branches.
+    monkeypatch.setattr(module, "detect_opencode", lambda: SimpleNamespace(available=False, major=None, binary=None))
+    assert module.main(["detect-format"]) == 0
+    missing = tmp_path / "missing.jsonc"
+    assert module.main(["validate", str(missing)]) == 1
+    invalid = tmp_path / "invalid.jsonc"
+    invalid.write_text("{ bad", encoding="utf-8")
+    assert module.main(["validate", str(invalid)]) == 1
+    valid = tmp_path / "valid.jsonc"
+    valid.write_text('{"a": 1}', encoding="utf-8")
+    assert module.main(["validate", str(valid)]) == 0
+
+    template = tmp_path / "template.jsonc"
+    template.write_text('{"a": {"b": 2}}', encoding="utf-8")
+    out = tmp_path / "out.jsonc"
+    malformed = tmp_path / "malformed.jsonc"
+    malformed.write_text("{ bad", encoding="utf-8")
+    assert module.main(["merge", str(malformed), str(template), str(out)]) == 1
+    nonobject = tmp_path / "nonobject.jsonc"
+    nonobject.write_text("[]", encoding="utf-8")
+    assert module.main(["merge", str(nonobject), str(template), str(out)]) == 1
+    conflict = tmp_path / "conflict.jsonc"
+    conflict.write_text('{"a": 1}', encoding="utf-8")
+    assert module.main(["merge", str(conflict), str(template), str(out)]) == 1
+    existing = tmp_path / "existing.jsonc"
+    existing.write_text('{"a": {"b": 1}}', encoding="utf-8")
+    overlay_template = tmp_path / "overlay.jsonc"
+    overlay_template.write_text('{"a": {"b": 2}}', encoding="utf-8")
+    assert module.main(["merge", str(existing), str(overlay_template), str(out), "--strict"]) == 1
+    assert module.main(["merge", str(existing), str(overlay_template), str(out)]) == 0
+    assert module.main(["overlay", str(tmp_path), str(overlay_template), str(out)]) == 1
+
+
+def test_coverage_commands_edge_branches(tmp_path, monkeypatch, capsys):
+    catalogs, commands, _ = _load_commands_module()
+
+    assert commands.parse_description("not frontmatter") == ""
+    assert commands.parse_description("---\ndescription: 'quoted'\n---\n") == "quoted"
+    assert commands.parse_description("---\nfoo: bar\n---\n") == ""
+
+    target = tmp_path / "commands"
+    target.mkdir()
+    custom = target / "handoff.md"
+    custom.write_text("custom\n", encoding="utf-8")
+    report = commands.InstallReport(
+        target_dir=target,
+        collisions=[
+            commands.Collision("name", "handoff.md", custom, "customized"),
+            commands.Collision("description", "x.md", custom, "desc"),
+            commands.Collision("builtin", "init.md", None, "builtin"),
+        ],
+        skipped=[custom],
+        limitations=["limit"],
+    )
+    commands.warn_report(report, on_conflict="skip")
+    captured = capsys.readouterr()
+    assert "description collision" in captured.err
+    assert "built-in" in captured.err
+
+    with pytest.raises(FileNotFoundError):
+        commands.validate_templates(
+            specs=(catalogs.CommandSpec("missing.md", "missing"),),
+            template_dir=tmp_path,
+        )
+    with pytest.raises(ValueError):
+        commands.install_commands(target, on_conflict="bad")
+    monkeypatch.setattr(commands.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    spec = catalogs.CommandSpec("handoff.md", commands.parse_description((REPO_ROOT / "handoff.md").read_text()))
+    ask_report = commands.install_commands(
+        target, specs=(spec,), template_dir=REPO_ROOT, on_conflict="ask"
+    )
+    assert ask_report.backed_up
+    custom.write_text("custom again\n", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    commands_dir = project / ".opencode" / "commands"
+    commands_dir.mkdir(parents=True)
+    (commands_dir / "handoff.md").write_text("custom\n", encoding="utf-8")
+    listing = capsys.readouterr()
+    commands.main(["--local", "--project-root", str(project), "--list", "--tag", "handoff"])
+    assert "customized" in capsys.readouterr().out
+    dry = commands.main(
+        ["--local", "--project-root", str(project), "--tag", "handoff", "--dry-run"]
+    )
+    assert dry == 0
+    assert "Backup" in capsys.readouterr().out
+    skip_dry = commands.main(
+        ["--local", "--project-root", str(project), "--tag", "handoff", "--skip-customized", "--dry-run"]
+    )
+    assert skip_dry == 0
+    assert "Skip customized" in capsys.readouterr().out
+
+    with pytest.raises(SystemExit):
+        commands.main(["--local", "--project-root", str(project), "--tag", "wiki", "--no-wiki"])
+    with pytest.raises(SystemExit):
+        commands.main(["--local", "--project-root", str(project), "--group", "workflow", "--all"])
+    with pytest.raises(SystemExit):
+        commands.main(["--local", "--project-root", str(project), "--global"])
+
+    monkeypatch.setattr(commands, "validate_templates", lambda **kw: (_ for _ in ()).throw(FileNotFoundError("x")))
+    assert commands.main(["--local", "--project-root", str(project), "--check-templates"]) == 1
+    monkeypatch.undo()
+
+    monkeypatch.setattr(commands, "select_commands", lambda **kw: ())
+    assert commands.main(["--local", "--project-root", str(project)]) == 1
+    monkeypatch.undo()
+
+    wiki_project = tmp_path / "wiki-project"
+    wiki_project.mkdir()
+    (wiki_project / "wiki").write_text("not-a-dir\n", encoding="utf-8")
+    assert commands.main(["--local", "--project-root", str(wiki_project), "--install-wiki"]) == 1
+
+    monkeypatch.setattr(commands, "scaffold_wiki", lambda *a, **k: (_ for _ in ()).throw(commands.WikiScaffoldError("boom")))
+    assert commands.main(["--local", "--project-root", str(project), "--install-wiki"]) == 1
+    monkeypatch.undo()
+
+    monkeypatch.setattr(commands, "install_commands", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("missing")))
+    assert commands.main(["--local", "--project-root", str(project), "--tag", "handoff"]) == 1
+    monkeypatch.setattr(commands, "install_commands", lambda *a, **k: (_ for _ in ()).throw(commands.CommandInstallError("bad")))
+    assert commands.main(["--local", "--project-root", str(project), "--tag", "handoff"]) == 1
+    monkeypatch.undo()
+
+    assert commands.main(["--local", "--project-root", str(project), "--tag", "handoff", "--ask"]) == 0
+
+
+def test_coverage_models_edge_branches(tmp_path, monkeypatch, capsys):
+    import sys
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from vibe_toolkit import models
+
+    assert models.configured_model_entries([]) == []
+    with pytest.raises(ValueError):
+        models.apply_models_file({}, {})
+    with pytest.raises(models.ModelSetupError):
+        models.prepare_model_setup("invalid", tmp_path, None)
+
+    missing = tmp_path / "missing-models.json"
+    with pytest.raises(models.ModelSetupError):
+        models.prepare_model_setup("local", tmp_path, missing)
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_text("{ bad", encoding="utf-8")
+    with pytest.raises(models.ModelSetupError):
+        models.prepare_model_setup("local", tmp_path, bad_json)
+    nonobject = tmp_path / "nonobject.json"
+    nonobject.write_text("[]", encoding="utf-8")
+    with pytest.raises(models.ModelSetupError):
+        models.prepare_model_setup("local", tmp_path, nonobject)
+    empty_models = tmp_path / "empty-models.json"
+    empty_models.write_text("{}", encoding="utf-8")
+    with pytest.raises(models.ModelSetupError):
+        models.prepare_model_setup("local", tmp_path, empty_models)
+
+    monkeypatch.setattr(models, "detect_permission_format", lambda: "v1")
+    monkeypatch.setattr(models, "validate_config_text", lambda text: (True, "valid"))
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "opencode.json").write_text('{"a": 1}', encoding="utf-8")
+    plan = models.prepare_model_setup("local", project, None)
+    assert "opencode.json" in plan.mode_desc
+    nonobject_cfg = tmp_path / "project2"
+    nonobject_cfg.mkdir()
+    (nonobject_cfg / "opencode.jsonc").write_text("[]", encoding="utf-8")
+    with pytest.raises(models.ModelSetupError):
+        models.prepare_model_setup("local", nonobject_cfg, None)
+    monkeypatch.setattr(models, "validate_config_text", lambda text: (False, "bad config"))
+    project3 = tmp_path / "project3"
+    project3.mkdir()
+    with pytest.raises(models.ModelSetupError):
+        models.prepare_model_setup("local", project3, None)
+
+    # CLI render branches.
+    out = tmp_path / "rendered.jsonc"
+    assert models.main(["render", "--format", "v1", "--models-file", str(missing), "--out", str(out)]) == 1
+    assert capsys.readouterr().err
+    assert models.main(["render", "--format", "v1", "--models-file", str(nonobject), "--out", str(out)]) == 1
+    assert capsys.readouterr().err
+    assert models.main(["render", "--format", "v1", "--models-file", str(empty_models), "--out", str(out)]) == 1
+    assert capsys.readouterr().err
+    full_models = tmp_path / "full.json"
+    full_models.write_text(
+        '{"complex": "a/b", "routine": "c/d", "explore": "e/f", "plan": "p/q", "review": "r/s"}',
+        encoding="utf-8",
+    )
+    assert models.main(["render", "--format", "v1", "--models-file", str(full_models), "--out", str(out)]) == 0
+    assert "Models applied" in capsys.readouterr().out
+
+    # Setup CLI error branches.
+    assert models.main(["setup", "--scope", "local", "--project-root", str(tmp_path / "missing-root")]) == 1
+    assert capsys.readouterr().err
+
+    fake_plan = SimpleNamespace(
+        overrides=["$.a"],
+        validation_detail="opencode CLI unavailable; skipped validation",
+        dry_run_lines=lambda: ["[dry-run] line"],
+        apply=lambda: ["applied"],
+    )
+    monkeypatch.setattr(models, "prepare_model_setup", lambda *a, **k: fake_plan)
+    project4 = tmp_path / "project4"
+    project4.mkdir()
+    assert models.main(["setup", "--scope", "local", "--project-root", str(project4), "--dry-run"]) == 0
+    assert "Template will override" in capsys.readouterr().out
+    bad_plan = SimpleNamespace(**{**fake_plan.__dict__, "apply": lambda: (_ for _ in ()).throw(OSError("disk"))})
+    monkeypatch.setattr(models, "prepare_model_setup", lambda *a, **k: bad_plan)
+    assert models.main(["setup", "--scope", "local", "--project-root", str(project4)]) == 1
+    assert "disk" in capsys.readouterr().err
+
+
+def test_coverage_sessions_version_fsutil_edge_branches(tmp_path, monkeypatch):
+    import sys
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from vibe_toolkit import fsutil, sessions, version
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE session (id TEXT)")
+    assert sessions.expand_with_subagents(conn, ["r", "r"]) == ["r"]
+    assert sessions.assistant_intervals(conn, []) == ([], 0)
+    assert sessions.union_interval_ms([]) == 0
+    assert sessions.union_interval_ms([(0, 10), (20, 30)]) == 20
+    conn.execute("CREATE TABLE message (session_id TEXT, time_created INTEGER, data TEXT)")
+    conn.execute("INSERT INTO message VALUES ('s', 1, 'bad-json')")
+    conn.execute("INSERT INTO message VALUES ('s', 2, '{\"role\": \"user\"}')")
+    conn.execute("INSERT INTO message VALUES ('s', 3, '{\"role\": \"assistant\", \"time\": {\"created\": \"x\"}}')")
+    intervals, turns = sessions.assistant_intervals(conn, ["s"])
+    assert intervals == [] and turns == 1
+
+    empty_version = tmp_path / "EMPTY_VERSION"
+    empty_version.write_text("\n\n", encoding="utf-8")
+    assert version.read_toolkit_version(empty_version) == "0.0.0-dev"
+
+    monkeypatch.setattr(version.shutil, "which", lambda value: value)
+    monkeypatch.setattr(version.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("no")))
+    assert version.detect_opencode("opencode") == version.OpenCodeInfo("opencode", None, None)
+    monkeypatch.undo()
+    monkeypatch.setattr(version, "detect_opencode", lambda: version.OpenCodeInfo(None, None, None))
+    assert "opencode not found" in version.summary()
+    monkeypatch.setattr(version, "detect_opencode", lambda: version.OpenCodeInfo("/bin/oc", None, None))
+    assert "opencode version unknown" in version.summary()
+    monkeypatch.setattr(version, "detect_opencode", lambda: version.OpenCodeInfo("/bin/oc", "2.5.1", 2))
+    assert version.main(["--major"]) == 0
+    assert version.main(["--json"]) == 0
+
+    target = tmp_path / "backup.txt"
+    target.write_text("content\n", encoding="utf-8")
+    backup = fsutil.backup_file(target, mode=0o600)
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    monkeypatch.setattr(fsutil.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("replace failed")))
+    with pytest.raises(OSError):
+        fsutil.atomic_write_bytes(tmp_path / "atomic.bin", b"x")
+    assert not list(tmp_path.glob(".atomic.bin.*.tmp"))
+
+
+def test_coverage_setup_edge_branches(tmp_path, monkeypatch, capsys):
+    import sys
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from vibe_toolkit import setup
+
+    options = setup.parse_args(
+        [
+            "--local-models",
+            "--local-commands",
+            "--skip-customized",
+            "--no-zdr-ok",
+            "-v",
+            "--recent=3",
+            "--project-root=foo",
+            "--toolkit-dir=bar",
+        ]
+    )
+    assert options is not None
+    assert options.global_models is False
+    assert options.global_commands is False
+    assert options.skip_customized is True
+    assert options.no_zdr_ok is True
+    assert options.verbose is True
+    assert options.recent == "3"
+    assert options.project_root == "foo"
+    assert options.toolkit_dir == "bar"
+
+    options2 = setup.parse_args(
+        [
+            "--global-models",
+            "--global-commands",
+            "--install-practices",
+            "--recent",
+            "4",
+            "--project-root",
+            "p",
+            "--toolkit-dir",
+            "t",
+        ]
+    )
+    assert options2 is not None
+    assert options2.global_models is True
+    assert options2.global_commands is True
+    assert options2.install_practices is True
+    assert options2.recent == "4"
+    assert setup.parse_args(["--help"]) is None
+    assert setup.parse_args(["--version"]) is None
+    for bad in (["--recent"], ["--unknown"], ["--no-wiki"]):
+        with pytest.raises(SystemExit):
+            setup.parse_args(bad)
+
+    monkeypatch.chdir(tmp_path)
+    resolved = setup._resolve_project_root(setup.Options())
+    assert resolved == tmp_path.resolve()
+    assert "not in a git repository" in capsys.readouterr().err
+
+    fake = tmp_path / "fake.py"
+    fake.write_text(
+        "import argparse, sys\n"
+        "p = argparse.ArgumentParser()\n"
+        "p.add_argument('--engine-select', action='store_true')\n"
+        "p.add_argument('--output', required=True)\n"
+        "p.add_argument('--recent')\n"
+        "p.add_argument('--no-zdr-ok', action='store_true')\n"
+        "a, _ = p.parse_known_args()\n"
+        "print('stdout')\n"
+        "print('stderr', file=sys.stderr)\n"
+        "raise SystemExit(2)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("VIBE_RECOMMEND_CMD", str(fake))
+    out = tmp_path / "candidate.json"
+    assert setup.resolve_models(tmp_path, out, recent="20", no_zdr_ok=True, verbose=True) == 2
+    captured = capsys.readouterr()
+    assert "stdout" in captured.out and "stderr" in captured.out
+    assert setup.resolve_models(tmp_path, out, recent="20", no_zdr_ok=False, verbose=False) == 2
+    assert "stderr" in capsys.readouterr().err
+    monkeypatch.setattr(setup.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("boom")))
+    assert setup.resolve_models(tmp_path, out, recent="20", no_zdr_ok=False, verbose=False) == 1
+    monkeypatch.undo()
+
+    monkeypatch.setattr(setup.commands, "install_commands", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("missing")))
+    assert setup._commands_plan(REPO_ROOT, tmp_path, (), verbose=False) == (1, [])
+    assert setup._commands_apply(REPO_ROOT, tmp_path, (), verbose=False) == 1
+    monkeypatch.undo()
+    fake_report = SimpleNamespace(
+        backed_up=[(tmp_path / "a", tmp_path / "b")],
+        installed=[tmp_path / "c"],
+        skipped=[tmp_path / "d"],
+        collisions=[],
+        limitations=[],
+    )
+    monkeypatch.setattr(setup.commands, "install_commands", lambda *a, **k: fake_report)
+    monkeypatch.setattr(setup.commands, "warn_report", lambda *a, **k: None)
+    assert setup._commands_apply(REPO_ROOT, tmp_path, (), verbose=True) == 0
+    assert "Backed up" in capsys.readouterr().out
+    monkeypatch.undo()
+
+    assert setup._read_candidate_models(tmp_path / "missing.json") == {}
+    nonobject = tmp_path / "nonobject.json"
+    nonobject.write_text("[]", encoding="utf-8")
+    assert setup._read_candidate_models(nonobject) == {}
+
+    assert setup.run(setup.Options(project_root=str(tmp_path / "missing-root"))) == 1
+    toolkit = tmp_path / "empty-toolkit"
+    toolkit.mkdir()
+    project = tmp_path / "project"
+    project.mkdir()
+    assert setup.run(setup.Options(project_root=str(project), toolkit_dir=str(toolkit))) == 1
+    for required in ("recommend-models.py", "guard-project.py"):
+        (toolkit / required).write_text("", encoding="utf-8")
+    assert setup.run(setup.Options(project_root=str(project), toolkit_dir=str(toolkit))) == 1
+    bad_wiki = tmp_path / "bad-wiki"
+    bad_wiki.mkdir()
+    (bad_wiki / "wiki").write_text("file\n", encoding="utf-8")
+    assert setup.run(
+        setup.Options(
+            project_root=str(bad_wiki),
+            toolkit_dir=str(REPO_ROOT),
+            install_practices=True,
+        )
+    ) == 1
+    assert "wiki" in capsys.readouterr().err

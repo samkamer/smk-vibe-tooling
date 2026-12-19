@@ -39,7 +39,11 @@ jobs:
         run: python -m pip install --upgrade pip pytest pytest-cov
 
       - name: Run offline test suite with coverage
-        run: python -m pytest -q --cov=vibe_toolkit --cov-report=term-missing --cov-fail-under=40
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.github/scripts/coverage_sitecustomize
+          COVERAGE_PROCESS_START: ${{ github.workspace }}/.coveragerc
+          COVERAGE_FILE: ${{ github.workspace }}/.coverage
+        run: python -m pytest -q --cov=vibe_toolkit --cov-report=term-missing --cov-fail-under=92
 
   static:
     name: static checks
