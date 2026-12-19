@@ -2,7 +2,7 @@
 
 - **Phase:** `v2 transition`
 - **Trigger:** OpenCode v2 compatibility work (gates implementation of M2)
-- **Status:** approved; M2 not started
+- **Status:** approved; M2–M4.3 implemented; M3 conditional; M4.4 postponed
 - **Scope:** toolkit architecture, layering, language choice, backport and lifecycle policy
 
 ## 1. Context
@@ -207,7 +207,7 @@ Project-wiki work is separate from M2/M3. It uses one committed `wiki/` tree
 templates; no deterministic gate framework is required initially. v2.3 remains
 a dogfooding/stabilization buffer for M3 extensions.
 
-- **v2.4.0 / M4.0: design and contracts (design milestone only).** Finalize the
+- [x] **v2.4.0 / M4.0: design and contracts (design milestone only).** Finalize the
   single-wiki structure: `wiki/index.md` plus `requirements/`, `user-stories/`,
   `project-plan/`, and `architecture-design/` page groups; stable IDs (`REQ-`,
   `US-`, `MS-`/`ITER-`, `DESIGN-`/`ADR-`), bidirectional links, lifecycle
@@ -219,7 +219,7 @@ a dogfooding/stabilization buffer for M3 extensions.
   `/build-design`; impact summaries with no silent cross-artifact rewrites;
   setup scaffold behavior; catalog metadata/discoverability; and security/
   context-budget rules. No implementation.
-- **v2.4.0 / M4.1: wiki scaffold, requirements, and user stories.** Add
+- [x] **v2.4.0 / M4.1: wiki scaffold, requirements, and user stories.** Add
   idempotent setup scaffolding for the `wiki/` tree/indexes/templates (back up
   existing custom files; allow opt-out) and register the wiki commands through
   the single command catalog. Implement `/analyse-requirements` (preserve raw
@@ -231,7 +231,7 @@ a dogfooding/stabilization buffer for M3 extensions.
   confidence/uncertainty anchors instead of story points; allow `unestimated`;
   split `XL`/multi-outcome stories. Commands self-check the rubric and report
   failures/open questions before writing.
-- **v2.4.0 / M4.2: project-plan and architecture-design upserts.** Implement
+- [x] **v2.4.0 / M4.2: project-plan and architecture-design upserts.** Implement
   `/build-project-plan` (create-or-update) applying dependency/cross-coupling
   analysis, milestones -> session-iterations -> releases, exit criteria and
   verification, risks/buffers, and session-sized bounded slices; and
@@ -240,12 +240,13 @@ a dogfooding/stabilization buffer for M3 extensions.
   linked to requirement/story/plan IDs. Both preserve approved content and IDs,
   propose diffs/impact reports, and never silently rewrite upstream artifacts or
   mark human approval themselves.
-- **v2.4.0 / M4.3: maintenance and handoff integration.** Add wiki index/ID/link/
+- [x] **v2.4.0 / M4.3: maintenance and handoff integration.** Add wiki index/ID/link/
   staleness checks and lightweight `/handoff` wiki-impact pointers plus
   `/resume` references to only relevant wiki pages; keep the wiki on demand and
   never auto-load/auto-rewrite it. Deterministic validation is demand-driven and
-  may later reuse the M3 generic gate rather than a new framework.
-- **v2.5+ / M4.4: demand-driven extensions (postponed).** Optional deterministic
+  may later reuse the M3 generic gate rather than a new framework. (Deferred:
+  uncommitted linked-source staleness detection explicitly deferred 2026-12-19.)
+- [ ] **v2.5+ / M4.4: demand-driven extensions (postponed).** Optional deterministic
   wiki checks/gate integration, richer template/index automation, or migration
   helpers are added only if dogfooding proves need; preserve command-first
   simplicity, human approval, and L0/L1 layering.
@@ -304,13 +305,13 @@ a dogfooding/stabilization buffer for M3 extensions.
   instruction-only practice needs no new code.
 - v2.2+ / M3.1 extensions are added only after demonstrated demand and remain
   deterministic and compatible with the L0/L1 hard contract.
-- v2.4.0 / M4: the single `wiki/` scaffold and four wiki commands are installed
+- [x] v2.4.0 / M4: the single `wiki/` scaffold and four wiki commands are installed
   through the catalog/setup; requirements/stories/plan/design artifacts use
   stable IDs/backlinks and create-or-update upserts; story rubric/T-shirt sizing
   and human approval are enforced by command procedure; plan dependency/impact
   analysis and handoff/resume wiki pointers work without automatic
   cross-artifact rewrites or full-wiki context loading.
-- v2.5+ / M4.4 extensions are added only after demonstrated demand and remain
+- [ ] v2.5+ / M4.4 extensions are added only after demonstrated demand and remain
   command-first, human-approved, and compatible with the L0/L1 hard contract.
 
 ## 13. M2.8 remediation execution plan (v2.0.2)
