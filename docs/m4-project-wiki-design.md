@@ -1,6 +1,6 @@
 # M4 Project-Wiki Design and Contracts (v2.4.0 / M4.0)
 
-Status: draft (design milestone only; no implementation).
+Status: approved (design milestone only; no implementation).
 Source of truth for scope: [`docs/v2-architecture-review.md`](v2-architecture-review.md) §10.
 
 This document finalizes the M4.0 design contracts for the single committed
@@ -460,9 +460,9 @@ Write behavior:
 
 ## Approval record
 
-This design requires human review/approval before implementation. Record
-approver, date, and PR/design-record/checklist link here when approved:
+Human review/approval recorded before implementation:
 
-- Approver: _pending_
-- Date: _pending_
-- Evidence/link: _pending_
+- Approver: Samir Kamerkar
+- Date: 2026-12-19
+- Evidence/link: Independent design review record above (2026-12-19); approval
+  provided in review session
