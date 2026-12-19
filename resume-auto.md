@@ -12,7 +12,8 @@ Resume the active task from `.handoff.md` in the repository root, calibrating re
 4. **Targeted Direct Reads Only:** Read **only** the exact file paths and line ranges listed under `## Active File Map` in `.handoff.md`.
    - **DO NOT** spawn `@explore` or `@general` sub-agents to scan the repository.
    - **DO NOT** read unrelated files unless a test failure explicitly points to them.
-5. **Execute Immediate Next Step:** Perform the concrete action listed under `## Immediate Next Step` directly in this main session, run its verification command, and report exact pass/fail results.
+5. **Wiki References on Demand:** If the handoff includes wiki-impact pointers, read only `wiki/index.md` and the referenced linked pages/diffs relevant to the active task. Never glob or dump the whole `wiki/` tree, never add `wiki/` to always-loaded instructions, and never rewrite wiki pages automatically.
+6. **Execute Immediate Next Step:** Perform the concrete action listed under `## Immediate Next Step` directly in this main session, run its verification command, and report exact pass/fail results.
 
 ### Session Guardrails
 - Execute edits directly in this main session—never spawn `@general` sub-agents for edits or reviews (each sub-agent resets cache context and triggers independent `auto-router` calls).

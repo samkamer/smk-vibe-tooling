@@ -9,6 +9,7 @@ Generate a concise, high-density handoff file at `.handoff.md` in the repository
 3. **Reference by Path, Never Inline:** Refer to existing project docs (such as `SPEC.md` or `AGENTS.md`, only if present) and code files by exact path and line ranges—never copy their contents into `.handoff.md`.
 4. **Explicit Active File Map:** List every file modified in this session and every file needed for the immediate next step with `path:start-end` line numbers and key function/class names so the next session reads them directly without spawning `@explore`.
 5. **Carry Access Constraints:** Include the `## Access & Environment Constraints` section, summarized from `docs/agent-policy.md` if present (workspace root, allowed `.scratch/` dirs, external-access protocol, denied secrets, system-tool rules, sub-agent limits, `policy_version`). If no policy doc exists, use the defaults shown below.
+6. **Wiki-impact pointers (conditional):** If `wiki/index.md` exists, read only the index and the relevant linked pages/diffs. Include the `## Wiki Impact` section with relevant page IDs and proposed updates. Never edit wiki pages automatically during handoff, never glob or load the whole `wiki/` tree, and never add `wiki/` to always-loaded instructions.
 
 ### Required `.handoff.md` Structure
 Write `.handoff.md` using these exact Markdown sections:
@@ -37,6 +38,10 @@ Write `.handoff.md` using these exact Markdown sections:
 
     ## Decisions, Constraints & Gotchas
     - <non-obvious edge cases, environment constraints, or failed approaches not to repeat>
+
+    ## Wiki Impact (optional; only when relevant pages exist)
+    - Relevant pages: <REQ-... / US-... IDs, or "none">
+    - Proposed updates: <page ID + short proposal only; no automatic edits>
 
     ## Immediate Next Step
     1. <single concrete action to execute first>

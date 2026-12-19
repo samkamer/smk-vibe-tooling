@@ -464,6 +464,14 @@ Write behavior:
 - Follow-up decision 2026-12-19: corrected installer defaults (`setup-vibe.sh`
   workflow-only by default, guard workflow + non-wiki practices, handoff scripts
   handoff-only) and added `setup-commands.sh` granular power-user contract.
+- Independent review of M4.1/M4.2/M4.3 implementation: Samir Kamerkar,
+  2026-12-19 (reviewed branch `feat/v2-m4.2-m4.3-wiki` / commit series and
+  split M4 PRs #98–#101). Resolved review decisions: explicit `Sources` links
+  added to the canonical link contract and `/analyse-requirements`; metadata
+  `supersedes` accepted as sufficient evidence for superseded status for now.
+- Explicit deferral 2026-12-19: open review finding 1 (staleness checks do not
+  yet detect uncommitted linked-source changes) deferred by Samir Kamerkar for
+  follow-up; no change made in this PR series.
 
 ## Approval record
 
