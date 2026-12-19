@@ -17,6 +17,10 @@ All notable changes to the Vibe Toolkit. Versions follow SemVer.
   separately, canonical `Sources` source links, impact summary, no
   self-approval) and `/build-user-stories` (INVEST rubric, T-shirt sizing,
   testable acceptance criteria, REQ links, rubric self-check).
+- M4.2 wiki plan/design templates: `/build-project-plan` (milestones and
+  session-sized iterations, dependency/cross-coupling analysis, exit criteria,
+  risks/buffers) and `/build-design` (DESIGN/ADR options, consequences,
+  invariants, security/UX/testing, rejected options).
 
 ### Changed
 - Command catalog metadata adds `workflow`/`practices` groups and `handoff`/

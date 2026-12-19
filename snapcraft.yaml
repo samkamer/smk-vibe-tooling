@@ -145,6 +145,8 @@ parts:
       "ux-review.md": bin/ux-review.md
       "analyse-requirements.md": bin/analyse-requirements.md
       "build-user-stories.md": bin/build-user-stories.md
+      "build-project-plan.md": bin/build-project-plan.md
+      "build-design.md": bin/build-design.md
       "README.md": share/doc/README.md
       "CHANGELOG.md": share/doc/CHANGELOG.md
       "INSTALL_SNAP.md": share/doc/INSTALL_SNAP.md
