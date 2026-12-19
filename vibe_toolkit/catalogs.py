@@ -122,6 +122,18 @@ COMMAND_CATALOG: tuple[CommandSpec, ...] = (
         "Evidence-required UX review covering accessibility, states, copy/i18n, consent, and docs",
         group="practices",
     ),
+    CommandSpec(
+        "analyse-requirements.md",
+        "Analyse raw requirements into a structured draft wiki REQ page with impact summary and no self-approval",
+        group="practices",
+        tags=("wiki",),
+    ),
+    CommandSpec(
+        "build-user-stories.md",
+        "Create or update INVEST user stories with T-shirt sizing, rubric self-check, and explicit approval",
+        group="practices",
+        tags=("wiki",),
+    ),
 )
 
 COMMAND_FILES: tuple[str, ...] = tuple(spec.filename for spec in COMMAND_CATALOG)

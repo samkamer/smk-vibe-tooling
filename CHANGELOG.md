@@ -13,6 +13,10 @@ All notable changes to the Vibe Toolkit. Versions follow SemVer.
   canonical formats (`vibe_toolkit/wiki.py`), idempotent `wiki/` scaffold with
   backups/`--skip-customized`, and `setup-commands.sh` granular command
   selector/listing tool.
+- M4.1 wiki command templates: `/analyse-requirements` (raw input preserved
+  separately, canonical `Sources` source links, impact summary, no
+  self-approval) and `/build-user-stories` (INVEST rubric, T-shirt sizing,
+  testable acceptance criteria, REQ links, rubric self-check).
 
 ### Changed
 - Command catalog metadata adds `workflow`/`practices` groups and `handoff`/

@@ -7728,16 +7728,22 @@ def test_m41_wiki_index_and_links_canonical_formats():
     links = [
         wiki.WikiLink("Downstream", "US-001", "../user-stories/US-001.md"),
         wiki.WikiLink("Upstream", "REQ-001", "../requirements/REQ-001.md"),
+        wiki.WikiLink("Sources", "SPEC", "../../SPEC.md"),
     ]
     links_text = wiki.serialize_links(links)
     parsed_links = wiki.parse_links(links_text, page_path="requirements/REQ-001.md")
-    assert [link.kind for link in parsed_links] == ["Upstream", "Downstream"]
+    assert [link.kind for link in parsed_links] == ["Upstream", "Downstream", "Sources"]
     assert parsed_links[0].target_id == "REQ-001"
     assert wiki.resolve_wiki_link(
         "requirements/REQ-001.md", "../user-stories/US-001.md"
     ) == "user-stories/US-001.md"
+    assert wiki.resolve_source_link(
+        "requirements/REQ-001.md", "../../SPEC.md"
+    ) == "SPEC.md"
     with pytest.raises(wiki.WikiFormatError):
         wiki.resolve_wiki_link("requirements/REQ-001.md", "../../outside.md")
+    with pytest.raises(wiki.WikiFormatError):
+        wiki.resolve_source_link("requirements/REQ-001.md", "../../../outside.md")
     with pytest.raises(wiki.WikiFormatError):
         wiki.parse_links("## Links\n\n- Related: [REQ-001](../requirements/REQ-001.md)\n")
     with pytest.raises(wiki.WikiFormatError):
@@ -7833,9 +7839,11 @@ def test_m41_setup_commands_wrapper_selectors_list_and_errors(tmp_path):
         "--group", "practices", "--no-wiki", cwd=tmp_path,
     )
     assert practices.returncode == 0, practices.stderr
-    for name in COMMAND_FILES:
-        if CATALOG_SPECS[COMMAND_FILES.index(name)].group == "practices":
-            assert (commands_dir / name).is_file()
+    for spec in CATALOG_SPECS:
+        if spec.group == "practices" and "wiki" not in spec.tags:
+            assert (commands_dir / spec.filename).is_file()
+        if "wiki" in spec.tags:
+            assert not (commands_dir / spec.filename).exists()
 
     bad = run(
         "setup-commands.sh", "--local", "--project-root", str(project),
@@ -8026,3 +8034,130 @@ def test_m41_setup_vibe_practices_and_no_wiki_flags(tmp_path):
     for spec in CATALOG_SPECS:
         if spec.group == "practices" and "wiki" not in spec.tags:
             assert (project2 / ".opencode" / "commands" / spec.filename).is_file()
+
+
+# ---------------------------------------------------------------------------
+# M4.1 wiki command templates
+# ---------------------------------------------------------------------------
+
+
+def _wiki_meta_for(page_id, page_type, title, status="draft", base=None, dirty=False, supersedes=None):
+    metadata = _sample_wiki_metadata()
+    metadata.update(
+        {
+            "id": page_id,
+            "type": page_type,
+            "title": title,
+            "status": status,
+            "created": "2026-12-19",
+            "updated": "2026-12-19",
+            "supersedes": supersedes,
+        }
+    )
+    metadata["provenance"] = {
+        "command": "/test",
+        "base": base,
+        "dirty": dirty,
+    }
+    return metadata
+
+
+def _wiki_page(metadata, links="", extra_body=""):
+    from vibe_toolkit import wiki
+
+    body = f"\n# {metadata['title']}\n\n{extra_body}\n"
+    if links:
+        body += "\n" + links
+    return wiki.serialize_front_matter(metadata) + body
+
+
+def test_m41_wiki_command_templates_analyse_and_stories():
+    catalogs, _, _ = _load_commands_module()
+    by_name = {spec.name: spec for spec in catalogs.COMMAND_CATALOG}
+    expected = {
+        "analyse-requirements": ("analyse-requirements.md", "practices", ("wiki",)),
+        "build-user-stories": ("build-user-stories.md", "practices", ("wiki",)),
+    }
+    for name, (filename, group, tags) in expected.items():
+        spec = by_name[name]
+        assert spec.filename == filename
+        assert spec.group == group
+        assert spec.tags == tags
+        path = REPO_ROOT / filename
+        assert path.is_file()
+        text = path.read_text(encoding="utf-8")
+        lower = text.lower()
+        for phrase in (
+            "docs/agent-policy.md",
+            "wiki/index.md",
+            "never glob",
+            "impact summary",
+            "subsequent turn",
+            "auto-commit",
+            "status: draft",
+            "self-approve",
+            "## links",
+        ):
+            assert phrase in lower, (name, phrase)
+        assert "never mark `status: approved`" in lower or "never set `status: approved`" in lower
+
+    analyse = (REPO_ROOT / "analyse-requirements.md").read_text(encoding="utf-8")
+    for phrase in (
+        "## Raw input",
+        "## Clarifications",
+        "## Constraints",
+        "## Open questions",
+        "REQ-###",
+        "wiki/requirements/",
+        "`Sources` bullet for source-of-truth/input documents",
+        "../../SPEC.md",
+    ):
+        assert phrase in analyse
+    stories = (REPO_ROOT / "build-user-stories.md").read_text(encoding="utf-8")
+    for phrase in (
+        "INVEST",
+        "vertical slicing",
+        "testable acceptance criteria",
+        "Definition of Ready",
+        "Definition of Done",
+        "Dependencies/spikes",
+        "T-shirt",
+        "XS",
+        "XL",
+        "unestimated",
+        "no story points",
+        "rubric",
+        "split",
+        "REQ-*",
+    ):
+        assert phrase in stories
+
+
+
+def test_m41_setup_commands_install_wiki_now_works(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    result = run(
+        "setup-commands.sh", "--local", "--project-root", str(project),
+        "--install-wiki", cwd=tmp_path,
+    )
+    assert result.returncode == 0, result.stderr
+    commands_dir = project / ".opencode" / "commands"
+    for spec in CATALOG_SPECS:
+        if "wiki" in spec.tags:
+            assert (commands_dir / spec.filename).is_file()
+    assert (project / "wiki" / "index.md").is_file()
+
+    global_home = tmp_path / "home"
+    global_home.mkdir()
+    env = {"HOME": str(global_home), "XDG_CONFIG_HOME": str(global_home / ".config")}
+    global_result = run(
+        "setup-commands.sh", "--global", "--install-wiki",
+        cwd=tmp_path, env=env,
+    )
+    assert global_result.returncode == 0, global_result.stderr
+    global_dir = global_home / ".config" / "opencode" / "commands"
+    for spec in CATALOG_SPECS:
+        if "wiki" in spec.tags:
+            assert (global_dir / spec.filename).is_file()
+    assert not (tmp_path / "wiki").exists()

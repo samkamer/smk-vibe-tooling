@@ -89,13 +89,19 @@ The `## Links` section uses fixed typed relative-link bullets:
 - Downstream: [US-001](../user-stories/US-001.md)
 ```
 
-- Recognized types are `Upstream`, `Downstream`, `Supersedes`, and
-  `Superseded by`; repeat a bullet for multiple links of one type.
-- Links use relative POSIX paths from the current page to the target `.md` file;
-  target ID is derived from the target filename.
+- Recognized types are `Upstream`, `Downstream`, `Supersedes`,
+  `Superseded by`, and `Sources`; repeat a bullet for multiple links of one
+  type.
+- Wiki artifact links use relative POSIX paths from the current page to the
+  target `.md` file; target ID is derived from the target filename. `Sources`
+  links point to source-of-truth/input `.md` files using relative POSIX paths
+  from the page's workspace location (for example `- Sources: [SPEC](../../SPEC.md)`)
+  and are validated as existing workspace files rather than reciprocal wiki
+  links.
 - Deterministic checks parse Markdown links only within `## Links`, normalize
-  paths relative to the page, and verify reciprocity for `Upstream`/`Downstream`;
-  `Supersedes`/`Superseded by` consistency is reported separately.
+  paths relative to the page, validate `Sources` targets, and verify reciprocity
+  for `Upstream`/`Downstream`; `Supersedes`/`Superseded by` consistency is
+  reported separately.
 - A newly created draft page may temporarily have asymmetric links until the
   human applies the proposed reciprocal backlink edit; checks report this as a
   warning/finding, not a silent rewrite. No richer link syntax is required for
@@ -294,7 +300,8 @@ Interface:
 - Must preserve the original user wording in a distinct `## Raw input` section,
   separate from `## Clarifications`, `## Constraints`, and `## Open questions`.
 - Required fields: problem/goal, actors, scope/non-goals, constraints,
-  acceptance intent, open questions, provenance, links to sources.
+  acceptance intent, open questions, provenance, and `Sources` links to
+  source-of-truth/input documents in the canonical `## Links` section.
 - Must not invent answers to missing requirements or mark status approved; open
   questions remain explicit for human resolution.
 
