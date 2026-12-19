@@ -1,4 +1,4 @@
-# M4 Project-Wiki Design and Contracts (v2.4.0 / M4.0)
+# M4 Project-Wiki Design and Contracts (v2.1.0 / M4.0)
 
 Status: approved (design milestone only; no implementation).
 Source of truth for scope: [`docs/v2-architecture-review.md`](v2-architecture-review.md) §10.
@@ -105,7 +105,7 @@ The `## Links` section uses fixed typed relative-link bullets:
 - A newly created draft page may temporarily have asymmetric links until the
   human applies the proposed reciprocal backlink edit; checks report this as a
   warning/finding, not a silent rewrite. No richer link syntax is required for
-  v2.4.
+  v2.1.
 
 ## 3. Stable IDs and page metadata
 

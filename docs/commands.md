@@ -68,7 +68,7 @@ Installation is additive and idempotent:
 - Re-running with no changes produces no backups or spurious diffs.
 - A missing catalog template fails cleanly without a partial install.
 
-Catalog templates shipped in v2.0.x:
+Catalog templates shipped in v2.1.0:
 
 | Command | Group / tags | Purpose |
 | --- | --- | --- |

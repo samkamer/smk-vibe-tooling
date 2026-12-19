@@ -2,7 +2,7 @@
 
 - **Phase:** `v2 transition`
 - **Trigger:** OpenCode v2 compatibility work (gates implementation of M2)
-- **Status:** approved; M2–M4.3 implemented; M3 conditional; M4.4 postponed
+- **Status:** approved; M2–M4.3 implemented (M4 targeted for v2.1.0); M3.0 conditional/unversioned; M4.4 postponed
 - **Scope:** toolkit architecture, layering, language choice, backport and lifecycle policy
 
 ## 1. Context
@@ -12,7 +12,7 @@ flow. OpenCode v2 forced a compatibility split:
 
 - `release/1.x` (v1.3.0, released): OpenCode v1 only; on v2, read-only and
   `--dry-run` are allowed, real writes are blocked, and users are told to upgrade.
-- `main` (2.0.1, released): OpenCode v2-native while remaining compatible with
+- `main` (2.0.2, released): OpenCode v2-native while remaining compatible with
   OpenCode v1.19.6+.
 
 The architectural goal is a pyramid: each capability is independently runnable
@@ -173,14 +173,15 @@ Fix v1 bugs in the legacy code directly. Do not cherry-pick refactor commits.
 
 Engineering-practice tooling is phased across releases. v2.0.0 includes the
 low-cost command-first review/UX practice layer within M2.0-M2.6 (M2.3/M2.6),
-with no evidence/gate framework. M3 begins after v2.0.0: the thin evidence/gate
-layer is deferred to v2.1 if dogfooding shows it is needed, and demand-driven
-extensions are deferred to v2.2+. M4 project-wiki work is separate and targets
-v2.4.0; v2.3 remains a dogfooding/stabilization buffer for M3 extensions.
+with no evidence/gate framework. M3 remains conditional and unversioned until
+dogfooding proves the need: the thin evidence/gate layer is added only if
+command-first practices prove insufficient, and demand-driven extensions remain
+postponed. M4 project-wiki work is separate and targets v2.1.0 (M4.0–M4.3);
+M4.4 extensions remain postponed.
 
-## 9. M3 execution plan (post-v2 release phasing)
+## 9. M3 execution plan (conditional, unversioned)
 
-- **v2.1.0 / M3.0: thin evidence/gate layer (conditional on dogfooding need).**
+- **M3.0: thin evidence/gate layer (conditional, unversioned until dogfooding justifies it).**
   If command-first practices prove insufficient, add one small policy file
   mapping path globs to required practice IDs and one generic evidence record
   with fixed generic types: review findings/dispositions, checklist evidence,
@@ -192,7 +193,7 @@ v2.4.0; v2.3 remains a dogfooding/stabilization buffer for M3 extensions.
   the gate may consume a normalized metric/status but does not execute tests,
   run commands from policy, or own report parsers. No per-practice L0 adapters
   or registry.
-- **v2.2+ / M3.1: demand-driven extensions (postponed until justified).**
+- **M3.1: demand-driven extensions (postponed until justified).**
   Manifest-driven custom practice definitions, per-practice L0
   adapters/registries, report-specific coverage parsers, and a broader public
   extension API are postponed. Add them only after multiple concrete custom
@@ -200,14 +201,14 @@ v2.4.0; v2.3 remains a dogfooding/stabilization buffer for M3 extensions.
   public format and preserve deterministic, model-free gate behavior and L0/L1
   layering/no-duplication rules.
 
-## 10. M4 execution plan (v2.4 project-wiki, design + implementation)
+## 10. M4 execution plan (v2.1.0 project-wiki, design + implementation)
 
 Project-wiki work is separate from M2/M3. It uses one committed `wiki/` tree
 (a single project wiki with page groups, not four wikis) and command-first
-templates; no deterministic gate framework is required initially. v2.3 remains
-a dogfooding/stabilization buffer for M3 extensions.
+templates; no deterministic gate framework is required initially. M4.0–M4.3
+target v2.1.0; M4.4 remains postponed.
 
-- [x] **v2.4.0 / M4.0: design and contracts (design milestone only).** Finalize the
+- [x] **v2.1.0 / M4.0: design and contracts (design milestone only).** Finalize the
   single-wiki structure: `wiki/index.md` plus `requirements/`, `user-stories/`,
   `project-plan/`, and `architecture-design/` page groups; stable IDs (`REQ-`,
   `US-`, `MS-`/`ITER-`, `DESIGN-`/`ADR-`), bidirectional links, lifecycle
@@ -219,7 +220,7 @@ a dogfooding/stabilization buffer for M3 extensions.
   `/build-design`; impact summaries with no silent cross-artifact rewrites;
   setup scaffold behavior; catalog metadata/discoverability; and security/
   context-budget rules. No implementation.
-- [x] **v2.4.0 / M4.1: wiki scaffold, requirements, and user stories.** Add
+- [x] **v2.1.0 / M4.1: wiki scaffold, requirements, and user stories.** Add
   idempotent setup scaffolding for the `wiki/` tree/indexes/templates (back up
   existing custom files; allow opt-out) and register the wiki commands through
   the single command catalog. Implement `/analyse-requirements` (preserve raw
@@ -231,7 +232,7 @@ a dogfooding/stabilization buffer for M3 extensions.
   confidence/uncertainty anchors instead of story points; allow `unestimated`;
   split `XL`/multi-outcome stories. Commands self-check the rubric and report
   failures/open questions before writing.
-- [x] **v2.4.0 / M4.2: project-plan and architecture-design upserts.** Implement
+- [x] **v2.1.0 / M4.2: project-plan and architecture-design upserts.** Implement
   `/build-project-plan` (create-or-update) applying dependency/cross-coupling
   analysis, milestones -> session-iterations -> releases, exit criteria and
   verification, risks/buffers, and session-sized bounded slices; and
@@ -240,13 +241,13 @@ a dogfooding/stabilization buffer for M3 extensions.
   linked to requirement/story/plan IDs. Both preserve approved content and IDs,
   propose diffs/impact reports, and never silently rewrite upstream artifacts or
   mark human approval themselves.
-- [x] **v2.4.0 / M4.3: maintenance and handoff integration.** Add wiki index/ID/link/
+- [x] **v2.1.0 / M4.3: maintenance and handoff integration.** Add wiki index/ID/link/
   staleness checks and lightweight `/handoff` wiki-impact pointers plus
   `/resume` references to only relevant wiki pages; keep the wiki on demand and
   never auto-load/auto-rewrite it. Deterministic validation is demand-driven and
   may later reuse the M3 generic gate rather than a new framework. (Deferred:
   uncommitted linked-source staleness detection explicitly deferred 2026-12-19.)
-- [ ] **v2.5+ / M4.4: demand-driven extensions (postponed).** Optional deterministic
+- [ ] **post-v2.1.0 / M4.4: demand-driven extensions (postponed).** Optional deterministic
   wiki checks/gate integration, richer template/index automation, or migration
   helpers are added only if dogfooding proves need; preserve command-first
   simplicity, human approval, and L0/L1 layering.
@@ -261,10 +262,10 @@ a dogfooding/stabilization buffer for M3 extensions.
   use `--standalone` and isolated state in tests.
 - Public CLI drift: parity tests on every wrapper.
 - Premature framework cost: do not build manifests/registries/adapters before
-  v2.1 dogfooding proves the need; avoid duplicating native coverage thresholds
+  dogfooding proves the need; avoid duplicating native coverage thresholds
   or platform review approval.
 - Command-first practices are advisory: do not present them as enforced gates
-  until the v2.1 evidence/gate layer exists; keep installed templates and
+  until a future M3 evidence/gate layer exists; keep installed templates and
   policy version synchronized.
 - Command collisions/overwrites: compare new commands against existing
   user-added and OpenCode-provided commands; never silently overwrite
@@ -277,7 +278,7 @@ a dogfooding/stabilization buffer for M3 extensions.
 - Agile/planning overhead (M4): use concrete story/plan rubrics, T-shirt size +
   confidence anchors (no story points/false precision), bounded session slices,
   and avoid ceremony or over-detailed long-range plans.
-- Practice-gate gaming (v2.1+): validate freshness, dispositions, thresholds,
+- Practice-gate gaming (future M3): validate freshness, dispositions, thresholds,
   and human approval fields, but rely on platform review/CODEOWNERS for true
   independence; do not present deterministic checks as proof of qualitative
   review/UX quality. Changing thresholds, exclusions, or waivers is a loosening
@@ -298,20 +299,20 @@ a dogfooding/stabilization buffer for M3 extensions.
 - v2.0.1 (M2.7 maintenance): guard v2 legacy config migration, accurate CLI/guide
   documentation, native CI coverage/secret/dependency checks, CODEOWNERS and
   branch-protection checklist, and v3.0.0 deprecation removal schedule documented.
-- v2.1.0 / M3.0 (if built): the thin generic gate is layered,
+- M3.0 (if built, unversioned): the thin generic gate is layered,
   model-free/deterministic, and rejects missing/stale review or UX evidence,
   missing required human approval, and configured threshold failures without
   per-practice adapters or duplicate config/parser owners; a new
   instruction-only practice needs no new code.
-- v2.2+ / M3.1 extensions are added only after demonstrated demand and remain
+- M3.1 extensions are added only after demonstrated demand and remain
   deterministic and compatible with the L0/L1 hard contract.
-- [x] v2.4.0 / M4: the single `wiki/` scaffold and four wiki commands are installed
+- [x] v2.1.0 / M4: the single `wiki/` scaffold and four wiki commands are installed
   through the catalog/setup; requirements/stories/plan/design artifacts use
   stable IDs/backlinks and create-or-update upserts; story rubric/T-shirt sizing
   and human approval are enforced by command procedure; plan dependency/impact
   analysis and handoff/resume wiki pointers work without automatic
   cross-artifact rewrites or full-wiki context loading.
-- [ ] v2.5+ / M4.4 extensions are added only after demonstrated demand and remain
+- [ ] post-v2.1.0 / M4.4 extensions are added only after demonstrated demand and remain
   command-first, human-approved, and compatible with the L0/L1 hard contract.
 
 ## 13. M2.8 remediation execution plan (v2.0.2)
