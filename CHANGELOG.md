@@ -24,6 +24,9 @@ All notable changes to the Vibe Toolkit. Versions follow SemVer.
 - M4.3 deterministic wiki checks: new L1 `vibe_toolkit/wiki_checks.py` module/CLI
   for demand-driven index/ID/link/supersedes/provenance and staleness checks
   with `Sources` link validation.
+- M4.3 handoff/resume integration: `/handoff` and `/resume` variants include
+  conditional wiki-impact pointers and on-demand wiki references without
+  auto-loading or auto-editing wiki pages.
 
 ### Changed
 - Command catalog metadata adds `workflow`/`practices` groups and `handoff`/

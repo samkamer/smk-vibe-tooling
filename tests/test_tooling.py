@@ -8413,3 +8413,36 @@ def test_m43_wiki_checks_stale_linked_source_in_git(tmp_path):
     subprocess.run(["git", "commit", "-qm", "change source"], cwd=root, check=True)
     findings = wiki_checks.check_wiki(root)
     assert any(f.code == "stale-source-changed" and f.severity == "warning" for f in findings)
+
+
+# ---------------------------------------------------------------------------
+# M4.3 handoff/resume wiki pointers and review record
+# ---------------------------------------------------------------------------
+
+
+def test_m43_handoff_resume_wiki_impact_pointer_contracts():
+    handoff = (REPO_ROOT / "handoff.md").read_text(encoding="utf-8")
+    handoff_auto = (REPO_ROOT / "handoff-auto.md").read_text(encoding="utf-8")
+    resume = (REPO_ROOT / "resume.md").read_text(encoding="utf-8")
+    resume_auto = (REPO_ROOT / "resume-auto.md").read_text(encoding="utf-8")
+    for text in (handoff, handoff_auto):
+        assert "## Wiki Impact" in text
+        assert "wiki/index.md" in text
+        assert "Never edit wiki pages automatically" in text
+        assert "whole `wiki/` tree" in text
+    for text in (resume, resume_auto):
+        assert "Wiki References on Demand" in text
+        assert "wiki/index.md" in text
+        assert "Never glob or dump the whole `wiki/` tree" in text
+        assert "never rewrite wiki pages automatically" in text
+
+
+def test_m43_design_review_record_includes_independent_review_and_deferral():
+    design = (REPO_ROOT / "docs" / "m4-project-wiki-design.md").read_text(
+        encoding="utf-8"
+    )
+    assert "Independent review of M4.1/M4.2/M4.3 implementation: Samir Kamerkar" in design
+    assert "2026-12-19" in design
+    assert "`Sources` links" in design
+    assert "Explicit deferral 2026-12-19" in design
+    assert "uncommitted linked-source changes" in design
