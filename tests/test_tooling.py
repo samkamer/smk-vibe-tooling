@@ -7444,6 +7444,8 @@ def test_m25_dockerfile_ci_matrix_and_snap_layout():
     assert "setup-model-choices.sh" in smoke
     assert "guard-project.py" in smoke
     assert "setup-vibe.sh" in smoke
+    assert "--install-practices" in smoke
+    assert "setup_project/wiki" in smoke
 
     snapcraft = (REPO_ROOT / "snapcraft.yaml").read_text(encoding="utf-8")
     assert '"*.md": share/doc/' not in snapcraft

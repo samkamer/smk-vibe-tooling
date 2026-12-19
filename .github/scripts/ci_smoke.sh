@@ -156,8 +156,22 @@ assert_config "$setup_project/opencode.jsonc" "$expected_major" setup
 test -f "$setup_project/candidate_models.json"
 test -f "$setup_project/docs/agent-policy.md"
 test -f "$setup_project/.opencode/commands/handoff.md"
-test -f "$setup_project/.opencode/commands/review-code.md"
-test -f "$setup_project/.opencode/commands/ux-review.md"
+test -f "$setup_project/.opencode/commands/resume-auto.md"
+test -f "$setup_project/.opencode/commands/guard-project.md"
+test ! -f "$setup_project/.opencode/commands/review-code.md"
+test ! -f "$setup_project/.opencode/commands/ux-review.md"
+test ! -d "$setup_project/wiki"
+
+setup_practices_project="$WORK/project-setup-practices"
+make_project "$setup_practices_project"
+setup_practices_output="$(cd "$WORK" && "$TOOLKIT_DIR/setup-vibe.sh" --yes-apply --install-practices --project-root "$setup_practices_project" --toolkit-dir "$TOOLKIT_DIR")"
+printf '%s\n' "$setup_practices_output"
+printf '%s\n' "$setup_practices_output" | grep -q "Config validated: OK"
+assert_config "$setup_practices_project/opencode.jsonc" "$expected_major" setup
+test -f "$setup_practices_project/.opencode/commands/review-code.md"
+test -f "$setup_practices_project/.opencode/commands/ux-review.md"
+test -f "$setup_practices_project/.opencode/commands/analyse-requirements.md"
+test -f "$setup_practices_project/wiki/index.md"
 
 (cd "$setup_project" && python3 -m vibe_toolkit.config_io validate "$setup_project/opencode.jsonc")
 
