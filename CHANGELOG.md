@@ -21,6 +21,9 @@ All notable changes to the Vibe Toolkit. Versions follow SemVer.
   session-sized iterations, dependency/cross-coupling analysis, exit criteria,
   risks/buffers) and `/build-design` (DESIGN/ADR options, consequences,
   invariants, security/UX/testing, rejected options).
+- M4.3 deterministic wiki checks: new L1 `vibe_toolkit/wiki_checks.py` module/CLI
+  for demand-driven index/ID/link/supersedes/provenance and staleness checks
+  with `Sources` link validation.
 
 ### Changed
 - Command catalog metadata adds `workflow`/`practices` groups and `handoff`/
