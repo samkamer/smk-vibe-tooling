@@ -87,7 +87,11 @@ Catalog templates shipped in v2.0.x:
 Wiki commands inherit `docs/agent-policy.md`, are read-only until explicit
 human confirmation in a subsequent turn, never self-approve or silently rewrite
 cross-artifacts, and read only `wiki/index.md` plus relevant linked pages (never
-the whole tree).
+the whole tree). Validate a project wiki on demand with:
+
+```bash
+python3 -m vibe_toolkit.wiki_checks --root .
+```
 
 `/review-design` and `/review-code` must state whether the review is a
 **self-review** or an **independent review**; neither replaces human merge

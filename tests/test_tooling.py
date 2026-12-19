@@ -8230,3 +8230,186 @@ def test_m42_wiki_plan_design_templates_cover_contracts():
     ):
         assert phrase in lower_design
     assert "wiki/architecture-design/" in design
+
+
+# ---------------------------------------------------------------------------
+# M4.3 deterministic wiki checks
+# ---------------------------------------------------------------------------
+
+
+def test_m43_wiki_checks_valid_wiki_warns_unknown_staleness(tmp_path):
+    from vibe_toolkit import wiki, wiki_checks
+
+    root = tmp_path / "project"
+    root.mkdir()
+    wiki.scaffold_wiki(root)
+    req = _wiki_meta_for("REQ-001", "requirement", "Requirement")
+    us = _wiki_meta_for("US-001", "user-story", "Story")
+    (root / "SPEC.md").write_text("# Spec\n", encoding="utf-8")
+    req_links = wiki.serialize_links(
+        [
+            wiki.WikiLink("Downstream", "US-001", "../user-stories/US-001.md"),
+            wiki.WikiLink("Sources", "SPEC", "../../SPEC.md"),
+        ]
+    )
+    us_links = wiki.serialize_links(
+        [wiki.WikiLink("Upstream", "REQ-001", "../requirements/REQ-001.md")]
+    )
+    (root / "wiki" / "requirements" / "REQ-001.md").write_text(
+        _wiki_page(req, req_links), encoding="utf-8"
+    )
+    (root / "wiki" / "user-stories" / "US-001.md").write_text(
+        _wiki_page(us, us_links), encoding="utf-8"
+    )
+    (root / "wiki" / "index.md").write_text(
+        wiki.serialize_index(
+            [
+                wiki.IndexRow("REQ-001", "Requirement", "requirements", "draft", "requirements/REQ-001.md"),
+                wiki.IndexRow("US-001", "Story", "user-stories", "draft", "user-stories/US-001.md"),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    findings = wiki_checks.check_wiki(root)
+    assert not [finding for finding in findings if finding.severity == "error"]
+    codes = {finding.code for finding in findings}
+    assert "staleness-unknown" in codes
+    assert wiki_checks.main(["--root", str(root)]) == 0
+    assert wiki_checks.main(["--root", str(root), "--json"]) == 0
+
+
+def test_m43_wiki_checks_reports_index_id_link_and_provenance_errors(tmp_path):
+    from vibe_toolkit import wiki, wiki_checks
+
+    root = tmp_path / "project"
+    root.mkdir()
+    wiki.scaffold_wiki(root)
+    req = _wiki_meta_for("REQ-001", "requirement", "Requirement", base="not-a-sha", dirty=True)
+    (root / "wiki" / "requirements" / "REQ-001.md").write_text(
+        _wiki_page(
+            req,
+            wiki.serialize_links(
+                [
+                    wiki.WikiLink("Upstream", "REQ-002", "../requirements/REQ-002.md"),
+                    wiki.WikiLink("Sources", "MISSING", "../../MISSING.md"),
+                ]
+            ),
+        ),
+        encoding="utf-8",
+    )
+    # Index row is missing for REQ-001; file name mismatch and orphan/missing checks.
+    (root / "wiki" / "requirements" / "US-999.md").write_text(
+        _wiki_page(_wiki_meta_for("US-999", "user-story", "Wrong place")),
+        encoding="utf-8",
+    )
+    (root / "wiki" / "requirements" / "REQ-888.md").write_text(
+        _wiki_page(_wiki_meta_for("REQ-001", "requirement", "Duplicate id")),
+        encoding="utf-8",
+    )
+    (root / "wiki" / "index.md").write_text(
+        wiki.serialize_index(
+            [wiki.IndexRow("REQ-999", "Orphan", "requirements", "draft", "requirements/REQ-999.md")]
+        ),
+        encoding="utf-8",
+    )
+    findings = wiki_checks.check_wiki(root)
+    by_code = {}
+    for finding in findings:
+        by_code.setdefault(finding.code, []).append(finding)
+    for code in (
+        "index-incomplete",
+        "index-orphan",
+        "id-filename-mismatch",
+        "id-group-mismatch",
+        "link-target-missing",
+        "source-link-missing",
+        "provenance-base-invalid",
+        "provenance-dirty",
+    ):
+        assert code in by_code, code
+    assert any(f.severity == "error" for f in by_code["provenance-base-invalid"])
+    assert any(f.severity == "warning" for f in by_code["provenance-dirty"])
+    assert wiki_checks.main(["--root", str(root)]) == 1
+
+
+def test_m43_wiki_checks_link_asymmetry_and_supersedes_findings(tmp_path):
+    from vibe_toolkit import wiki, wiki_checks
+
+    root = tmp_path / "project"
+    root.mkdir()
+    wiki.scaffold_wiki(root)
+    req = _wiki_meta_for("REQ-001", "requirement", "Requirement")
+    us = _wiki_meta_for("US-001", "user-story", "Story")
+    req_links = wiki.serialize_links(
+        [wiki.WikiLink("Downstream", "US-001", "../user-stories/US-001.md")]
+    )
+    us_links = wiki.serialize_links(
+        [wiki.WikiLink("Upstream", "REQ-001", "../requirements/REQ-001.md")]
+    )
+    (root / "wiki" / "requirements" / "REQ-001.md").write_text(
+        _wiki_page(req, req_links), encoding="utf-8"
+    )
+    (root / "wiki" / "user-stories" / "US-001.md").write_text(
+        _wiki_page(us, us_links), encoding="utf-8"
+    )
+    (root / "wiki" / "index.md").write_text(
+        wiki.serialize_index(
+            [
+                wiki.IndexRow("REQ-001", "Requirement", "requirements", "draft", "requirements/REQ-001.md"),
+                wiki.IndexRow("US-001", "Story", "user-stories", "draft", "user-stories/US-001.md"),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    assert not [f for f in wiki_checks.check_wiki(root) if f.code == "link-asymmetry"]
+
+    # Remove the upstream backlink and add a broken supersedes reference.
+    (root / "wiki" / "user-stories" / "US-001.md").write_text(
+        _wiki_page(_wiki_meta_for("US-001", "user-story", "Story", supersedes="REQ-999")),
+        encoding="utf-8",
+    )
+    findings = wiki_checks.check_wiki(root)
+    codes = {f.code for f in findings}
+    assert "link-asymmetry" in codes
+    assert "supersedes-unknown" in codes
+    assert all(f.severity == "warning" for f in findings if f.code == "link-asymmetry")
+    assert any(f.severity == "error" and f.code == "supersedes-unknown" for f in findings)
+
+
+def test_m43_wiki_checks_stale_linked_source_in_git(tmp_path):
+    from vibe_toolkit import wiki, wiki_checks
+
+    root = tmp_path / "project"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "source.md").write_text("one\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+    wiki.scaffold_wiki(root)
+    base = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=False
+    ).stdout.strip()
+    # No commit yet: genesis commit required before base exists.
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "initial"], cwd=root, check=True)
+    base = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    req = _wiki_meta_for("REQ-001", "requirement", "Requirement", base=base)
+    page_text = _wiki_page(req, extra_body="Source: [source](../../docs/source.md)")
+    req_path = root / "wiki" / "requirements" / "REQ-001.md"
+    req_path.write_text(page_text, encoding="utf-8")
+    (root / "wiki" / "index.md").write_text(
+        wiki.serialize_index(
+            [wiki.IndexRow("REQ-001", "Requirement", "requirements", "draft", "requirements/REQ-001.md")]
+        ),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "add wiki"], cwd=root, check=True)
+    assert not [f for f in wiki_checks.check_wiki(root) if f.code == "stale-source-changed"]
+    (root / "docs" / "source.md").write_text("two\n", encoding="utf-8")
+    subprocess.run(["git", "add", "docs/source.md"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "change source"], cwd=root, check=True)
+    findings = wiki_checks.check_wiki(root)
+    assert any(f.code == "stale-source-changed" and f.severity == "warning" for f in findings)
