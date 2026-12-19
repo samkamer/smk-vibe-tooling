@@ -25,6 +25,8 @@ All notable changes to the Vibe Toolkit. Versions follow SemVer.
   auto-loading or auto-editing wiki pages.
 
 ### Changed
+- CI coverage now measures subprocess CLI tests via `COVERAGE_PROCESS_START`
+  and enforces the 92% baseline (`.coveragerc` + coverage sitecustomize hook).
 - Command catalog metadata adds `workflow`/`practices` groups and `handoff`/
   `wiki` tags. Installer defaults are now scoped: `setup-vibe.sh` installs
   `workflow` only by default (`--install-practices`/`--no-wiki` opt-in);
