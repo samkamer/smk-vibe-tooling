@@ -69,7 +69,7 @@ if [ "$ADD_EXCLUDE" -eq 1 ]; then
   fi
 fi
 
-python3 -m vibe_toolkit.commands --local --project-root "$PROJECT_ROOT" ${FORWARD[@]+"${FORWARD[@]}"}
+python3 -m vibe_toolkit.commands --local --project-root "$PROJECT_ROOT" --tag handoff ${FORWARD[@]+"${FORWARD[@]}"}
 
 if [ "$DRY_RUN" -eq 1 ]; then
   if [ "$ADD_EXCLUDE" -eq 1 ]; then

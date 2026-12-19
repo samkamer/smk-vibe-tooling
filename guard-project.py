@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 try:
+    from vibe_toolkit.catalogs import select_commands
     from vibe_toolkit.commands import CommandInstallError, install_project_commands
     from vibe_toolkit.config_io import (
         detect_permission_format,
@@ -35,8 +36,14 @@ try:
         semantic_problems,
     )
     from vibe_toolkit.version import TOOLKIT_VERSION
+    from vibe_toolkit.wiki import (
+        WikiScaffoldError,
+        scaffold_wiki,
+        validate_scaffold_paths,
+    )
 except ModuleNotFoundError:  # loaded via importlib without the repo root on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from vibe_toolkit.catalogs import select_commands
     from vibe_toolkit.commands import CommandInstallError, install_project_commands
     from vibe_toolkit.config_io import (
         detect_permission_format,
@@ -55,6 +62,11 @@ except ModuleNotFoundError:  # loaded via importlib without the repo root on sys
         semantic_problems,
     )
     from vibe_toolkit.version import TOOLKIT_VERSION
+    from vibe_toolkit.wiki import (
+        WikiScaffoldError,
+        scaffold_wiki,
+        validate_scaffold_paths,
+    )
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 POLICY_VERSION = 2
@@ -304,10 +316,26 @@ def write_config(
     return True
 
 
-def _install_commands(root: Path, dry_run: bool, changes: list[str]) -> bool:
+def _install_commands(
+    root: Path,
+    dry_run: bool,
+    changes: list[str],
+    *,
+    specs=None,
+    on_conflict: str = "backup",
+) -> bool:
     """Install project command templates through the shared command installer."""
     try:
-        install_project_commands(root, dry_run, changes)
+        if specs is None:
+            install_project_commands(root, dry_run, changes, on_conflict=on_conflict)
+        else:
+            install_project_commands(
+                root,
+                dry_run,
+                changes,
+                on_conflict=on_conflict,
+                specs=specs,
+            )
     except FileNotFoundError as exc:
         print(f"Error: missing template file: {exc}", file=sys.stderr)
         return False
@@ -366,10 +394,23 @@ def main() -> int:
         "--install-commands",
         action="store_true",
         help=(
-            "Also install/update the toolkit command catalog (handoff, resume, "
-            "guard-project, adopt-best-practices, review-design, review-code, "
-            "ux-review, and auto variants)."
+            "Also install/update workflow and non-wiki practices commands "
+            "(handoff/resume flavors, guard-project, adopt-best-practices, "
+            "review-design, review-code, ux-review)."
         ),
+    )
+    parser.add_argument(
+        "--install-wiki",
+        action="store_true",
+        help=(
+            "Install wiki scaffold and wiki-tagged commands in addition to "
+            "workflow/practices commands (implies --install-commands)."
+        ),
+    )
+    parser.add_argument(
+        "--skip-customized",
+        action="store_true",
+        help="Preserve customized command/wiki files instead of updating them.",
     )
     parser.add_argument(
         "--dry-run",
@@ -423,9 +464,33 @@ def main() -> int:
         config_path, permission_format, dry_run, changes, global_cfg=global_cfg
     ):
         return 1
-    if args.install_commands:
-        if not _install_commands(root, dry_run, changes):
+    install_commands = args.install_commands or args.install_wiki
+    if install_commands:
+        specs = select_commands(
+            exclude_tags=() if args.install_wiki else ("wiki",)
+        )
+        if args.install_wiki:
+            try:
+                validate_scaffold_paths(root)
+            except WikiScaffoldError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
+        on_conflict = "skip" if args.skip_customized else "backup"
+        if not _install_commands(
+            root, dry_run, changes, specs=specs, on_conflict=on_conflict
+        ):
             return 1
+        if args.install_wiki:
+            try:
+                scaffold_wiki(
+                    root,
+                    dry_run=dry_run,
+                    on_conflict=on_conflict,
+                    changes=changes,
+                )
+            except WikiScaffoldError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
 
     prefix = "[dry-run] " if dry_run else ""
     print(f"{prefix}Initialized or refreshed {root} (permission format: {permission_format}, policy_version: {POLICY_VERSION})")

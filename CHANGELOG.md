@@ -9,8 +9,18 @@ All notable changes to the Vibe Toolkit. Versions follow SemVer.
   split from the former getting-started guide; README is a landing page.
 - Canonical documentation ownership for compatibility, access policy, and
   command catalog/extensibility.
+- M4.1 foundation: restricted stdlib wiki metadata/index/link parser and
+  canonical formats (`vibe_toolkit/wiki.py`), idempotent `wiki/` scaffold with
+  backups/`--skip-customized`, and `setup-commands.sh` granular command
+  selector/listing tool.
 
 ### Changed
+- Command catalog metadata adds `workflow`/`practices` groups and `handoff`/
+  `wiki` tags. Installer defaults are now scoped: `setup-vibe.sh` installs
+  `workflow` only by default (`--install-practices`/`--no-wiki` opt-in);
+  `guard-project.py --install-commands` installs workflow + non-wiki practices
+  (`--install-wiki` adds wiki scaffold/commands); `setup-handoff.sh` and
+  `global-handoff-setup.sh` install only `handoff`-tagged commands.
 - Architecture contract allows acyclic L1-to-L1 reuse while keeping L0/L1/L2
   boundaries; architecture tests cover package cycles, root-script imports,
   and legacy shim delegation.

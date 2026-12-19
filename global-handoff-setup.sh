@@ -54,7 +54,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
-python3 -m vibe_toolkit.commands --global ${FORWARD[@]+"${FORWARD[@]}"}
+python3 -m vibe_toolkit.commands --global --tag handoff ${FORWARD[@]+"${FORWARD[@]}"}
 
 if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
