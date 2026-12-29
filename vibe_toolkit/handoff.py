@@ -46,51 +46,6 @@ GENERAL_USAGE = """Usage: python3 -m vibe_toolkit.handoff local|global [OPTIONS]
 Run the project-local or global handoff command installer wrapper.
 """
 
-GIT_EXCLUDE_PATTERNS = (".opencode/", ".handoff.md")
-
-
-def resolve_git_exclude(project_root: Path) -> tuple[str, Path] | None:
-    """Return the display path and resolved path for git info/exclude."""
-    result = subprocess.run(
-        ["git", "rev-parse", "--git-path", "info/exclude"],
-        cwd=project_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        return None
-    raw = result.stdout.strip()
-    if not raw:
-        return None
-    path = Path(raw)
-    if not path.is_absolute():
-        path = project_root / path
-    return raw, path
-
-
-def write_git_exclude(
-    project_root: Path,
-    patterns: tuple[str, ...] = GIT_EXCLUDE_PATTERNS,
-) -> tuple[str, list[str]]:
-    """Append missing patterns to the repository's git info/exclude file."""
-    resolved = resolve_git_exclude(project_root)
-    if resolved is None:
-        raise FileNotFoundError("not a git repository")
-    raw, path = resolved
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.touch(exist_ok=True)
-    existing = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-    added: list[str] = []
-    for pattern in patterns:
-        if pattern not in existing:
-            with path.open("a", encoding="utf-8") as handle:
-                handle.write(f"{pattern}\n")
-            existing.append(pattern)
-            added.append(pattern)
-    return raw, added
-
-
 def report_project_commands(project_root: Path) -> int:
     """Print the legacy ls/git-status report after a local handoff install."""
     target = commands.project_commands_dir(project_root)
@@ -154,7 +109,7 @@ def _run_local(argv: list[str]) -> int:
         )
         if rc:
             return rc
-        exclude = resolve_git_exclude(project_root)
+        exclude = commands.resolve_git_exclude(project_root)
         if exclude is None:
             print(
                 "Error: --exclude requested, but current directory is not a Git repository.",
@@ -181,7 +136,7 @@ def _run_local(argv: list[str]) -> int:
         return 0
 
     if add_exclude:
-        raw, added = write_git_exclude(project_root)
+        raw, added = commands.write_git_exclude(project_root)
         for pattern in added:
             print(f"Added to {raw}: {pattern}")
 

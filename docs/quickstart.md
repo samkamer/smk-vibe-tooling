@@ -19,6 +19,11 @@ setup, scenarios, telemetry, backup, offline, and troubleshooting guidance, see
 
 ## Option A: Greenfield project (recommended one-command path)
 
+2.2.0 adds an additive `vibe` bridge launcher. Use `vibe`; old commands remain
+unchanged until v3.0.0. For example, `vibe setup --dry-run` and `vibe setup`
+replace the commands below for new workflows; `vibe --help` lists all
+subcommands.
+
 Create or enter your project and preview the setup plan first:
 
 ```bash

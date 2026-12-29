@@ -55,7 +55,7 @@ RUN set -eux; \
     opencode --version
 
 COPY . /opt/vibe-toolkit
-RUN chmod +x /opt/vibe-toolkit/*.sh /opt/vibe-toolkit/*.py /opt/vibe-toolkit/scripts/*.sh /opt/vibe-toolkit/.github/scripts/*.sh
+RUN chmod +x /opt/vibe-toolkit/vibe /opt/vibe-toolkit/*.sh /opt/vibe-toolkit/*.py /opt/vibe-toolkit/scripts/*.sh /opt/vibe-toolkit/.github/scripts/*.sh
 
 ENV PATH="/opt/vibe-toolkit:${PATH}"
 WORKDIR /workspace

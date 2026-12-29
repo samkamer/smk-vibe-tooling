@@ -35,6 +35,7 @@ COMMAND_SCRIPTS=(
   setup-vibe.sh
   show-model-setup.py
   toolkit_version.py
+  vibe
   zdrcompliant-model-search.sh
 )
 INTERNAL_MODULES=(
@@ -44,6 +45,7 @@ INTERNAL_MODULES=(
 PACKAGE_MODULES=(
   __init__.py
   catalogs.py
+  cli.py
   commands.py
   config_io.py
   fsutil.py

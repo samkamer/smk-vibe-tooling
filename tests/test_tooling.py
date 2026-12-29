@@ -5562,6 +5562,7 @@ def test_release_tarball_includes_all_command_templates(tmp_path):
         assert f"vibe-toolkit-0.0.0-test/tools/{name}" in names
     assert "vibe-toolkit-0.0.0-test/tools/vibe_toolkit/__init__.py" in names
     assert "vibe-toolkit-0.0.0-test/tools/vibe_toolkit/wiki.py" in names
+    assert "vibe-toolkit-0.0.0-test/tools/vibe" in names
     assert "vibe-toolkit-0.0.0-test/tools/setup-commands.sh" in names
     assert "vibe-toolkit-0.0.0-test/docs/engineering-practices.md" in names
     for name in (
@@ -5679,7 +5680,7 @@ def test_compatibility_lifecycle_status_vocabulary_and_table():
         "| 1.x | `release/1.x` | EOL |",
         "| 2.0.x | `release/2.0.2` | EOL |",
         "| 2.1.x | `release/2.1` | Maintenance (final tag `v2.1.3` released) |",
-        "| 2.2.0 | — | Short-lived bridge (planned) |",
+        "| 2.2.0 | — | Short-lived bridge (2.2.0 released) |",
         "| v3.0.0+ | `main` | Planned |",
     ):
         assert row in compatibility, row
@@ -5718,12 +5719,14 @@ def test_release_tarball_explicit_allowlist_and_modes(tmp_path):
         "setup-vibe.sh",
         "show-model-setup.py",
         "toolkit_version.py",
+        "vibe",
         "zdrcompliant-model-search.sh",
     }
     internal_modules = {"opencode_config.py", "opencode_sessions.py"}
     package_modules = {
         "__init__.py",
         "catalogs.py",
+        "cli.py",
         "commands.py",
         "config_io.py",
         "fsutil.py",
@@ -7681,11 +7684,14 @@ def test_guard_semantic_problems_hints_upstream_debug_config_change():
 def test_architecture_public_wrappers_have_generic_cli_parity(tmp_path):
     internal_root_modules = {"opencode_config.py", "opencode_sessions.py"}
     wrappers = sorted(
-        path.name
-        for path in REPO_ROOT.iterdir()
-        if path.is_file()
-        and path.suffix in (".py", ".sh")
-        and path.name not in internal_root_modules
+        [
+            path.name
+            for path in REPO_ROOT.iterdir()
+            if path.is_file()
+            and path.suffix in (".py", ".sh")
+            and path.name not in internal_root_modules
+        ]
+        + (["vibe"] if (REPO_ROOT / "vibe").is_file() else [])
     )
     assert wrappers
     env = {
@@ -9847,3 +9853,206 @@ def test_c4a_zdr_search_module_reports_all_and_handles_errors(
     out = capsys.readouterr().out
     assert "Error fetching ZDR catalog:" in out
     assert "Tip: set OPENROUTER_API_KEY" in out
+
+
+# ---------------------------------------------------------------------------
+# C4b additive `vibe` dispatcher and launcher packaging
+# ---------------------------------------------------------------------------
+
+
+def test_c4b_vibe_launcher_help_version_and_errors(tmp_path):
+    env = _isolated_env(tmp_path)
+    result = run("vibe", "--help", cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+    for command in ("setup", "guard", "models", "commands", "audit", "wiki-check", "version"):
+        assert command in result.stdout
+    version = run("vibe", "--version", cwd=tmp_path, env=env)
+    assert version.returncode == 0, version.stderr
+    assert "vibe-toolkit" in version.stdout
+
+    for args in (["--definitely-not-a-flag"], ["no-such-command"]):
+        bad = run("vibe", *args, cwd=tmp_path, env=env)
+        assert bad.returncode == 2, (args, bad.stdout, bad.stderr)
+
+
+@pytest.mark.parametrize(
+    ("old_script", "vibe_args"),
+    [
+        ("setup-vibe.sh", ["setup"]),
+        ("guard-project.py", ["guard"]),
+        ("show-model-setup.py", ["models", "show"]),
+        ("setup-model-choices.sh", ["models", "install"]),
+        ("recommend-models.py", ["models", "recommend"]),
+        ("zdrcompliant-model-search.sh", ["models", "search"]),
+        ("setup-commands.sh", ["commands"]),
+        ("compare_opencode_runs.py", ["audit", "compare"]),
+        ("active_compute_time.py", ["audit", "compute"]),
+        ("toolkit_version.py", ["version"]),
+    ],
+)
+def test_c4b_vibe_subcommand_help_and_version_parity(tmp_path, old_script, vibe_args):
+    env = _isolated_env(tmp_path)
+    old_help = run(old_script, "--help", cwd=tmp_path, env=env)
+    vibe_help = run("vibe", *vibe_args, "--help", cwd=tmp_path, env=env)
+    assert old_help.returncode == 0, old_help.stderr
+    assert vibe_help.returncode == 0, vibe_help.stderr
+    assert (old_help.stdout + old_help.stderr).strip()
+    assert (vibe_help.stdout + vibe_help.stderr).strip()
+
+    old_version = run(old_script, "--version", cwd=tmp_path, env=env)
+    vibe_version = run("vibe", *vibe_args, "--version", cwd=tmp_path, env=env)
+    assert old_version.returncode == 0, old_version.stderr
+    assert vibe_version.returncode == 0, vibe_version.stderr
+    assert "vibe-toolkit" in old_version.stdout + old_version.stderr
+    assert "vibe-toolkit" in vibe_version.stdout + vibe_version.stderr
+
+
+def test_c4b_vibe_subcommand_effects_and_commands_exclude_parity(tmp_path):
+    env = _isolated_env(tmp_path)
+
+    old_project = tmp_path / "old-models"
+    old_project.mkdir()
+    vibe_project = tmp_path / "vibe-models"
+    vibe_project.mkdir()
+    old_install = run("setup-model-choices.sh", cwd=old_project, env=env)
+    vibe_install = run("vibe", "models", "install", cwd=vibe_project, env=env)
+    assert old_install.returncode == 0, old_install.stderr
+    assert vibe_install.returncode == 0, vibe_install.stderr
+    assert (old_project / "opencode.jsonc").read_bytes() == (
+        vibe_project / "opencode.jsonc"
+    ).read_bytes()
+    rejected = run(
+        "vibe", "models", "install", "--config", str(tmp_path / "custom.jsonc"),
+        cwd=vibe_project, env=env,
+    )
+    assert rejected.returncode != 0
+    assert "config" in rejected.stderr.lower()
+
+    old_show = run(
+        "show-model-setup.py", "--json", "--project-root", str(vibe_project),
+        cwd=tmp_path, env=env,
+    )
+    vibe_show = run(
+        "vibe", "models", "show", "--json", "--project-root", str(vibe_project),
+        cwd=tmp_path, env=env,
+    )
+    assert old_show.returncode == vibe_show.returncode == 0
+    assert json.loads(vibe_show.stdout) == json.loads(old_show.stdout)
+
+    project = _git_project(tmp_path, "vibe-commands")
+    installed = run(
+        "vibe", "commands", "--tag", "handoff", "--local", "--exclude",
+        cwd=project, env=env,
+    )
+    assert installed.returncode == 0, installed.stderr
+    for name in HANDOFF_FILES:
+        assert (project / ".opencode" / "commands" / name).is_file()
+    exclude = (project / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+    assert exclude.splitlines().count(".opencode/") == 1
+    assert exclude.splitlines().count(".handoff.md") == 1
+    assert "Installed:" in installed.stdout
+    assert "Added to " in installed.stdout
+    assert "total " not in installed.stdout
+
+    dry_project = _git_project(tmp_path, "vibe-commands-dry")
+    dry = run(
+        "vibe", "commands", "--tag", "handoff", "--local", "--exclude", "--dry-run",
+        cwd=dry_project, env=env,
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert "[dry-run] Ensure .opencode/ and .handoff.md in " in dry.stdout
+    assert not (dry_project / ".opencode").exists()
+
+    guard_project = tmp_path / "vibe-guard"
+    guard_project.mkdir()
+    guard = run(
+        "vibe", "guard", "--dry-run", "--project-root", str(guard_project),
+        cwd=tmp_path, env=env,
+    )
+    assert guard.returncode == 0, guard.stderr
+    assert "[dry-run]" in guard.stdout
+    assert not (guard_project / ".scratch").exists()
+    assert not (guard_project / "opencode.jsonc").exists()
+
+    db = tmp_path / "opencode.db"
+    _create_hierarchy_db(db)
+    old_compare = run(
+        "compare_opencode_runs.py", "--db", str(db), "--list", "--json",
+        cwd=tmp_path, env=env,
+    )
+    vibe_compare = run(
+        "vibe", "audit", "compare", "--db", str(db), "--list", "--json",
+        cwd=tmp_path, env=env,
+    )
+    assert old_compare.returncode == vibe_compare.returncode == 0
+    assert vibe_compare.stdout == old_compare.stdout
+    old_compute = run(
+        "active_compute_time.py", "--db", str(db), "root", cwd=tmp_path, env=env
+    )
+    vibe_compute = run(
+        "vibe", "audit", "compute", "--db", str(db), "root", cwd=tmp_path, env=env
+    )
+    assert old_compute.returncode == vibe_compute.returncode == 0
+    assert vibe_compute.stdout == old_compute.stdout
+
+    from vibe_toolkit import wiki
+
+    wiki_project = tmp_path / "vibe-wiki"
+    wiki_project.mkdir()
+    wiki.scaffold_wiki(wiki_project)
+    wiki_check = run(
+        "vibe", "wiki-check", "--root", str(wiki_project), cwd=tmp_path, env=env
+    )
+    assert wiki_check.returncode == 0, wiki_check.stdout + wiki_check.stderr
+
+    fake = _write_fake_recommend(tmp_path / "fake_recommend.py")
+    setup_env = _with_v1_opencode(
+        tmp_path, _isolated_env(tmp_path, {"VIBE_RECOMMEND_CMD": str(fake)})
+    )
+    setup_project = tmp_path / "vibe-setup"
+    setup_project.mkdir()
+    dry_setup = run(
+        "vibe", "setup", "--dry-run", "--project-root", str(setup_project),
+        "--toolkit-dir", str(REPO_ROOT), cwd=tmp_path, env=setup_env,
+    )
+    assert dry_setup.returncode == 0, dry_setup.stderr
+    assert "PLAN:" in dry_setup.stdout
+    assert not (setup_project / "opencode.jsonc").exists()
+
+
+def test_c4b_vibe_packaging_ci_and_docker_wiring():
+    assert os.access(REPO_ROOT / "vibe", os.X_OK)
+    ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "py_compile ./*.py vibe" in ci
+    assert "tools/vibe" in ci
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "/opt/vibe-toolkit/vibe" in dockerfile
+
+
+def test_c4b_archived_vibe_launcher_runs(tmp_path):
+    import tarfile
+
+    tag = "0.0.0-vibe"
+    archive = _build_release_tarball(tmp_path, tag)
+    extract = tmp_path / "extract"
+    extract.mkdir()
+    with tarfile.open(archive) as tar:
+        tar.extractall(extract)
+    vibe = extract / f"vibe-toolkit-{tag}" / "tools" / "vibe"
+    assert os.access(vibe, os.X_OK)
+    env = _isolated_env(tmp_path / "archive-home")
+    version = subprocess.run(
+        [str(vibe), "--version"], cwd=tmp_path, env=env, text=True,
+        capture_output=True, check=False,
+    )
+    assert version.returncode == 0, version.stderr
+    assert "vibe-toolkit" in version.stdout
+    help_result = subprocess.run(
+        [str(vibe), "--help"], cwd=tmp_path, env=env, text=True,
+        capture_output=True, check=False,
+    )
+    assert help_result.returncode == 0, help_result.stderr
+    assert "models" in help_result.stdout
+    assert "commands" in help_result.stdout
