@@ -132,8 +132,10 @@ for note in "${RELEASE_NOTES[@]}"; do
   copy_required "${note}" "${BUILD}/docs/$(basename "${note}")"
 done
 
-# Root README (choice page).
-copy_required "${ROOT}/README.md" "${BUILD}/README.md"
+# Archive-specific README: rewrite relocated doc links and convert repository-only links.
+python3 "${ROOT}/scripts/render_archive_readme.py" \
+  "${ROOT}/README.md" "${BUILD}/README.md"
+chmod 644 "${BUILD}/README.md"
 
 tar -C "$OUT_DIR" -czf "${OUT_DIR}/${STAGE}.tar.gz" "$STAGE"
 ( cd "$OUT_DIR" && sha256sum "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256" )
