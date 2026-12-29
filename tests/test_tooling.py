@@ -5680,7 +5680,7 @@ def test_compatibility_lifecycle_status_vocabulary_and_table():
         "| 1.x | `release/1.x` | EOL |",
         "| 2.0.x | `release/2.0.2` | EOL |",
         "| 2.1.x | `release/2.1` | Maintenance (final tag `v2.1.3` released) |",
-        "| 2.2.0 | — | Short-lived bridge (planned) |",
+        "| 2.2.0 | — | Short-lived bridge (2.2.0 released) |",
         "| v3.0.0+ | `main` | Planned |",
     ):
         assert row in compatibility, row
