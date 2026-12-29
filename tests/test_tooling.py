@@ -5728,7 +5728,10 @@ def test_release_tarball_explicit_allowlist_and_modes(tmp_path):
         "config_io.py",
         "fsutil.py",
         "guard.py",
+        "handoff.py",
+        "model_choices.py",
         "models.py",
+        "search.py",
         "sessions.py",
         "setup.py",
         "version.py",
@@ -9737,3 +9740,110 @@ def test_c3_ci_tracks_release_2_1_and_historical_2_1_0_is_documented():
     )
     assert "`release/2.1.0` branch is retained" in compatibility
     assert "use `release/2.1` for 2.1.x maintenance" in compatibility
+
+
+# ---------------------------------------------------------------------------
+# C4a shell-wrapper extraction
+# ---------------------------------------------------------------------------
+
+
+def test_c4a_handoff_exclude_errors_dry_run_and_post_install_reporting(tmp_path):
+    env = _isolated_env(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    no_git = run("setup-handoff.sh", "--exclude", cwd=outside, env=env)
+    assert no_git.returncode == 1
+    assert "not a Git repository" in no_git.stderr
+    assert not (outside / ".opencode").exists()
+
+    project = _git_project(tmp_path)
+    dry = run("setup-handoff.sh", "--dry-run", "--exclude", cwd=project, env=env)
+    assert dry.returncode == 0, dry.stderr
+    assert "[dry-run] Ensure .opencode/ and .handoff.md in " in dry.stdout
+    assert ".git/info/exclude" in dry.stdout
+    assert not (project / ".opencode").exists()
+    exclude = project / ".git" / "info" / "exclude"
+    if exclude.is_file():
+        assert ".opencode/" not in exclude.read_text(encoding="utf-8")
+
+    installed = run("setup-handoff.sh", "--exclude", cwd=project, env=env)
+    assert installed.returncode == 0, installed.stderr
+    assert "handoff.md" in installed.stdout
+    assert ".opencode" in installed.stdout
+    exclude_lines = exclude.read_text(encoding="utf-8").splitlines()
+    assert exclude_lines.count(".opencode/") == 1
+    assert exclude_lines.count(".handoff.md") == 1
+
+
+def test_c4a_model_choices_resolves_git_top_level_from_subdirectory(tmp_path):
+    project = _git_project(tmp_path)
+    nested = project / "nested"
+    nested.mkdir()
+    env = _isolated_env(tmp_path)
+    result = run("setup-model-choices.sh", cwd=nested, env=env)
+    assert result.returncode == 0, result.stderr
+    assert (project / "opencode.jsonc").is_file()
+    assert not (nested / "opencode.jsonc").exists()
+    assert "deprecated" not in result.stderr.lower()
+
+
+def test_c4a_zdr_search_module_reports_all_and_handles_errors(
+    tmp_path, monkeypatch, capsys
+):
+    import urllib.error
+
+    from vibe_toolkit import search
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    class Response:
+        def __init__(self, payload):
+            self.payload = json.dumps(payload).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return self.payload
+
+    items = [
+        {
+            "model_id": "a/tool",
+            "supported_parameters": ["tools"],
+            "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+            "provider_name": "Provider",
+        },
+        {
+            "model_id": "b/notool",
+            "supported_parameters": [],
+            "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+        },
+    ]
+    monkeypatch.setattr(
+        search.urllib.request,
+        "urlopen",
+        lambda req, timeout=15: Response({"data": items}),
+    )
+    assert search.main(["--all"]) == 0
+    out = capsys.readouterr().out
+    assert "=== Zero Data Retention endpoints (2 priced) ===" in out
+    assert "a/tool" in out and "b/notool" in out
+    assert "Tip: set OPENROUTER_API_KEY" in out
+
+    assert search.main([]) == 0
+    out = capsys.readouterr().out
+    assert "=== Zero Data Retention endpoints (1 tool-capable, priced) ===" in out
+    assert "a/tool" in out and "b/notool" not in out
+
+    def fail(req, timeout=15):
+        raise urllib.error.URLError("down")
+
+    monkeypatch.setattr(search.urllib.request, "urlopen", fail)
+    assert search.main([]) == 0
+    out = capsys.readouterr().out
+    assert "Error fetching ZDR catalog:" in out
+    assert "Tip: set OPENROUTER_API_KEY" in out
