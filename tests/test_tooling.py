@@ -5584,62 +5584,78 @@ def test_release_tarball_docs_links_resolve(tmp_path):
     extract.mkdir()
     with tarfile.open(archive) as tar:
         tar.extractall(extract)
-    docs = extract / "vibe-toolkit-0.0.0-links" / "docs"
+    package = extract / "vibe-toolkit-0.0.0-links"
+    docs = package / "docs"
+    readme = package / "README.md"
     assert (docs / "agent-policy.md").is_file()
+    assert readme.is_file()
+    assert not (docs / "plans").exists()
 
     broken = []
-    for path in sorted(docs.glob("*.md")):
-        for target in re.findall(r"\]\(([^)#]+\.md)\)", path.read_text(encoding="utf-8")):
-            if target.startswith(("http://", "https://")):
+    for path in [readme, *sorted(docs.glob("*.md"))]:
+        for target in re.findall(r"\]\(([^)]+)\)", path.read_text(encoding="utf-8")):
+            if target.startswith(("http://", "https://", "#", "mailto:")):
                 continue
-            resolved = (path.parent / target).resolve()
+            target_path = target.split("#", 1)[0]
+            if not target_path:
+                continue
+            resolved = (path.parent / target_path).resolve()
             if not resolved.is_file():
-                broken.append((path.name, target))
+                broken.append((str(path.relative_to(package)), target))
     assert broken == [], f"broken archive doc links: {broken}"
 
 
-def test_archive_root_readme_links_match_known_exceptions(tmp_path):
-    # C0 characterization: pin the current archive-root README behavior.
-    # These repository-only/relocated links are intentionally deferred to C1b.
+def test_archive_root_readme_links_are_archive_safe(tmp_path):
     import re
     import tarfile
 
-    dist = tmp_path / "dist"
-    result = subprocess.run(
-        [
-            "bash",
-            str(REPO_ROOT / "scripts" / "build_release_tarball.sh"),
-            "0.0.0-readme-links",
-            str(dist),
-        ],
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-
-    archive = dist / "vibe-toolkit-0.0.0-readme-links.tar.gz"
+    tag = "0.0.0-readme-links"
+    archive = _build_release_tarball(tmp_path, tag)
     extract = tmp_path / "extract"
     extract.mkdir()
     with tarfile.open(archive) as tar:
         tar.extractall(extract)
-    readme = extract / "vibe-toolkit-0.0.0-readme-links" / "README.md"
+    package = extract / f"vibe-toolkit-{tag}"
+    readme = package / "README.md"
     assert readme.is_file()
+    assert not (package / "docs" / "plans").exists()
 
+    text = readme.read_text(encoding="utf-8")
     missing = set()
-    for target in re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", readme.read_text(encoding="utf-8")):
-        if target.startswith(("http://", "https://")):
+    for target in re.findall(r"\]\(([^)]+)\)", text):
+        if target.startswith(("http://", "https://", "#", "mailto:")):
             continue
-        if not (readme.parent / target).resolve().is_file():
+        target_path = target.split("#", 1)[0]
+        if target_path and not (readme.parent / target_path).resolve().is_file():
             missing.add(target)
-    assert missing == {
-        "CHANGELOG.md",
-        "INSTALL_SNAP.md",
-        "INSTALL_TARBALL.md",
-        "SPEC.md",
-        "contributors.md",
-        "guard-project.md",
-    }
+    assert missing == set()
+    assert "](docs/INSTALL_TARBALL.md)" in text
+    assert "](docs/guard-project.md)" in text
+    for repo_only in ("INSTALL_SNAP.md", "contributors.md", "CHANGELOG.md", "SPEC.md"):
+        assert f"]({repo_only})" not in text
+
+
+def test_compatibility_lifecycle_status_vocabulary_and_table():
+    compatibility = (REPO_ROOT / "docs" / "compatibility.md").read_text(
+        encoding="utf-8"
+    )
+    for term in ("Active", "Maintenance", "bridge", "EOL", "Planned"):
+        assert term in compatibility, term
+    for row in (
+        "| 1.x | `release/1.x` | EOL |",
+        "| 2.0.x | `release/2.0.2` | EOL |",
+        "| 2.1.x | `release/2.1` | Maintenance",
+        "| 2.2.0 | — | Short-lived bridge (planned) |",
+        "| v3.0.0+ | `main` | Planned |",
+    ):
+        assert row in compatibility, row
+
+    review = (REPO_ROOT / "docs" / "v2-architecture-review.md").read_text(
+        encoding="utf-8"
+    )
+    assert "canonical lifecycle" in review
+    assert "[`docs/compatibility.md`](compatibility.md)" in review
+    assert "docs/plans/v3-cleanup-plan.md" in review
 
 
 def test_release_tarball_explicit_allowlist_and_modes(tmp_path):
