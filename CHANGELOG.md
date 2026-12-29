@@ -2,6 +2,20 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [2.1.2] - 2026-12-29
+
+### Fixed
+- Archive `README.md` now resolves every relative link: relocated docs point
+  under `docs/`, and repository-only links (`SPEC.md`, `contributors.md`,
+  `CHANGELOG.md`, Snap install notes) are rendered as plain text instead of
+  broken links.
+
+### Changed
+- Archive link tests now scan the extracted root `README.md` and `docs/*.md`
+  and verify `docs/plans/` is not packaged.
+- Verified lifecycle status vocabulary and status table alignment in
+  `docs/compatibility.md` and `docs/v2-architecture-review.md`.
+
 ## [2.1.1] - 2026-12-29
 
 ### Added
