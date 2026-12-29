@@ -47,6 +47,42 @@ def run(script, *args, cwd, env=None, input_text=None, stdin=None):
     )
 
 
+def _isolated_env(tmp_path, extra=None):
+    """Return env with HOME, XDG dirs, and SNAP_REAL_HOME isolated to tmp_path."""
+    home = tmp_path / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    env = {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_DATA_HOME": str(home / ".local" / "share"),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+        "XDG_STATE_HOME": str(home / ".local" / "state"),
+        "SNAP_REAL_HOME": "",
+    }
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _git_project(tmp_path, name="project"):
+    """Create an isolated git repository under tmp_path."""
+    project = tmp_path / name
+    project.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    return project
+
+
+def _isolated_opencode_db(tmp_path, *, empty=False):
+    """Seed an OpenCode DB at the isolated default HOME/XDG location."""
+    db = tmp_path / "home" / ".local" / "share" / "opencode" / "opencode.db"
+    db.parent.mkdir(parents=True, exist_ok=True)
+    if empty:
+        _create_empty_sessions_db(db)
+    else:
+        _create_hierarchy_db(db)
+    return db
+
+
 def _with_v1_opencode(tmp_path, env):
     """Isolate tests that assert the v1 schema from the host opencode version."""
     bindir = tmp_path / "v1bin"
@@ -5545,6 +5581,50 @@ def test_release_tarball_docs_links_resolve(tmp_path):
     assert broken == [], f"broken archive doc links: {broken}"
 
 
+def test_archive_root_readme_links_match_known_exceptions(tmp_path):
+    # C0 characterization: pin the current archive-root README behavior.
+    # These repository-only/relocated links are intentionally deferred to C1b.
+    import re
+    import tarfile
+
+    dist = tmp_path / "dist"
+    result = subprocess.run(
+        [
+            "bash",
+            str(REPO_ROOT / "scripts" / "build_release_tarball.sh"),
+            "0.0.0-readme-links",
+            str(dist),
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+    archive = dist / "vibe-toolkit-0.0.0-readme-links.tar.gz"
+    extract = tmp_path / "extract"
+    extract.mkdir()
+    with tarfile.open(archive) as tar:
+        tar.extractall(extract)
+    readme = extract / "vibe-toolkit-0.0.0-readme-links" / "README.md"
+    assert readme.is_file()
+
+    missing = set()
+    for target in re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", readme.read_text(encoding="utf-8")):
+        if target.startswith(("http://", "https://")):
+            continue
+        if not (readme.parent / target).resolve().is_file():
+            missing.add(target)
+    assert missing == {
+        "CHANGELOG.md",
+        "INSTALL_SNAP.md",
+        "INSTALL_TARBALL.md",
+        "SPEC.md",
+        "contributors.md",
+        "guard-project.md",
+    }
+
+
 def test_guard_generated_policy_docs_match_embedded_constants():
     # Keep POLICY_DOC/PRACTICES_DOC byte-identical to the checked-in docs.
     module = _load_guard_project_module()
@@ -9169,3 +9249,180 @@ def test_coverage_setup_edge_branches(tmp_path, monkeypatch, capsys):
         )
     ) == 1
     assert "wiki" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# C0 characterization guardrails (test-only; current behavior baseline)
+# ---------------------------------------------------------------------------
+
+
+def test_c0_isolation_helpers_cover_home_xdg_snap_git_and_opencode_db(tmp_path):
+    env = _isolated_env(tmp_path)
+    home = tmp_path / "home"
+    assert env["HOME"] == str(home) and home.is_dir()
+    assert env["XDG_CONFIG_HOME"] == str(home / ".config")
+    assert env["XDG_DATA_HOME"] == str(home / ".local" / "share")
+    assert env["XDG_CACHE_HOME"] == str(home / ".cache")
+    assert env["XDG_STATE_HOME"] == str(home / ".local" / "state")
+    assert env["SNAP_REAL_HOME"] == ""
+
+    project = _git_project(tmp_path)
+    assert (project / ".git").is_dir()
+
+    db = _isolated_opencode_db(tmp_path)
+    assert db == home / ".local" / "share" / "opencode" / "opencode.db"
+    assert db.is_file()
+    conn = sqlite3.connect(db)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM session").fetchone()[0] > 0
+    finally:
+        conn.close()
+
+    empty_db = _isolated_opencode_db(tmp_path / "empty-case", empty=True)
+    conn = sqlite3.connect(empty_db)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM session").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_c0_read_only_entrypoints_use_isolated_defaults(tmp_path):
+    env = _isolated_env(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    db = _isolated_opencode_db(tmp_path)
+    db_before = db.read_bytes()
+
+    show = run(
+        "show-model-setup.py", "--project-root", str(project), cwd=project, env=env
+    )
+    assert show.returncode == 0, show.stderr
+    for marker in ("GLOBAL CONFIG:", "LOCAL CONFIG:", "EFFECTIVE CONFIG"):
+        assert marker in show.stdout
+    assert not (project / "opencode.jsonc").exists()
+    assert not (tmp_path / "home" / ".config" / "opencode" / "opencode.jsonc").exists()
+
+    handoff = run("setup-handoff.sh", "--dry-run", cwd=project, env=env)
+    assert handoff.returncode == 0, handoff.stderr
+    assert not (project / ".opencode").exists()
+
+    global_handoff = run("global-handoff-setup.sh", "--dry-run", cwd=project, env=env)
+    assert global_handoff.returncode == 0, global_handoff.stderr
+    assert not (tmp_path / "home" / ".config" / "opencode" / "commands").exists()
+
+    commands = run(
+        "setup-commands.sh",
+        "--dry-run",
+        "--project-root",
+        str(project),
+        cwd=tmp_path,
+        env=env,
+    )
+    assert commands.returncode == 0, commands.stderr
+    assert "handoff.md" in commands.stdout
+    assert "review-design.md" not in commands.stdout
+    assert not (project / ".opencode").exists()
+
+    compare = run("compare_opencode_runs.py", cwd=tmp_path, env=env)
+    assert compare.returncode == 0, compare.stderr
+    assert "root" in compare.stdout
+
+    active = run("active_compute_time.py", cwd=tmp_path, env=env)
+    assert active.returncode == 0, active.stderr
+    assert "root" in active.stdout
+    assert db.read_bytes() == db_before
+
+    outside = tmp_path / "not-a-git-project"
+    outside.mkdir()
+    guard = run("guard-project.py", cwd=outside, env=env)
+    assert guard.returncode == 0, guard.stderr
+    assert "[dry-run]" in guard.stdout
+    assert not (outside / ".scratch").exists()
+    assert not (outside / "opencode.jsonc").exists()
+
+
+def test_c0_entrypoint_error_exit_codes(tmp_path):
+    env = _isolated_env(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    missing = tmp_path / "missing"
+
+    cases = [
+        ("setup-vibe.sh", ["--no-wiki", "--project-root", str(project), "--toolkit-dir", str(REPO_ROOT)], 1),
+        ("setup-vibe.sh", ["--recent"], 1),
+        ("setup-vibe.sh", ["--definitely-not-a-flag"], 1),
+        ("setup-model-choices.sh", ["--config", "x"], 1),
+        ("setup-model-choices.sh", ["--project-root", str(missing)], 1),
+        ("setup-global-model-choices.sh", ["--config"], 1),
+        ("setup-global-model-choices.sh", ["--models-file", str(missing / "models.json")], 1),
+        ("setup-handoff.sh", ["--on-conflict"], 1),
+        ("setup-handoff.sh", ["--on-conflict", "bogus"], 2),
+        ("global-handoff-setup.sh", ["--on-conflict"], 1),
+        ("zdrcompliant-model-search.sh", ["--bogus"], 2),
+        ("zdrcompliant-model-search.sh", ["--all", "--extra"], 2),
+        ("compare_opencode_runs.py", ["--days", "0"], 2),
+        ("active_compute_time.py", ["--last", "0"], 2),
+        ("setup-commands.sh", ["--local", "--global"], 2),
+        ("setup-commands.sh", ["--local", "--project-root", str(project), "--commands", "not-a-command"], 2),
+        ("guard-project.py", ["--permission-format", "bogus"], 2),
+        ("recommend-models.py", ["--offline", "--catalog-cache", str(missing / "cache.json")], 1),
+        ("select-openrouter-models-optimized-for-cost.py", ["--bogus"], 2),
+        ("show-model-setup.py", ["--project-root", str(missing)], 1),
+    ]
+    for script, args, expected in cases:
+        result = run(script, *args, cwd=project, env=env)
+        assert result.returncode == expected, (
+            script,
+            args,
+            result.returncode,
+            result.stdout,
+            result.stderr,
+        )
+        assert (result.stdout + result.stderr).strip(), (script, args)
+
+    isolated_db = tmp_path / "home" / ".local" / "share" / "opencode" / "opencode.db"
+    assert not isolated_db.exists()
+    for script in ("compare_opencode_runs.py", "active_compute_time.py"):
+        result = run(script, cwd=tmp_path, env=env)
+        assert result.returncode == 1, (script, result.stdout, result.stderr)
+        assert str(tmp_path / "home") in result.stderr
+
+
+def test_c0_mutating_entrypoints_write_only_to_isolated_temp_paths(tmp_path):
+    env = _isolated_env(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+
+    local = run("setup-model-choices.sh", cwd=project, env=env)
+    assert local.returncode == 0, local.stderr
+    assert (project / "opencode.jsonc").is_file()
+    assert not (tmp_path / "home" / ".config" / "opencode" / "opencode.jsonc").exists()
+
+    legacy = run("setup-global-model-choices.sh", cwd=project, env=env)
+    assert legacy.returncode == 0, legacy.stderr
+    assert (tmp_path / "home" / ".config" / "opencode" / "opencode.jsonc").is_file()
+
+    fake = _write_fake_recommend(tmp_path / "fake_recommend.py")
+    vibe_env = _with_v1_opencode(
+        tmp_path,
+        _isolated_env(tmp_path / "vibe", {"VIBE_RECOMMEND_CMD": str(fake)}),
+    )
+    vibe_project = tmp_path / "vibe-project"
+    vibe_project.mkdir()
+    dry = run(
+        "setup-vibe.sh",
+        "--dry-run",
+        "--project-root",
+        str(vibe_project),
+        "--toolkit-dir",
+        str(REPO_ROOT),
+        cwd=tmp_path,
+        env=vibe_env,
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert "PLAN:" in dry.stdout
+    assert not (vibe_project / "opencode.jsonc").exists()
+    assert not (vibe_project / "candidate_models.json").exists()
+    assert not (
+        tmp_path / "vibe" / "home" / ".config" / "opencode" / "opencode.jsonc"
+    ).exists()
