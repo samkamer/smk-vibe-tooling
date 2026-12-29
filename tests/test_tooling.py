@@ -5680,7 +5680,7 @@ def test_compatibility_lifecycle_status_vocabulary_and_table():
         "| 1.x | `release/1.x` | EOL |",
         "| 2.0.x | `release/2.0.2` | EOL |",
         "| 2.1.x | `release/2.1` | Maintenance (final tag `v2.1.3` released) |",
-        "| 2.2.0 | — | Short-lived bridge (2.2.0 released) |",
+        "| 2.2.0 | — | Short-lived bridge (planned) |",
         "| v3.0.0+ | `main` | Planned |",
     ):
         assert row in compatibility, row
@@ -9962,6 +9962,15 @@ def test_c4b_vibe_subcommand_effects_and_commands_exclude_parity(tmp_path):
     assert dry.returncode == 0, dry.stderr
     assert "[dry-run] Ensure .opencode/ and .handoff.md in " in dry.stdout
     assert not (dry_project / ".opencode").exists()
+
+    list_project = _git_project(tmp_path, "vibe-commands-list")
+    listed = run(
+        "vibe", "commands", "--tag", "handoff", "--local", "--exclude", "--list",
+        cwd=list_project, env=env,
+    )
+    assert listed.returncode == 2
+    assert "--exclude cannot be used with --list" in listed.stderr
+    assert not (list_project / ".opencode").exists()
 
     guard_project = tmp_path / "vibe-guard"
     guard_project.mkdir()

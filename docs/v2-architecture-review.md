@@ -13,7 +13,7 @@ flow. OpenCode v2 forced a compatibility split:
 
 - `release/1.x` (v1.3.0, released): OpenCode v1 only; on v2, read-only and
   `--dry-run` are allowed, real writes are blocked, and users are told to upgrade.
-- `main` (2.2.0, released): OpenCode v2-native while remaining compatible with
+- `main` (2.2.0, pending release): OpenCode v2-native while remaining compatible with
   OpenCode v1.19.6+.
 
 The architectural goal is a pyramid: each capability is independently runnable
