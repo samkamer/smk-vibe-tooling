@@ -4,6 +4,10 @@
 set -euo pipefail
 
 VERSION="${1:?usage: $0 <version> [output-dir]}"
+if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+  echo "Error: invalid version '$VERSION'; expected X.Y.Z or X.Y.Z-prerelease." >&2
+  exit 1
+fi
 OUT_DIR="${2:-dist}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -74,6 +78,7 @@ DOC_FILES=(
   docs/engineering-practices.md
   docs/compatibility.md
   docs/commands.md
+  CHANGELOG.md
 )
 DATA_FILES=(
   VERSION
@@ -83,6 +88,10 @@ DATA_FILES=(
 copy_required() {
   local src="$1"
   local dest="$2"
+  if [ -L "$src" ]; then
+    echo "Error: release input must not be a symlink: $src" >&2
+    exit 1
+  fi
   if [ ! -f "$src" ]; then
     echo "Error: required release file missing: $src" >&2
     exit 1
@@ -129,10 +138,17 @@ if [ "${#RELEASE_NOTES[@]}" -eq 0 ]; then
   exit 1
 fi
 for note in "${RELEASE_NOTES[@]}"; do
+  note_name="$(basename "${note}")"
+  if [[ ! "$note_name" =~ ^release-notes-[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?\.md$ ]]; then
+    echo "Error: invalid release notes filename: docs/${note_name} (expected release-notes-X.Y.Z.md)" >&2
+    exit 1
+  fi
+done
+for note in "${RELEASE_NOTES[@]}"; do
   copy_required "${note}" "${BUILD}/docs/$(basename "${note}")"
 done
 
-# Archive-specific README: rewrite relocated doc links and convert repository-only links.
+# Archive-specific README: rewrite relocated doc links and repository-only links.
 python3 "${ROOT}/scripts/render_archive_readme.py" \
   "${ROOT}/README.md" "${BUILD}/README.md"
 chmod 644 "${BUILD}/README.md"

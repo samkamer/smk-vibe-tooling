@@ -2,7 +2,7 @@
 """Render the tarball README from the repository README.
 
 The archive keeps repository-only docs out of the tarball, so rewrite links to
-relocated docs and convert repository-only links to plain text.
+relocated docs and point repository-only links at the GitHub repository.
 """
 
 from __future__ import annotations
@@ -10,13 +10,14 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+REPO_URL = "https://github.com/samkamer/smk-vibe-tooling/blob/main"
 REPLACEMENTS = (
     ("](INSTALL_TARBALL.md)", "](docs/INSTALL_TARBALL.md)"),
     ("](guard-project.md)", "](docs/guard-project.md)"),
-    ("[INSTALL_SNAP.md](INSTALL_SNAP.md)", "`INSTALL_SNAP.md` (repository only)"),
-    ("[contributors.md](contributors.md)", "`contributors.md` (repository only)"),
-    ("[CHANGELOG.md](CHANGELOG.md)", "`CHANGELOG.md` (repository only)"),
-    ("[SPEC.md](SPEC.md)", "`SPEC.md`"),
+    ("](CHANGELOG.md)", "](docs/CHANGELOG.md)"),
+    ("[INSTALL_SNAP.md](INSTALL_SNAP.md)", f"[INSTALL_SNAP.md]({REPO_URL}/INSTALL_SNAP.md)"),
+    ("[contributors.md](contributors.md)", f"[contributors.md]({REPO_URL}/contributors.md)"),
+    ("[SPEC.md](SPEC.md)", f"[SPEC.md]({REPO_URL}/SPEC.md)"),
 )
 
 
