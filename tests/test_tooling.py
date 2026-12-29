@@ -5522,6 +5522,20 @@ def _build_release_tarball(tmp_path, tag, *, source_root=REPO_ROOT):
     return dist / f"vibe-toolkit-{tag}.tar.gz"
 
 
+def _copy_release_source(tmp_path):
+    import shutil
+
+    source = tmp_path / "source"
+    shutil.copytree(
+        REPO_ROOT,
+        source,
+        ignore=shutil.ignore_patterns(
+            ".git", ".scratch", "dist", ".pytest_cache", "__pycache__", "*.pyc"
+        ),
+    )
+    return source
+
+
 def test_release_tarball_includes_all_command_templates(tmp_path):
     # Regression: every template the installers read from SCRIPT_DIR (tools/)
     # must be packaged there — guard-project.md was missing from 1.1.0/1.1.1.
@@ -5588,8 +5602,12 @@ def test_release_tarball_docs_links_resolve(tmp_path):
     docs = package / "docs"
     readme = package / "README.md"
     assert (docs / "agent-policy.md").is_file()
+    assert (docs / "CHANGELOG.md").is_file()
     assert readme.is_file()
     assert not (docs / "plans").exists()
+    install_doc = (docs / "INSTALL_TARBALL.md").read_text(encoding="utf-8")
+    assert "agent-policy.md" in install_doc
+    assert "CHANGELOG.md" in install_doc
 
     broken = []
     for path in [readme, *sorted(docs.glob("*.md"))]:
@@ -5602,7 +5620,10 @@ def test_release_tarball_docs_links_resolve(tmp_path):
             resolved = (path.parent / target_path).resolve()
             if not resolved.is_file():
                 broken.append((str(path.relative_to(package)), target))
-    assert broken == [], f"broken archive doc links: {broken}"
+    assert broken == [], (
+        f"broken archive doc links: {broken}; "
+        "update scripts/render_archive_readme.py for README rewrites"
+    )
 
 
 def test_archive_root_readme_links_are_archive_safe(tmp_path):
@@ -5628,11 +5649,23 @@ def test_archive_root_readme_links_are_archive_safe(tmp_path):
         target_path = target.split("#", 1)[0]
         if target_path and not (readme.parent / target_path).resolve().is_file():
             missing.add(target)
-    assert missing == set()
+    assert missing == set(), (
+        f"broken archive README links: {sorted(missing)}; "
+        "update scripts/render_archive_readme.py"
+    )
     assert "](docs/INSTALL_TARBALL.md)" in text
     assert "](docs/guard-project.md)" in text
+    assert "](docs/CHANGELOG.md)" in text
+    for repo_only in ("INSTALL_SNAP.md", "contributors.md", "SPEC.md"):
+        assert (
+            f"](https://github.com/samkamer/smk-vibe-tooling/blob/main/{repo_only})"
+            in text
+        )
     for repo_only in ("INSTALL_SNAP.md", "contributors.md", "CHANGELOG.md", "SPEC.md"):
         assert f"]({repo_only})" not in text
+    assert "`INSTALL_SNAP.md` (repository only)" not in text
+    assert "`contributors.md` (repository only)" not in text
+    assert "`CHANGELOG.md` (repository only)" not in text
 
 
 def test_compatibility_lifecycle_status_vocabulary_and_table():
@@ -5641,10 +5674,11 @@ def test_compatibility_lifecycle_status_vocabulary_and_table():
     )
     for term in ("Active", "Maintenance", "bridge", "EOL", "Planned"):
         assert term in compatibility, term
+    assert "Status as of 2026-12-29" in compatibility
     for row in (
         "| 1.x | `release/1.x` | EOL |",
         "| 2.0.x | `release/2.0.2` | EOL |",
-        "| 2.1.x | `release/2.1` | Maintenance",
+        "| 2.1.x | `release/2.1` | Maintenance (final tag `v2.1.3` released) |",
         "| 2.2.0 | — | Short-lived bridge (planned) |",
         "| v3.0.0+ | `main` | Planned |",
     ):
@@ -5710,6 +5744,7 @@ def test_release_tarball_explicit_allowlist_and_modes(tmp_path):
         "engineering-practices.md",
         "compatibility.md",
         "commands.md",
+        "CHANGELOG.md",
     }
     release_notes = {
         path.name for path in (REPO_ROOT / "docs").glob("release-notes-*.md")
@@ -5732,17 +5767,9 @@ def test_release_tarball_explicit_allowlist_and_modes(tmp_path):
 
 
 def test_release_tarball_ignores_dev_artifacts_and_includes_new_release_notes(tmp_path):
-    import shutil
     import tarfile
 
-    source = tmp_path / "source"
-    shutil.copytree(
-        REPO_ROOT,
-        source,
-        ignore=shutil.ignore_patterns(
-            ".git", ".scratch", "dist", ".pytest_cache", "__pycache__", "*.pyc"
-        ),
-    )
+    source = _copy_release_source(tmp_path)
     (source / "extra-dev-script.py").write_text("print('dev')\n", encoding="utf-8")
     (source / "extra-dev-script.sh").write_text("echo dev\n", encoding="utf-8")
     (source / "vibe_toolkit" / "stray_dev.py").write_text(
@@ -5775,6 +5802,69 @@ def test_release_tarball_ignores_dev_artifacts_and_includes_new_release_notes(tm
         "docs/plans/v3-cleanup-plan.md",
     ):
         assert forbidden not in names
+
+
+def test_release_tarball_rejects_invalid_versions(tmp_path):
+    dist = tmp_path / "dist"
+    for bad_version in ("../escape", "a/b", "foo", "2.1"):
+        result = subprocess.run(
+            [
+                "bash",
+                str(REPO_ROOT / "scripts" / "build_release_tarball.sh"),
+                bad_version,
+                str(dist),
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode != 0, bad_version
+        assert "invalid version" in result.stderr, result.stderr
+    assert not dist.exists()
+
+
+def test_release_tarball_rejects_symlinked_release_input(tmp_path):
+    source = _copy_release_source(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside\n", encoding="utf-8")
+    target = source / "setup-vibe.sh"
+    target.unlink()
+    target.symlink_to(outside)
+    dist = tmp_path / "dist"
+    result = subprocess.run(
+        [
+            "bash",
+            str(source / "scripts" / "build_release_tarball.sh"),
+            "0.0.0-symlink",
+            str(dist),
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "symlink" in result.stderr
+
+
+def test_release_tarball_rejects_invalid_release_notes_filename(tmp_path):
+    source = _copy_release_source(tmp_path)
+    (source / "docs" / "release-notes-draft.md").write_text(
+        "# draft\n", encoding="utf-8"
+    )
+    dist = tmp_path / "dist"
+    result = subprocess.run(
+        [
+            "bash",
+            str(source / "scripts" / "build_release_tarball.sh"),
+            "0.0.0-bad-notes",
+            str(dist),
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "invalid release notes filename" in result.stderr
 
 
 def test_guard_generated_policy_docs_match_embedded_constants():
@@ -9610,14 +9700,40 @@ def test_c3_documented_wiki_checks_invocation_runs_from_project_dir(tmp_path):
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
+    alt = subprocess.run(
+        [sys.executable, "-m", "vibe_toolkit.wiki_checks", "--root", str(project)],
+        cwd=REPO_ROOT,
+        env=_isolated_env(tmp_path / "alt"),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert alt.returncode == 0, alt.stdout + alt.stderr
 
-def test_c3_ci_tracks_release_2_1_and_archived_2_1_0_is_documented():
+
+def test_c3_ci_tracks_release_2_1_and_historical_2_1_0_is_documented():
+    import re
+
     ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
     )
-    assert ci.count("      - release/2.1\n") == 2
+
+    def branches(job):
+        match = re.search(
+            rf"^  {job}:\n    branches:\n((?:      - .+\n)+)",
+            ci,
+            re.MULTILINE,
+        )
+        assert match, job
+        return {
+            line.strip().removeprefix("- ")
+            for line in match.group(1).splitlines()
+        }
+
+    assert "release/2.1" in branches("push")
+    assert "release/2.1" in branches("pull_request")
     compatibility = (REPO_ROOT / "docs" / "compatibility.md").read_text(
         encoding="utf-8"
     )
-    assert "`release/2.1.0` branch is archived" in compatibility
+    assert "`release/2.1.0` branch is retained" in compatibility
     assert "use `release/2.1` for 2.1.x maintenance" in compatibility

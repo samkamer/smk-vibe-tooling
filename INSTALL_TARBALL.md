@@ -67,6 +67,8 @@ Resulting layout:
 │   ├── release-notes-2.0.2.md
 │   ├── release-notes-2.0.1.md
 │   ├── release-notes-2.0.0.md
+│   ├── CHANGELOG.md
+│   ├── agent-policy.md
 │   ├── engineering-practices.md
 │   ├── guard-project.md
 │   └── handoff.md resume.md handoff-auto.md resume-auto.md adopt-best-practices.md review-design.md review-code.md ux-review.md   (reference copies)

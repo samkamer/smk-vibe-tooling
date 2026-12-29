@@ -101,12 +101,12 @@ record scope corrections or blockers in `.handoff.md` instead of rewriting
 sections mid-milestone.
 
 - [x] C0 — Characterization guardrails
-- [ ] C1a — Tarball hygiene
-- [ ] C1b — Archive README and lifecycle docs
+- [x] C1a — Tarball hygiene
+- [x] C1b — Archive README and lifecycle docs
 - [ ] C2a — Remove internal shims and non-command PATH files
 - [ ] C2b — Retire deprecated model tools and package model-install core
 - [ ] C2c — Move root L1 implementations into package/internal layout
-- [ ] C3 — Wiki-check invocation + maintenance-branch CI
+- [x] C3 — Wiki-check invocation + maintenance-branch CI
 - [ ] C4a — Extract remaining shell-wrapper logic into package
 - [ ] C4b — Additive `vibe` dispatcher and launcher packaging
 - [ ] C5 — Cut over to `vibe` and `vtk-*` slash names

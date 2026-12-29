@@ -34,18 +34,18 @@ The toolkit major version identifies the OpenCode line it is built for. It does
   release, developed through `v3.0.0-rc.N` release candidates and finalized as
   `v3.0.0`; see the repository-only `docs/plans/v3-cleanup-plan.md`.
 - **EOL lines:** `1.x` (`release/1.x`) is frozen at `v1.3.1`; `2.0.x`
-  (`release/2.0.2`) is frozen. The historical `release/2.1.0` branch is archived
+  (`release/2.0.2`) is frozen. The historical `release/2.1.0` branch is retained
   at `v2.1.0`; use `release/2.1` for 2.1.x maintenance. Tags and release
   artifacts remain immutable; users should migrate to `2.1.x` (OpenCode v1
   compatibility) or `v3.0.0`.
 
-Status as of 2026-12-23 (planned releases marked):
+Status as of 2026-12-29 (planned releases marked):
 
 | Line | Branch | Status | Notes |
 | --- | --- | --- | --- |
 | 1.x | `release/1.x` | EOL | Last release v1.3.1; frozen |
 | 2.0.x | `release/2.0.2` | EOL | Frozen; migrate to 2.1.x |
-| 2.1.x | `release/2.1` | Maintenance (planned final tag `v2.1.3`) | Critical backports only |
+| 2.1.x | `release/2.1` | Maintenance (final tag `v2.1.3` released) | Critical backports only |
 | 2.2.0 | — | Short-lived bridge (planned) | Additive `vibe` only; EOL at `v3.0.0` |
 | v3.0.0+ | `main` | Planned | Breaking cleanup via `v3.0.0-rc.N` |
 
