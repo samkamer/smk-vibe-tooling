@@ -48,7 +48,10 @@ PACKAGE_MODULES=(
   config_io.py
   fsutil.py
   guard.py
+  handoff.py
+  model_choices.py
   models.py
+  search.py
   sessions.py
   setup.py
   version.py

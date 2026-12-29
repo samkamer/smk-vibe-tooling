@@ -107,7 +107,7 @@ sections mid-milestone.
 - [ ] C2b — Retire deprecated model tools and package model-install core
 - [ ] C2c — Move root L1 implementations into package/internal layout
 - [x] C3 — Wiki-check invocation + maintenance-branch CI
-- [ ] C4a — Extract remaining shell-wrapper logic into package
+- [x] C4a — Extract remaining shell-wrapper logic into package
 - [ ] C4b — Additive `vibe` dispatcher and launcher packaging
 - [ ] C5 — Cut over to `vibe` and `vtk-*` slash names
 - [ ] C6 — Physical layout split (go/no-go)

@@ -11,6 +11,9 @@ LAYER_OF: dict[str, int] = {
     "guard": 1,
     "models": 1,
     "commands": 1,
+    "handoff": 1,
+    "model_choices": 1,
+    "search": 1,
     "wiki_checks": 1,
     "setup": 2,
 }
