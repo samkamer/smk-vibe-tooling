@@ -13,33 +13,127 @@ STAGE="vibe-toolkit-${VERSION}"
 BUILD="${OUT_DIR}/${STAGE}"
 
 rm -rf "$BUILD"
-mkdir -p "${BUILD}/docs" "${BUILD}/tools"
+mkdir -p "${BUILD}/docs" "${BUILD}/tools/vibe_toolkit"
 
-# All commands + shared modules go in tools/ so SCRIPT_DIR/TOOLKIT_DIR resolve.
-cp "${ROOT}"/*.sh "${ROOT}"/*.py "${BUILD}/tools/"
-cp -R "${ROOT}/vibe_toolkit" "${BUILD}/tools/vibe_toolkit"
-cp "${ROOT}/VERSION" "${BUILD}/tools/"
-# Working copies of the command templates (installers read them from SCRIPT_DIR).
-COMMAND_TEMPLATES=(handoff.md resume.md handoff-auto.md resume-auto.md guard-project.md adopt-best-practices.md review-design.md review-code.md ux-review.md analyse-requirements.md build-user-stories.md build-project-plan.md build-design.md)
-for template in "${COMMAND_TEMPLATES[@]}"; do
-  cp "${ROOT}/${template}" "${BUILD}/tools/"
+# Explicit release allowlists: only these files enter the tarball. Keep dev
+# artifacts (__pycache__, *.pyc, untracked scratch files) out by construction.
+COMMAND_SCRIPTS=(
+  active_compute_time.py
+  compare_opencode_runs.py
+  global-handoff-setup.sh
+  guard-project.py
+  recommend-models.py
+  select-openrouter-models-optimized-for-cost.py
+  setup-commands.sh
+  setup-global-model-choices.sh
+  setup-handoff.sh
+  setup-model-choices.sh
+  setup-vibe.sh
+  show-model-setup.py
+  toolkit_version.py
+  zdrcompliant-model-search.sh
+)
+INTERNAL_MODULES=(
+  opencode_config.py
+  opencode_sessions.py
+)
+PACKAGE_MODULES=(
+  __init__.py
+  catalogs.py
+  commands.py
+  config_io.py
+  fsutil.py
+  guard.py
+  models.py
+  sessions.py
+  setup.py
+  version.py
+  wiki.py
+  wiki_checks.py
+)
+COMMAND_TEMPLATES=(
+  handoff.md
+  resume.md
+  handoff-auto.md
+  resume-auto.md
+  guard-project.md
+  adopt-best-practices.md
+  review-design.md
+  review-code.md
+  ux-review.md
+  analyse-requirements.md
+  build-user-stories.md
+  build-project-plan.md
+  build-design.md
+)
+DOC_FILES=(
+  INSTALL_TARBALL.md
+  docs/quickstart.md
+  docs/user-guide.md
+  docs/agent-policy.md
+  docs/engineering-practices.md
+  docs/compatibility.md
+  docs/commands.md
+)
+DATA_FILES=(
+  VERSION
+  candidate_models.example.json
+)
+
+copy_required() {
+  local src="$1"
+  local dest="$2"
+  if [ ! -f "$src" ]; then
+    echo "Error: required release file missing: $src" >&2
+    exit 1
+  fi
+  cp "$src" "$dest"
+  chmod 644 "$dest"
+}
+
+# Commands + internal compatibility modules go in tools/ so SCRIPT_DIR resolves.
+for script in "${COMMAND_SCRIPTS[@]}"; do
+  copy_required "${ROOT}/${script}" "${BUILD}/tools/${script}"
+  chmod 755 "${BUILD}/tools/${script}"
 done
-# Example candidate file for reference.
-cp "${ROOT}/candidate_models.example.json" "${BUILD}/tools/"
+for module in "${INTERNAL_MODULES[@]}"; do
+  copy_required "${ROOT}/${module}" "${BUILD}/tools/${module}"
+done
+
+# Shared package modules (explicit list; never copy __pycache__ or stray files).
+for module in "${PACKAGE_MODULES[@]}"; do
+  copy_required "${ROOT}/vibe_toolkit/${module}" "${BUILD}/tools/vibe_toolkit/${module}"
+done
+
+# Working copies of command templates (installers read them from SCRIPT_DIR).
+for template in "${COMMAND_TEMPLATES[@]}"; do
+  copy_required "${ROOT}/${template}" "${BUILD}/tools/${template}"
+  copy_required "${ROOT}/${template}" "${BUILD}/docs/${template}"
+done
+
+# Data files used by the toolkit.
+for data in "${DATA_FILES[@]}"; do
+  copy_required "${ROOT}/${data}" "${BUILD}/tools/$(basename "${data}")"
+done
 
 # User-facing docs bundled in the archive.
-cp "${ROOT}/INSTALL_TARBALL.md" "${ROOT}/docs/quickstart.md" "${ROOT}/docs/user-guide.md" "${ROOT}/guard-project.md" "${ROOT}/docs/agent-policy.md" "${ROOT}/docs/engineering-practices.md" "${ROOT}/docs/compatibility.md" "${ROOT}/docs/commands.md" "${ROOT}/docs/release-notes-2.0.0.md" "${ROOT}/docs/release-notes-2.0.1.md" "${ROOT}/docs/release-notes-2.0.2.md" "${ROOT}/docs/release-notes-2.1.0.md" "${BUILD}/docs/"
-# Reference copies of the templates alongside the docs.
-for template in "${COMMAND_TEMPLATES[@]}"; do
-  if [ "$template" != "guard-project.md" ]; then
-    cp "${ROOT}/${template}" "${BUILD}/docs/"
-  fi
+for doc in "${DOC_FILES[@]}"; do
+  copy_required "${ROOT}/${doc}" "${BUILD}/docs/$(basename "${doc}")"
+done
+
+# Include every release-notes file systematically (no hardcoded release list).
+shopt -s nullglob
+RELEASE_NOTES=("${ROOT}"/docs/release-notes-*.md)
+if [ "${#RELEASE_NOTES[@]}" -eq 0 ]; then
+  echo "Error: no release notes found in docs/" >&2
+  exit 1
+fi
+for note in "${RELEASE_NOTES[@]}"; do
+  copy_required "${note}" "${BUILD}/docs/$(basename "${note}")"
 done
 
 # Root README (choice page).
-cp "${ROOT}/README.md" "${BUILD}/README.md"
-
-chmod +x "${BUILD}/tools/"*.sh "${BUILD}/tools/"*.py
+copy_required "${ROOT}/README.md" "${BUILD}/README.md"
 
 tar -C "$OUT_DIR" -czf "${OUT_DIR}/${STAGE}.tar.gz" "$STAGE"
 ( cd "$OUT_DIR" && sha256sum "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256" )
