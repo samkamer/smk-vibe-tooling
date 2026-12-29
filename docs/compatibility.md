@@ -34,8 +34,10 @@ The toolkit major version identifies the OpenCode line it is built for. It does
   release, developed through `v3.0.0-rc.N` release candidates and finalized as
   `v3.0.0`; see the repository-only `docs/plans/v3-cleanup-plan.md`.
 - **EOL lines:** `1.x` (`release/1.x`) is frozen at `v1.3.1`; `2.0.x`
-  (`release/2.0.2`) is frozen. Tags and release artifacts remain immutable;
-  users should migrate to `2.1.x` (OpenCode v1 compatibility) or `v3.0.0`.
+  (`release/2.0.2`) is frozen. The historical `release/2.1.0` branch is archived
+  at `v2.1.0`; use `release/2.1` for 2.1.x maintenance. Tags and release
+  artifacts remain immutable; users should migrate to `2.1.x` (OpenCode v1
+  compatibility) or `v3.0.0`.
 
 Status as of 2026-12-23 (planned releases marked):
 
@@ -55,7 +57,7 @@ OpenCode v2.
 
 ```bash
 python3 toolkit_version.py
-# vibe-toolkit 2.1.2 (opencode 2.5.1)
+# vibe-toolkit 2.1.3 (opencode 2.5.1)
 ```
 
 ## Toolkit 1.x on OpenCode v2

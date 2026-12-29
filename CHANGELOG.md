@@ -2,6 +2,19 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [2.1.3] - 2026-12-29
+
+### Fixed
+- Documented wiki-check invocation now works from arbitrary project
+  directories with `PYTHONPATH=/path/to/toolkit python3 -m vibe_toolkit.wiki_checks --root .`;
+  added subprocess coverage from a temporary project directory.
+
+### Changed
+- CI push/PR checks now include the `release/2.1` maintenance branch; the
+  historical `release/2.1.0` branch is documented as archived in favor of
+  `release/2.1`.
+- Final 2.1.x maintenance baseline release; no CLI behavior changes.
+
 ## [2.1.2] - 2026-12-29
 
 ### Fixed

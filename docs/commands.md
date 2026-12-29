@@ -87,11 +87,15 @@ Catalog templates shipped in v2.1.0:
 Wiki commands inherit `docs/agent-policy.md`, are read-only until explicit
 human confirmation in a subsequent turn, never self-approve or silently rewrite
 cross-artifacts, and read only `wiki/index.md` plus relevant linked pages (never
-the whole tree). Validate a project wiki on demand with:
+the whole tree). Validate a project wiki on demand from any project directory:
 
 ```bash
-python3 -m vibe_toolkit.wiki_checks --root .
+PYTHONPATH=/path/to/toolkit python3 -m vibe_toolkit.wiki_checks --root .
 ```
+
+`/path/to/toolkit` is the directory containing the `vibe_toolkit/` package (the
+repository root, or the installed `tools/` directory). Alternatively, run from
+the toolkit directory with `--root /path/to/project`.
 
 `/review-design` and `/review-code` must state whether the review is a
 **self-review** or an **independent review**; neither replaces human merge
