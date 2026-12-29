@@ -441,6 +441,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--project-root is only valid with --local")
     if args.exclude and args.global_scope:
         parser.error("--exclude is only valid with --local")
+    if args.exclude and args.list:
+        parser.error("--exclude cannot be used with --list")
 
     selector_flags = [
         args.group is not None,

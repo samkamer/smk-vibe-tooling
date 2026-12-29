@@ -56,7 +56,7 @@ names, and explicit beginner → intermediate → power progression.
 | `setup-model-choices.sh` | `vibe models install` | default local; `--global` supported; `--config` is intentionally removed (document in v3 migration notes) |
 | `recommend-models.py` | `vibe models recommend` | default zero-arg report; advanced flags preserved |
 | `zdrcompliant-model-search.sh` | `vibe models search` | read-only ZDR search |
-| `setup-commands.sh` | `vibe commands` | catalog installer; `--tag handoff [--local\|--global]` replaces handoff wrappers and preserves `--exclude`/git-exclude behavior from `setup-handoff.sh` |
+| `setup-commands.sh` | `vibe commands` | catalog installer; `--tag handoff [--local\|--global]` replaces handoff wrappers and preserves `--exclude`/git-exclude behavior from `setup-handoff.sh`; `vibe commands --exclude` lives in `vibe_toolkit.commands`, so legacy `setup-commands.sh` also accepts/lists it as additive C4b prep |
 | `setup-handoff.sh` / `global-handoff-setup.sh` | `vibe commands --tag handoff [--local\|--global]` | old wrappers removed at cutover; `--exclude` and post-install reporting parity defined in C4a |
 | `compare_opencode_runs.py` | `vibe audit compare` | power/telemetry |
 | `active_compute_time.py` | `vibe audit compute` | power/telemetry |
