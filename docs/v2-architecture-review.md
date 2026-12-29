@@ -3,6 +3,7 @@
 - **Phase:** `v2 transition`
 - **Trigger:** OpenCode v2 compatibility work (gates implementation of M2)
 - **Status:** approved; M2–M4.3 implemented (M4 in v2.1.0); M3.0 conditional/unversioned; M4.4 postponed
+- **Post-2.1 cleanup:** 2.1.x maintenance line, additive 2.2.0 bridge, and v3.0.0 breaking cleanup via `v3.0.0-rc.N`; tracked in [docs/plans/v3-cleanup-plan.md](plans/v3-cleanup-plan.md)
 - **Scope:** toolkit architecture, layering, language choice, backport and lifecycle policy
 
 ## 1. Context
@@ -377,3 +378,24 @@ No-action decisions:
 - **NX5:** No dedicated terminal accessibility/screen-reader evidence for CLI
   text docs now; keep those UX-review rows Unverified unless terminal UI docs
   are introduced.
+
+## 15. Post-2.1 cleanup plan
+
+Post-2.1 cleanup is a separate execution line from the v2 architecture
+milestones and is tracked in
+[`docs/plans/v3-cleanup-plan.md`](plans/v3-cleanup-plan.md). Decisions:
+
+- **Naming:** Vibe Toolkit is the formal name; `vibe` is the CLI with
+  sub-commands; `vtk-` prefixes all toolkit slash commands; `vibe_toolkit`
+  remains the internal Python package name.
+- **Versioning:** `2.1.x` is the patch-safe maintenance line (final maintenance
+  tag `v2.1.3`, branch `release/2.1`); `2.2.0` is a short-lived additive `vibe`
+  bridge only; all breaking changes are reserved for `v3.0.0`, developed
+  through `v3.0.0-rc.N` release candidates.
+- **Platform scope:** Linux and macOS only; Windows/PowerShell portability is
+  out of scope. No backward-compatibility aliases are added.
+- **Lifecycle:** `1.x` and `2.0.x` are EOL/frozen; the canonical lifecycle and
+  backport policy lives in [`docs/compatibility.md`](compatibility.md).
+- **Documentation ownership:** existing architecture/design and user docs remain
+  the behavior owners; no new full architecture or design document is written.
+  The cleanup plan is a short execution/decision record only.
