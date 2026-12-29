@@ -2,6 +2,18 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [2.1.1] - 2026-12-29
+
+### Added
+- Characterization guardrail tests pin current entry-point defaults, flags,
+  exit codes, and archive/README link behavior with isolated temporary
+  projects, HOME/XDG paths, and OpenCode databases (no CLI behavior changes).
+
+### Fixed
+- Release tarballs now use explicit file allowlists, exclude `__pycache__`,
+  `*.pyc`, and dev artifacts, include all `docs/release-notes-*.md`
+  systematically, and mark only genuine command scripts executable.
+
 ## [2.1.0] - 2026-12-19
 
 ### Added
