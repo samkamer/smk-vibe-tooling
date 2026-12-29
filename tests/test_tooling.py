@@ -5505,6 +5505,23 @@ def test_m28_docs_restructure_and_canonical_links():
     assert "docs/commands.md" in contributors
 
 
+def _build_release_tarball(tmp_path, tag, *, source_root=REPO_ROOT):
+    dist = tmp_path / "dist"
+    result = subprocess.run(
+        [
+            "bash",
+            str(source_root / "scripts" / "build_release_tarball.sh"),
+            tag,
+            str(dist),
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return dist / f"vibe-toolkit-{tag}.tar.gz"
+
+
 def test_release_tarball_includes_all_command_templates(tmp_path):
     # Regression: every template the installers read from SCRIPT_DIR (tools/)
     # must be packaged there — guard-project.md was missing from 1.1.0/1.1.1.
@@ -5623,6 +5640,125 @@ def test_archive_root_readme_links_match_known_exceptions(tmp_path):
         "contributors.md",
         "guard-project.md",
     }
+
+
+def test_release_tarball_explicit_allowlist_and_modes(tmp_path):
+    import tarfile
+
+    tag = "0.0.0-allowlist"
+    archive = _build_release_tarball(tmp_path, tag)
+    with tarfile.open(archive) as tar:
+        members = {
+            member.name.removeprefix(f"vibe-toolkit-{tag}/"): member
+            for member in tar.getmembers()
+            if member.isfile()
+        }
+
+    command_scripts = {
+        "active_compute_time.py",
+        "compare_opencode_runs.py",
+        "global-handoff-setup.sh",
+        "guard-project.py",
+        "recommend-models.py",
+        "select-openrouter-models-optimized-for-cost.py",
+        "setup-commands.sh",
+        "setup-global-model-choices.sh",
+        "setup-handoff.sh",
+        "setup-model-choices.sh",
+        "setup-vibe.sh",
+        "show-model-setup.py",
+        "toolkit_version.py",
+        "zdrcompliant-model-search.sh",
+    }
+    internal_modules = {"opencode_config.py", "opencode_sessions.py"}
+    package_modules = {
+        "__init__.py",
+        "catalogs.py",
+        "commands.py",
+        "config_io.py",
+        "fsutil.py",
+        "guard.py",
+        "models.py",
+        "sessions.py",
+        "setup.py",
+        "version.py",
+        "wiki.py",
+        "wiki_checks.py",
+    }
+    templates = set(COMMAND_FILES)
+    docs = {
+        "INSTALL_TARBALL.md",
+        "quickstart.md",
+        "user-guide.md",
+        "agent-policy.md",
+        "engineering-practices.md",
+        "compatibility.md",
+        "commands.md",
+    }
+    release_notes = {
+        path.name for path in (REPO_ROOT / "docs").glob("release-notes-*.md")
+    }
+
+    expected = {"README.md"} | {f"docs/{name}" for name in docs | templates | release_notes}
+    expected |= {f"tools/{name}" for name in command_scripts | internal_modules | templates}
+    expected |= {f"tools/vibe_toolkit/{name}" for name in package_modules}
+    expected |= {"tools/VERSION", "tools/candidate_models.example.json"}
+
+    assert set(members) == expected
+    assert not any(
+        "__pycache__" in name or name.endswith(".pyc") for name in members
+    )
+
+    executable = {f"tools/{name}" for name in command_scripts}
+    for name, member in members.items():
+        expected_mode = 0o755 if name in executable else 0o644
+        assert stat.S_IMODE(member.mode) == expected_mode, (name, oct(member.mode))
+
+
+def test_release_tarball_ignores_dev_artifacts_and_includes_new_release_notes(tmp_path):
+    import shutil
+    import tarfile
+
+    source = tmp_path / "source"
+    shutil.copytree(
+        REPO_ROOT,
+        source,
+        ignore=shutil.ignore_patterns(
+            ".git", ".scratch", "dist", ".pytest_cache", "__pycache__", "*.pyc"
+        ),
+    )
+    (source / "extra-dev-script.py").write_text("print('dev')\n", encoding="utf-8")
+    (source / "extra-dev-script.sh").write_text("echo dev\n", encoding="utf-8")
+    (source / "vibe_toolkit" / "stray_dev.py").write_text(
+        "STRAY = True\n", encoding="utf-8"
+    )
+    for cache_dir in (source / "__pycache__", source / "vibe_toolkit" / "__pycache__"):
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        (cache_dir / "stray.cpython-314.pyc").write_bytes(b"pyc")
+    (source / "docs" / "dev-notes.md").write_text("# dev notes\n", encoding="utf-8")
+    (source / "docs" / "release-notes-9.9.9.md").write_text(
+        "# 9.9.9\n", encoding="utf-8"
+    )
+
+    tag = "0.0.0-hygiene"
+    archive = _build_release_tarball(tmp_path, tag, source_root=source)
+    with tarfile.open(archive) as tar:
+        names = {
+            member.name.removeprefix(f"vibe-toolkit-{tag}/")
+            for member in tar.getmembers()
+            if member.isfile()
+        }
+
+    assert "docs/release-notes-9.9.9.md" in names
+    assert not any("__pycache__" in name or name.endswith(".pyc") for name in names)
+    for forbidden in (
+        "tools/extra-dev-script.py",
+        "tools/extra-dev-script.sh",
+        "tools/vibe_toolkit/stray_dev.py",
+        "docs/dev-notes.md",
+        "docs/plans/v3-cleanup-plan.md",
+    ):
+        assert forbidden not in names
 
 
 def test_guard_generated_policy_docs_match_embedded_constants():
