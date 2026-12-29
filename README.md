@@ -25,7 +25,7 @@ see [INSTALL_TARBALL.md](INSTALL_TARBALL.md) for checksum verification and
 upgrading.
 
 ```bash
-VERSION=2.1.3
+VERSION=2.2.0
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
 mkdir -p ~/.local/opt/vibe-toolkit
@@ -48,6 +48,28 @@ setup-vibe.sh                 # snap: vibe-toolkit.setup-vibe
 
 For an existing project or manual control, follow
 [Quickstart Option B](docs/quickstart.md#option-b-existing-project-or-manual-setup).
+
+## `vibe` CLI bridge
+
+2.2.0 adds an additive `vibe` launcher. Use `vibe`; old commands remain
+unchanged until v3.0.0.
+
+```bash
+vibe setup                    # maps setup-vibe.sh
+vibe guard                    # maps guard-project.py
+vibe models show              # maps show-model-setup.py
+vibe models install           # maps setup-model-choices.sh (local default; --global)
+vibe models recommend         # maps recommend-models.py
+vibe models search            # maps zdrcompliant-model-search.sh
+vibe commands --tag handoff   # maps setup-commands/setup-handoff wrappers
+vibe audit compare            # maps compare_opencode_runs.py
+vibe audit compute            # maps active_compute_time.py
+vibe wiki-check               # maps wiki_checks
+vibe version                  # maps toolkit_version.py
+```
+
+`vibe models install` does not support `--config` (use `setup-model-choices.sh`
+semantics; `--global` and `--project-root` are supported).
 
 ## Choose Your Path
 
@@ -103,7 +125,7 @@ in v3.0.0; see [CHANGELOG.md](CHANGELOG.md).
 - [docs/agent-policy.md](docs/agent-policy.md) / [docs/engineering-practices.md](docs/engineering-practices.md) — policy and practices
 - [guard-project.md](guard-project.md) — project guardrails reference
 - [contributors.md](contributors.md) — contribution guide and protection checklist
-- [docs/release-notes-2.1.3.md](docs/release-notes-2.1.3.md) — latest release notes
+- [docs/release-notes-2.2.0.md](docs/release-notes-2.2.0.md) — latest release notes
 - [CHANGELOG.md](CHANGELOG.md) — change history
 - [SPEC.md](SPEC.md) — technical specification (repository only)
 

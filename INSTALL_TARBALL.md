@@ -25,8 +25,8 @@ deeper prerequisites and environment details, see `docs/user-guide.md` and
 Download the archive and checksum from the GitHub releases page:
 
 ```bash
-# Replace <version> with the release you want, e.g. 2.1.3
-VERSION=2.1.3
+# Replace <version> with the release you want, e.g. 2.2.0
+VERSION=2.2.0
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
@@ -60,6 +60,7 @@ Resulting layout:
 │   ├── user-guide.md
 │   ├── compatibility.md
 │   ├── commands.md
+│   ├── release-notes-2.2.0.md
 │   ├── release-notes-2.1.3.md
 │   ├── release-notes-2.1.2.md
 │   ├── release-notes-2.1.1.md
@@ -73,12 +74,16 @@ Resulting layout:
 │   ├── guard-project.md
 │   └── handoff.md resume.md handoff-auto.md resume-auto.md adopt-best-practices.md review-design.md review-code.md ux-review.md   (reference copies)
 └── tools/
+    ├── vibe
     ├── setup-vibe.sh
     ├── recommend-models.py
     ├── ... (all toolkit commands)
     ├── handoff.md resume.md handoff-auto.md resume-auto.md guard-project.md adopt-best-practices.md review-design.md review-code.md ux-review.md   (working templates)
     └── candidate_models.example.json
 ```
+
+The 2.2.0 archive includes the additive `vibe` CLI launcher (`vibe --help`).
+Use `vibe`; old commands remain unchanged until v3.0.0.
 
 ## Add `tools/` to your PATH
 
@@ -135,7 +140,7 @@ Re-download and re-extract over the same directory; the PATH entry does not
 change:
 
 ```bash
-VERSION=2.1.3
+VERSION=2.2.0
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz.sha256"

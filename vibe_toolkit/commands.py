@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,6 +60,51 @@ def project_commands_dir(project_root: Path) -> Path:
 
 def global_commands_dir() -> Path:
     return config_home() / "opencode" / "commands"
+
+
+GIT_EXCLUDE_PATTERNS = (".opencode/", ".handoff.md")
+
+
+def resolve_git_exclude(project_root: Path) -> tuple[str, Path] | None:
+    """Return the display path and resolved path for git info/exclude."""
+    result = subprocess.run(
+        ["git", "rev-parse", "--git-path", "info/exclude"],
+        cwd=project_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    raw = result.stdout.strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    if not path.is_absolute():
+        path = project_root / path
+    return raw, path
+
+
+def write_git_exclude(
+    project_root: Path,
+    patterns: tuple[str, ...] = GIT_EXCLUDE_PATTERNS,
+) -> tuple[str, list[str]]:
+    """Append missing patterns to the repository's git info/exclude file."""
+    resolved = resolve_git_exclude(project_root)
+    if resolved is None:
+        raise FileNotFoundError("not a git repository")
+    raw, path = resolved
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch(exist_ok=True)
+    existing = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    added: list[str] = []
+    for pattern in patterns:
+        if pattern not in existing:
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(f"{pattern}\n")
+            existing.append(pattern)
+            added.append(pattern)
+    return raw, added
 
 
 def runtime_builtin_commands() -> set[str] | None:
@@ -335,6 +381,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--list", action="store_true", help="List catalog selection and installed status.")
     parser.add_argument("-n", "--dry-run", action="store_true", help="Show planned changes without writing.")
     parser.add_argument(
+        "--exclude",
+        action="store_true",
+        help="Add .opencode/ and .handoff.md to .git/info/exclude (local scope).",
+    )
+    parser.add_argument(
         "--on-conflict",
         choices=("backup", "skip", "ask"),
         default=None,
@@ -388,6 +439,8 @@ def main(argv: list[str] | None = None) -> int:
         on_conflict = "ask"
     if args.global_scope and args.project_root is not None:
         parser.error("--project-root is only valid with --local")
+    if args.exclude and args.global_scope:
+        parser.error("--exclude is only valid with --local")
 
     selector_flags = [
         args.group is not None,
@@ -454,6 +507,21 @@ def main(argv: list[str] | None = None) -> int:
         print("Error: no commands match the requested selection.", file=sys.stderr)
         return 1
 
+    exclude: tuple[str, Path] | None = None
+    if args.exclude:
+        try:
+            validate_templates()
+        except FileNotFoundError as exc:
+            print(f"Error: missing template file: {exc}", file=sys.stderr)
+            return 1
+        exclude = resolve_git_exclude(root)
+        if exclude is None:
+            print(
+                "Error: --exclude requested, but current directory is not a Git repository.",
+                file=sys.stderr,
+            )
+            return 1
+
     include_scaffold = (
         not args.global_scope
         and not args.no_wiki
@@ -515,6 +583,20 @@ def main(argv: list[str] | None = None) -> int:
         prefix = "[dry-run] " if args.dry_run else ""
         for line in scaffold_changes:
             print(f"{prefix}{line}")
+
+    if args.exclude and exclude is not None:
+        if args.dry_run:
+            print(
+                f"[dry-run] Ensure .opencode/ and .handoff.md in {exclude[0]}"
+            )
+        else:
+            try:
+                raw, added = write_git_exclude(root)
+            except OSError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            for pattern in added:
+                print(f"Added to {raw}: {pattern}")
     return 0
 
 

@@ -2,6 +2,26 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [2.2.0] - 2026-12-29
+
+### Added
+- Additive `vibe` bridge CLI (`vibe setup`, `vibe guard`,
+  `vibe models show|install|recommend|search`, `vibe commands`,
+  `vibe audit compare|compute`, `vibe wiki-check`, `vibe version`) with
+  launcher packaging, CI verification, and bridge documentation. Existing
+  commands remain unchanged until v3.0.0.
+- `vibe commands --tag handoff --local --exclude` preserves the local
+  `.git/info/exclude` behavior while using the structured catalog installer
+  output.
+
+### Changed
+- Extracted shell-wrapper logic into package modules (`vibe_toolkit.handoff`,
+  `vibe_toolkit.model_choices`, `vibe_toolkit.search`) with wrapper parity.
+- Brought 2.1.x review fixes forward to the 2.2.0 line: archive README links
+  point to GitHub repository docs, `CHANGELOG.md` is bundled in the archive,
+  and release builds reject invalid versions, symlinked inputs, and invalid
+  release-note filenames.
+
 ## [2.1.3] - 2026-12-29
 
 ### Fixed

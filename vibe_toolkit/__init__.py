@@ -16,4 +16,5 @@ LAYER_OF: dict[str, int] = {
     "search": 1,
     "wiki_checks": 1,
     "setup": 2,
+    "cli": 2,
 }
