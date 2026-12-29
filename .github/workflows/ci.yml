@@ -5,10 +5,12 @@ name: CI
     branches:
       - main
       - release/1.x
+      - release/2.1
   pull_request:
     branches:
       - main
       - release/1.x
+      - release/2.1
   workflow_dispatch:
 
 permissions:

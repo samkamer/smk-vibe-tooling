@@ -9578,3 +9578,46 @@ def test_c0_mutating_entrypoints_write_only_to_isolated_temp_paths(tmp_path):
     assert not (
         tmp_path / "vibe" / "home" / ".config" / "opencode" / "opencode.jsonc"
     ).exists()
+
+
+# ---------------------------------------------------------------------------
+# C3 wiki-check invocation and maintenance-branch CI
+# ---------------------------------------------------------------------------
+
+
+def test_c3_documented_wiki_checks_invocation_runs_from_project_dir(tmp_path):
+    import sys
+
+    from vibe_toolkit import wiki
+
+    command = "PYTHONPATH=/path/to/toolkit python3 -m vibe_toolkit.wiki_checks --root ."
+    commands_doc = (REPO_ROOT / "docs" / "commands.md").read_text(encoding="utf-8")
+    guide = (REPO_ROOT / "docs" / "user-guide.md").read_text(encoding="utf-8")
+    assert command in commands_doc
+    assert command in guide
+
+    project = tmp_path / "project"
+    project.mkdir()
+    wiki.scaffold_wiki(project)
+    env = _isolated_env(tmp_path, {"PYTHONPATH": str(REPO_ROOT)})
+    result = subprocess.run(
+        [sys.executable, "-m", "vibe_toolkit.wiki_checks", "--root", "."],
+        cwd=project,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_c3_ci_tracks_release_2_1_and_archived_2_1_0_is_documented():
+    ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+    assert ci.count("      - release/2.1\n") == 2
+    compatibility = (REPO_ROOT / "docs" / "compatibility.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`release/2.1.0` branch is archived" in compatibility
+    assert "use `release/2.1` for 2.1.x maintenance" in compatibility

@@ -25,8 +25,8 @@ deeper prerequisites and environment details, see `docs/user-guide.md` and
 Download the archive and checksum from the GitHub releases page:
 
 ```bash
-# Replace <version> with the release you want, e.g. 2.1.2
-VERSION=2.1.2
+# Replace <version> with the release you want, e.g. 2.1.3
+VERSION=2.1.3
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
@@ -60,6 +60,7 @@ Resulting layout:
 │   ├── user-guide.md
 │   ├── compatibility.md
 │   ├── commands.md
+│   ├── release-notes-2.1.3.md
 │   ├── release-notes-2.1.2.md
 │   ├── release-notes-2.1.1.md
 │   ├── release-notes-2.1.0.md
@@ -132,7 +133,7 @@ Re-download and re-extract over the same directory; the PATH entry does not
 change:
 
 ```bash
-VERSION=2.1.2
+VERSION=2.1.3
 BASE="https://github.com/samkamer/smk-vibe-tooling/releases/download/v${VERSION}"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz"
 curl -fLO "${BASE}/vibe-toolkit-${VERSION}.tar.gz.sha256"
