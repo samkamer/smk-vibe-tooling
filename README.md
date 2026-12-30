@@ -51,8 +51,8 @@ For an existing project or manual control, follow
 
 ## `vibe` CLI bridge
 
-2.2.0 adds an additive `vibe` launcher. Use `vibe`; old commands remain
-unchanged until v3.0.0.
+2.2.0 adds an additive `vibe` launcher. Use `vibe`; legacy commands remain
+available only until the v3.0.0 cleanup completes.
 
 ```bash
 vibe setup                    # maps setup-vibe.sh
@@ -68,8 +68,8 @@ vibe wiki-check               # maps wiki_checks
 vibe version                  # maps toolkit_version.py
 ```
 
-`vibe models install` does not support `--config` (use `setup-model-choices.sh`
-semantics; `--global` and `--project-root` are supported).
+`vibe models install` supports `--global` and `--project-root`; `--config`
+is not supported.
 
 ## Choose Your Path
 
@@ -101,10 +101,9 @@ zdrcompliant-model-search.sh # Search ZDR-compliant models
 
 Each entrypoint supports `--help` and `--version` where applicable. See
 [`docs/user-guide.md`](docs/user-guide.md) for full command details. The
-deprecated `setup-global-model-choices.sh`,
-`select-openrouter-models-optimized-for-cost.py`, and hidden
-`recommend-models.py --save`/`--auto-select` aliases are scheduled for removal
-in v3.0.0; see [CHANGELOG.md](CHANGELOG.md).
+deprecated `setup-global-model-choices.sh` and
+`select-openrouter-models-optimized-for-cost.py` tools were removed for v3.0.0;
+see [CHANGELOG.md](CHANGELOG.md).
 
 ## Requirements and Limitations
 

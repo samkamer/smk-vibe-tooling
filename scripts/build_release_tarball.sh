@@ -27,9 +27,7 @@ COMMAND_SCRIPTS=(
   global-handoff-setup.sh
   guard-project.py
   recommend-models.py
-  select-openrouter-models-optimized-for-cost.py
   setup-commands.sh
-  setup-global-model-choices.sh
   setup-handoff.sh
   setup-model-choices.sh
   setup-vibe.sh

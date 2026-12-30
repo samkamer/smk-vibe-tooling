@@ -104,7 +104,7 @@ sections mid-milestone.
 - [x] C1a — Tarball hygiene
 - [x] C1b — Archive README and lifecycle docs
 - [x] C2a — Remove internal shims and non-command PATH files
-- [ ] C2b — Retire deprecated model tools and package model-install core
+- [x] C2b — Retire deprecated model tools and package model-install core
 - [ ] C2c — Move root L1 implementations into package/internal layout
 - [x] C3 — Wiki-check invocation + maintenance-branch CI
 - [x] C4a — Extract remaining shell-wrapper logic into package

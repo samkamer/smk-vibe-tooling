@@ -2,6 +2,17 @@
 
 All notable changes to the Vibe Toolkit. Versions follow SemVer.
 
+## [Unreleased]
+
+### Removed
+- `setup-global-model-choices.sh`: use `setup-model-choices.sh --global` or
+  `vibe models install --global`.
+- `select-openrouter-models-optimized-for-cost.py`: use
+  `recommend-models.py --engine-select --output candidate_models.json` then
+  `setup-model-choices.sh`.
+- `--config` target support on the model-choice installers: use
+  `--local`/`--global` with `--project-root`.
+
 ## [2.2.0] - 2026-12-29
 
 ### Added

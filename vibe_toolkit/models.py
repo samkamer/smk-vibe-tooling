@@ -263,16 +263,11 @@ def prepare_model_setup(
     overwrite: bool = False,
     strict: bool = False,
     timestamp: str | None = None,
-    config_target: Path | None = None,
 ) -> ModelSetupPlan:
     """Build a model-config install plan without modifying files."""
     if scope not in ("local", "global"):
         raise ModelSetupError(f"unknown model scope: {scope}")
-    if config_target is not None:
-        target = Path(config_target).expanduser().resolve()
-        config_dir = target.parent
-        backup_dir = config_dir / "backups"
-    elif scope == "local":
+    if scope == "local":
         config_dir = project_root
         backup_dir = project_root / ".scratch" / "cache" / "model-choices-backups"
         target = config_dir / "opencode.jsonc"
@@ -413,11 +408,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         if raw_project_root
         else Path.cwd()
     )
-    if (
-        args.config is None
-        and args.scope == "local"
-        and not project_root.is_dir()
-    ):
+    if args.scope == "local" and not project_root.is_dir():
         print(
             f"Error: --project-root '{raw_project_root}' not found.",
             file=sys.stderr,
@@ -431,7 +422,6 @@ def _cmd_setup(args: argparse.Namespace) -> int:
             profile_defaults=args.profile_defaults,
             overwrite=args.overwrite,
             strict=args.strict,
-            config_target=Path(args.config) if args.config else None,
         )
     except ModelSetupError as exc:
         message = str(exc)
@@ -481,7 +471,6 @@ def main(argv: list[str] | None = None) -> int:
     setup_parser = sub.add_parser("setup", help="Plan and apply model config installation.")
     setup_parser.add_argument("--scope", choices=("local", "global"), default="global")
     setup_parser.add_argument("--project-root", default=None)
-    setup_parser.add_argument("--config", default=None, help="Explicit config target path.")
     setup_parser.add_argument("--models-file")
     setup_parser.add_argument("--profile-defaults", action="store_true")
     setup_parser.add_argument("--overwrite", action="store_true")

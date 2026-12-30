@@ -99,9 +99,7 @@ def main(argv: list[str] | None = None) -> int:
         if sub == "show":
             return _run_script("show-model-setup.py", sub_args)
         if sub == "install":
-            return _invoke(
-                lambda values: model_choices.main(["local", *values]), sub_args
-            )
+            return _invoke(model_choices.main, sub_args)
         if sub == "recommend":
             return _run_script("recommend-models.py", sub_args)
         if sub == "search":

@@ -190,11 +190,13 @@ def test_global_model_choices_merges_and_backs_up_securely(tmp_path):
         "XDG_CONFIG_HOME": str(home / ".config"),
     }
 
-    result = run("setup-global-model-choices.sh", "--dry-run", cwd=tmp_path, env=env)
+    result = run(
+        "setup-model-choices.sh", "--global", "--dry-run", cwd=tmp_path, env=env
+    )
     assert result.returncode == 0, result.stderr
     assert target.read_text() == original
 
-    result = run("setup-global-model-choices.sh", cwd=tmp_path, env=env)
+    result = run("setup-model-choices.sh", "--global", cwd=tmp_path, env=env)
     assert result.returncode == 0, result.stderr
     merged = json.loads(target.read_text())
     assert merged["custom_key"] == "keep_me"
@@ -219,7 +221,8 @@ def test_models_file_substitutes_complex_and_routine(tmp_path):
     }))
 
     result = run(
-        "setup-global-model-choices.sh",
+        "setup-model-choices.sh",
+        "--global",
         "--models-file", str(models_file),
         cwd=tmp_path, env=env,
     )
@@ -247,7 +250,8 @@ def test_models_file_explore_key_overrides_small_and_explore(tmp_path):
     }))
 
     result = run(
-        "setup-global-model-choices.sh",
+        "setup-model-choices.sh",
+        "--global",
         "--models-file", str(models_file),
         cwd=tmp_path, env=env,
     )
@@ -276,7 +280,8 @@ def test_models_file_plan_and_review_keys(tmp_path):
     }))
 
     result = run(
-        "setup-global-model-choices.sh",
+        "setup-model-choices.sh",
+        "--global",
         "--models-file", str(models_file),
         cwd=tmp_path, env=env,
     )
@@ -295,7 +300,8 @@ def test_models_file_missing_exits_nonzero(tmp_path):
     env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
 
     result = run(
-        "setup-global-model-choices.sh",
+        "setup-model-choices.sh",
+        "--global",
         "--models-file", str(tmp_path / "nonexistent.json"),
         cwd=tmp_path, env=env,
     )
@@ -316,7 +322,8 @@ def test_models_file_dry_run_makes_no_changes(tmp_path):
     }))
 
     result = run(
-        "setup-global-model-choices.sh",
+        "setup-model-choices.sh",
+        "--global",
         "--models-file", str(models_file),
         "--dry-run",
         cwd=tmp_path, env=env,
@@ -1149,7 +1156,7 @@ def test_global_model_choices_reports_template_override(tmp_path):
         "XDG_CONFIG_HOME": str(home / ".config"),
     }
 
-    result = run("setup-global-model-choices.sh", cwd=tmp_path, env=env)
+    result = run("setup-model-choices.sh", "--global", cwd=tmp_path, env=env)
     assert result.returncode == 0, result.stderr
     assert f"model" in result.stdout
     assert "override" in result.stdout.lower()
@@ -1167,13 +1174,15 @@ def test_global_model_choices_strict_and_container_conflict(tmp_path):
         "XDG_CONFIG_HOME": str(home / ".config"),
     })
 
-    result = run("setup-global-model-choices.sh", "--strict", cwd=tmp_path, env=env)
+    result = run(
+        "setup-model-choices.sh", "--global", "--strict", cwd=tmp_path, env=env
+    )
     assert result.returncode != 0
     assert "template differs" in result.stderr.lower()
     assert target.read_text() == original
 
     target.write_text('{"agent": "not-an-object"}\n')
-    result = run("setup-global-model-choices.sh", cwd=tmp_path, env=env)
+    result = run("setup-model-choices.sh", "--global", cwd=tmp_path, env=env)
     assert result.returncode != 0
     assert "incompatible" in result.stderr.lower()
     assert target.read_text() == '{"agent": "not-an-object"}\n'
@@ -1449,46 +1458,6 @@ def test_check_file_missing_file_exits_nonzero(monkeypatch, tmp_path, capsys):
 
     assert rc != 0
     assert "not found" in capsys.readouterr().err
-
-
-def test_select_openrouter_script_uses_heuristic_label(tmp_path):
-    """select-openrouter-models-optimized-for-cost.py output should say HEURISTIC, not SCORE."""
-    import subprocess as _sp
-    fake_model = {
-        "id": "anthropic/claude-test",
-        "supported_parameters": ["tools"],
-        "context_length": 100000,
-        "pricing": {
-            "prompt": "0.000003",
-            "completion": "0.000015",
-            "input_cache_read": "0.0000003",
-        },
-    }
-    # Patch by running a small inline script that imports & calls the module
-    out_path = tmp_path / "opencode.jsonc"
-    result = _sp.run(
-        [
-            "python3", "-c",
-            f"""
-import json, sys, unittest.mock, importlib.util
-from pathlib import Path
-
-spec = importlib.util.spec_from_file_location(
-    "sel", Path(__file__).parent.parent / "select-openrouter-models-optimized-for-cost.py"
-)
-""",
-        ],
-        capture_output=True,
-        text=True,
-        cwd=str(tmp_path),
-        check=False,
-    )
-    # Simpler: just grep the source for the column header
-    src = (REPO_ROOT / "select-openrouter-models-optimized-for-cost.py").read_text(encoding="utf-8")
-    assert "HEURISTIC" in src, "Column header should be HEURISTIC"
-    assert "SCORE" not in src or src.count("SCORE") == 0, "Old SCORE column header should be removed"
-    assert "heuristic" in src.lower(), "The word 'heuristic' should appear in a comment or label"
-    assert "not a measured saving" in src, "Should explicitly note it is not a measured saving"
 
 
 def _readonly_conn(db):
@@ -1811,130 +1780,6 @@ def test_handoff_templates_carry_access_constraints():
         assert "## Access & Environment Constraints" in (REPO_ROOT / name).read_text()
     for name in ("resume.md", "resume-auto.md"):
         assert "Apply Access Constraints" in (REPO_ROOT / name).read_text()
-
-
-def _load_select_module():
-    import sys
-
-    if str(REPO_ROOT) not in sys.path:
-        sys.path.insert(0, str(REPO_ROOT))
-    spec = importlib.util.spec_from_file_location(
-        "select_models", REPO_ROOT / "select-openrouter-models-optimized-for-cost.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _fake_select_catalog():
-    return [
-        {
-            "id": "anthropic/claude-test",
-            "supported_parameters": ["tools"],
-            "context_length": 100000,
-            "pricing": {
-                "prompt": "0.000003",
-                "completion": "0.000015",
-                "input_cache_read": "0.0000003",
-            },
-        }
-    ]
-
-
-def _write_fake_opencode(path, exit_code=0):
-    if exit_code == 0:
-        body = "#!/bin/sh\nexit 0\n"
-    else:
-        body = "#!/bin/sh\necho 'invalid generated config' >&2\nexit 1\n"
-    path.write_text(body, encoding="utf-8")
-    path.chmod(0o755)
-
-
-def _run_select(module, monkeypatch, tmp_path, extra_args=None):
-    import sys as _sys
-    out_path = tmp_path / "opencode.jsonc"
-    argv = ["select-models", "--output", str(out_path), "--top", "1", *(extra_args or [])]
-    monkeypatch.setattr(_sys, "argv", argv)
-    return module.main(), out_path
-
-
-def test_select_validates_generated_config(monkeypatch, tmp_path, capsys):
-    """A successful opencode validation reports success before writing the file."""
-    module = _load_select_module()
-    monkeypatch.setattr(module, "fetch_models", lambda: _fake_select_catalog())
-    fake = tmp_path / "opencode"
-    _write_fake_opencode(fake, exit_code=0)
-    monkeypatch.setattr(module.shutil, "which", lambda _name: str(fake))
-
-    rc, out_path = _run_select(module, monkeypatch, tmp_path)
-    captured = capsys.readouterr()
-
-    assert rc == 0
-    assert out_path.exists()
-    assert "Verified" in captured.out + captured.err
-
-
-def test_select_validation_failure_preserves_existing_output(monkeypatch, tmp_path, capsys):
-    """A failed validation aborts and leaves the existing output (and no backup)."""
-    module = _load_select_module()
-    monkeypatch.setattr(module, "fetch_models", lambda: _fake_select_catalog())
-    fake = tmp_path / "opencode"
-    _write_fake_opencode(fake, exit_code=1)
-    monkeypatch.setattr(module.shutil, "which", lambda _name: str(fake))
-
-    out_path = tmp_path / "opencode.jsonc"
-    out_path.write_text("ORIGINAL\n", encoding="utf-8")
-
-    rc, _ = _run_select(module, monkeypatch, tmp_path)
-
-    assert rc != 0
-    assert out_path.read_text(encoding="utf-8") == "ORIGINAL\n"
-    assert not list(tmp_path.glob("opencode.jsonc.*.bak"))
-    assert "failed OpenCode validation" in capsys.readouterr().err
-
-
-def test_select_reports_unavailable_validation_but_writes(monkeypatch, tmp_path, capsys):
-    """Missing opencode CLI warns and still writes unless validation is required."""
-    module = _load_select_module()
-    monkeypatch.setattr(module, "fetch_models", lambda: _fake_select_catalog())
-    monkeypatch.setattr(module.shutil, "which", lambda _name: None)
-
-    rc, out_path = _run_select(module, monkeypatch, tmp_path)
-
-    assert rc == 0
-    assert out_path.exists()
-    err = capsys.readouterr().err
-    assert "not found" in err
-    assert "Skipping validation" in err
-
-
-def test_select_require_validation_fails_when_cli_missing(monkeypatch, tmp_path, capsys):
-    """--require-validation turns an unavailable CLI into a hard failure."""
-    module = _load_select_module()
-    monkeypatch.setattr(module, "fetch_models", lambda: _fake_select_catalog())
-    monkeypatch.setattr(module.shutil, "which", lambda _name: None)
-
-    rc, out_path = _run_select(module, monkeypatch, tmp_path, ["--require-validation"])
-
-    assert rc != 0
-    assert not out_path.exists()
-    assert "not found" in capsys.readouterr().err
-
-
-def test_select_no_validate_skips_cli(monkeypatch, tmp_path):
-    """--no-validate writes the file without consulting the opencode CLI."""
-    module = _load_select_module()
-    monkeypatch.setattr(module, "fetch_models", lambda: _fake_select_catalog())
-
-    def boom(_name):
-        raise AssertionError("opencode must not be invoked with --no-validate")
-
-    monkeypatch.setattr(module.shutil, "which", boom)
-
-    rc, out_path = _run_select(module, monkeypatch, tmp_path, ["--no-validate"])
-
-    assert rc == 0
-    assert out_path.exists()
 
 
 # Tests for vibe_toolkit config helpers
@@ -4798,7 +4643,7 @@ def test_guard_project_merges_instructions_and_denies_explore(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# setup-model-choices wrapper + setup-global-model-choices deprecation
+# setup-model-choices wrapper
 # ---------------------------------------------------------------------------
 
 
@@ -4816,30 +4661,6 @@ def test_snapcraft_defines_setup_model_choices_app():
     text = (REPO_ROOT / "snapcraft.yaml").read_text()
     assert "setup-model-choices:" in text
     assert "command: bin/setup-model-choices.sh" in text
-
-
-def test_setup_global_model_choices_help_has_deprecation_banner(tmp_path):
-    result = run("setup-global-model-choices.sh", "--help", cwd=tmp_path)
-    assert result.returncode == 0
-    assert "deprecated" in result.stdout.lower()
-    assert "setup-model-choices.sh" in result.stdout
-    # --help exits before the runtime warning is emitted.
-    assert "deprecated" not in result.stderr.lower()
-
-
-def test_setup_global_model_choices_warns_on_direct_invocation(tmp_path):
-    env = _mss_env(tmp_path / "home")
-    result = run("setup-global-model-choices.sh", "--dry-run", cwd=tmp_path, env=env)
-    assert result.returncode == 0, result.stderr
-    assert "deprecated" in result.stderr.lower()
-
-
-def test_setup_global_model_choices_warning_suppressed_by_env(tmp_path):
-    env = _mss_env(tmp_path / "home")
-    env["SETUP_MODEL_CHOICES_FROM_WRAPPER"] = "1"
-    result = run("setup-global-model-choices.sh", "--dry-run", cwd=tmp_path, env=env)
-    assert result.returncode == 0, result.stderr
-    assert "deprecated" not in result.stderr.lower()
 
 
 def test_setup_model_choices_defaults_to_local(tmp_path):
@@ -4938,15 +4759,6 @@ def test_setup_model_choices_local_backups_under_scratch(tmp_path):
         "opencode.jsonc.*.bak"))
     assert len(backups) >= 1
     assert not (project / "backups").exists()
-
-
-def test_setup_global_model_choices_missing_value_errors(tmp_path):
-    # #13: a trailing --config must fail cleanly, not raise "unbound variable".
-    env = _mss_env(tmp_path / "home")
-    result = run("setup-global-model-choices.sh", "--config", cwd=tmp_path, env=env)
-    assert result.returncode != 0
-    assert "requires a value" in result.stderr.lower()
-    assert "unbound variable" not in result.stderr.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -5291,18 +5103,6 @@ def test_guard_project_applies_inside_git_worktree(tmp_path):
     assert (work / "opencode.jsonc").exists()
 
 
-def test_select_script_prints_deprecation_warning(monkeypatch, tmp_path, capsys):
-    # #34: deprecated script points users at the pinned two-step flow.
-    module = _load_select_module()
-    monkeypatch.setattr(module, "fetch_models", lambda: _fake_select_catalog())
-    monkeypatch.setattr(module.shutil, "which", lambda _name: None)
-
-    rc, _ = _run_select(module, monkeypatch, tmp_path, ["--no-validate"])
-
-    assert rc == 0
-    assert "deprecated" in capsys.readouterr().err.lower()
-
-
 def test_ci_has_coverage_secret_and_dependency_checks():
     ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
@@ -5604,9 +5404,7 @@ def test_release_tarball_explicit_allowlist_and_modes(tmp_path):
         "global-handoff-setup.sh",
         "guard-project.py",
         "recommend-models.py",
-        "select-openrouter-models-optimized-for-cost.py",
         "setup-commands.sh",
-        "setup-global-model-choices.sh",
         "setup-handoff.sh",
         "setup-model-choices.sh",
         "setup-vibe.sh",
@@ -5876,7 +5674,6 @@ def test_version_flags_across_entrypoints(tmp_path):
         "recommend-models.py",
         "setup-model-choices.sh",
         "setup-vibe.sh",
-        "setup-global-model-choices.sh",
     ):
         result = run(script, "--version", cwd=REPO_ROOT, env=env)
         assert result.returncode == 0, f"{script}: {result.stderr}"
@@ -6352,35 +6149,6 @@ def test_model_defaults_match_vibe_toolkit_tiers():
 # ---------------------------------------------------------------------------
 
 
-def test_setup_global_model_choices_backs_up_custom_config_target(tmp_path):
-    custom_dir = tmp_path / "custom"
-    custom_dir.mkdir()
-    target = custom_dir / "custom.jsonc"
-    original = '{"custom_key": "keep_me", "model": "old/model"}\n'
-    target.write_text(original)
-    env = _mss_env(tmp_path / "home")
-
-    dry = run(
-        "setup-global-model-choices.sh", "--config", str(target), "--dry-run",
-        cwd=tmp_path, env=env,
-    )
-    assert dry.returncode == 0, dry.stderr
-    assert "custom.jsonc" in dry.stdout
-    assert target.read_text() == original
-
-    result = run(
-        "setup-global-model-choices.sh", "--config", str(target),
-        cwd=tmp_path, env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    backups = list((custom_dir / "backups").glob("custom.jsonc.*.bak"))
-    assert len(backups) == 1
-    assert backups[0].read_text() == original
-    merged = json.loads(target.read_text())
-    assert merged["custom_key"] == "keep_me"
-    assert merged["model"] == "openrouter/anthropic/claude-sonnet-4.6"
-
-
 def test_guard_v1_preserves_string_form_deny_all():
     module = _load_guard_project_module()
     cfg = module.apply_policy(
@@ -6606,7 +6374,7 @@ def test_shell_global_config_path_prefers_snap_real_home(tmp_path):
     assert str(snap_home / ".config" / "opencode" / "commands") in handoff.stdout
 
     models = run(
-        "setup-global-model-choices.sh", "--global", "--dry-run",
+        "setup-model-choices.sh", "--global", "--dry-run",
         cwd=tmp_path, env=env,
     )
     assert models.returncode == 0, models.stderr
@@ -6745,69 +6513,8 @@ def test_guard_write_config_dry_run_skips_semantic_verify(tmp_path, monkeypatch)
 
 
 # ---------------------------------------------------------------------------
-# PR B: missing --config parents and malformed overlay input
+# PR B: malformed overlay input
 # ---------------------------------------------------------------------------
-
-
-def test_setup_global_model_choices_config_missing_parent_created_on_apply(tmp_path):
-    env = _mss_env(tmp_path / "home")
-    target = tmp_path / "nested" / "missing" / "opencode.jsonc"
-
-    dry = run(
-        "setup-global-model-choices.sh", "--config", str(target), "--dry-run",
-        cwd=tmp_path, env=env,
-    )
-    assert dry.returncode == 0, dry.stderr
-    assert str(target) in dry.stdout
-    assert not target.parent.exists()
-
-    result = run(
-        "setup-global-model-choices.sh", "--config", str(target),
-        cwd=tmp_path, env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert target.is_file()
-    installed = json.loads(target.read_text())
-    assert installed["model"] == "openrouter/anthropic/claude-sonnet-4.6"
-
-
-def test_setup_global_model_choices_config_normalizes_dotdot(tmp_path):
-    env = _mss_env(tmp_path / "home")
-    existing_dir = tmp_path / "existing"
-    existing_dir.mkdir()
-    target = existing_dir / "opencode.jsonc"
-    weird = tmp_path / "missing" / ".." / "existing" / "opencode.jsonc"
-
-    dry = run(
-        "setup-global-model-choices.sh", "--config", str(weird), "--dry-run",
-        cwd=tmp_path, env=env,
-    )
-    assert dry.returncode == 0, dry.stderr
-    assert str(target) in dry.stdout
-    assert not (tmp_path / "missing").exists()
-
-    result = run(
-        "setup-global-model-choices.sh", "--config", str(weird),
-        cwd=tmp_path, env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert not (tmp_path / "missing").exists()
-    assert target.is_file()
-
-
-def test_setup_global_model_choices_relative_config_missing_parent(tmp_path):
-    env = _mss_env(tmp_path / "home")
-    cwd = tmp_path / "workspace"
-    cwd.mkdir()
-    relative = Path("new") / "sub" / "opencode.jsonc"
-
-    result = run(
-        "setup-global-model-choices.sh", "--config", str(relative),
-        cwd=cwd, env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert (cwd / relative).is_file()
-    assert str(cwd / relative) in result.stdout
 
 
 def test_config_io_overlay_rejects_malformed_existing_config(tmp_path, capsys):
@@ -6835,23 +6542,6 @@ def test_config_io_overlay_allows_missing_existing_config(tmp_path):
 
     assert module.main(["overlay", str(existing), str(template), str(out)]) == 0
     assert json.loads(out.read_text())["model"] == "new/model"
-
-
-def test_setup_global_model_choices_overwrite_rejects_malformed_config(tmp_path):
-    env = _mss_env(tmp_path / "home")
-    target = tmp_path / "custom" / "opencode.jsonc"
-    target.parent.mkdir()
-    original = "{ not valid json"
-    target.write_text(original)
-
-    result = run(
-        "setup-global-model-choices.sh", "--config", str(target), "--overwrite",
-        cwd=tmp_path, env=env,
-    )
-    assert result.returncode == 1
-    assert "Error parsing existing config" in result.stderr
-    assert target.read_text() == original
-    assert not (target.parent / "backups").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -7220,7 +6910,6 @@ def test_architecture_root_scripts_respect_package_layers():
         "compare_opencode_runs.py",
         "guard-project.py",
         "recommend-models.py",
-        "select-openrouter-models-optimized-for-cost.py",
         "show-model-setup.py",
         "toolkit_version.py",
     }
@@ -9414,8 +9103,7 @@ def test_c0_entrypoint_error_exit_codes(tmp_path):
         ("setup-vibe.sh", ["--definitely-not-a-flag"], 1),
         ("setup-model-choices.sh", ["--config", "x"], 1),
         ("setup-model-choices.sh", ["--project-root", str(missing)], 1),
-        ("setup-global-model-choices.sh", ["--config"], 1),
-        ("setup-global-model-choices.sh", ["--models-file", str(missing / "models.json")], 1),
+        ("setup-model-choices.sh", ["--global", "--models-file", str(missing / "models.json")], 1),
         ("setup-handoff.sh", ["--on-conflict"], 1),
         ("setup-handoff.sh", ["--on-conflict", "bogus"], 2),
         ("global-handoff-setup.sh", ["--on-conflict"], 1),
@@ -9427,7 +9115,6 @@ def test_c0_entrypoint_error_exit_codes(tmp_path):
         ("setup-commands.sh", ["--local", "--project-root", str(project), "--commands", "not-a-command"], 2),
         ("guard-project.py", ["--permission-format", "bogus"], 2),
         ("recommend-models.py", ["--offline", "--catalog-cache", str(missing / "cache.json")], 1),
-        ("select-openrouter-models-optimized-for-cost.py", ["--bogus"], 2),
         ("show-model-setup.py", ["--project-root", str(missing)], 1),
     ]
     for script, args, expected in cases:
@@ -9459,8 +9146,8 @@ def test_c0_mutating_entrypoints_write_only_to_isolated_temp_paths(tmp_path):
     assert (project / "opencode.jsonc").is_file()
     assert not (tmp_path / "home" / ".config" / "opencode" / "opencode.jsonc").exists()
 
-    legacy = run("setup-global-model-choices.sh", cwd=project, env=env)
-    assert legacy.returncode == 0, legacy.stderr
+    global_install = run("setup-model-choices.sh", "--global", cwd=project, env=env)
+    assert global_install.returncode == 0, global_install.stderr
     assert (tmp_path / "home" / ".config" / "opencode" / "opencode.jsonc").is_file()
 
     fake = _write_fake_recommend(tmp_path / "fake_recommend.py")

@@ -22,10 +22,9 @@ Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/
 
 | File | Category | Purpose |
 | ----- | ----- | ----- |
-| `vibe` | Launcher (2.2.0 bridge) | Additive bridge CLI mapping `vibe setup`, `vibe guard`, `vibe models show|install|recommend|search`, `vibe commands`, `vibe audit compare|compute`, `vibe wiki-check`, and `vibe version`. Use `vibe`; old commands remain unchanged until v3.0.0. |
+| `vibe` | Launcher (2.2.0 bridge) | Additive bridge CLI mapping `vibe setup`, `vibe guard`, `vibe models show|install|recommend|search`, `vibe commands`, `vibe audit compare|compute`, `vibe wiki-check`, and `vibe version`. Use `vibe`; legacy commands are removed in the v3.0.0 cleanup. |
 | `setup-vibe.sh` | Setup | One-command greenfield setup for new projects. Auto-selects models (frontier/cheap tiers), installs guardrails, installs `workflow` commands by default, and validates the final config. Add `--install-practices` for practices commands and wiki scaffold (`--no-wiki` omits wiki); supports `--dry-run`, `--yes-apply`, `--global-models`, `--global-commands`, `--skip-customized`, and other options for repeat runs. Gracefully falls back from session metrics → catalog → hardcoded defaults if network is unavailable. **Recommended for first-time users.** |
-| `setup-model-choices.sh` | Installer | **Recommended** wrapper that installs model choices into the **project-local** `opencode.jsonc` by default (pass `--global` for `~/.config/opencode/opencode.jsonc`). Model-only by default (`model`, `small_model`, `complex`/`routine`/`explore` profiles); does not modify permissions, compaction, or the `build` agent. `--with-profile-defaults` adds compaction and disables `build`. Forwards `--models-file`, `--dry-run`, `--overwrite`, `--strict`, and `--project-root`; rejects `--config` (use the deprecated script for a custom path). |
-| `setup-global-model-choices.sh` | Installer (deprecated) | Legacy installer. Safely deep-merges (or overwrites model-owned keys with `--overwrite`, preserving other keys) the `complex` / `routine` Tab profiles and cheap `@explore` sub-agent pinning into `~/.config/opencode/opencode.jsonc` with schema pre-validation and backups. Supports `--local`/`--global`/`--project-root`, `--with-profile-defaults`, and `--config <path>`. Prints a deprecation warning; use `setup-model-choices.sh` instead. Scheduled for removal in v3.0.0. |
+| `setup-model-choices.sh` | Installer | **Recommended** wrapper that installs model choices into the **project-local** `opencode.jsonc` by default (pass `--global` for `~/.config/opencode/opencode.jsonc`). Model-only by default (`model`, `small_model`, `complex`/`routine`/`explore` profiles); does not modify permissions, compaction, or the `build` agent. `--with-profile-defaults` adds compaction and disables `build`. Forwards `--models-file`, `--dry-run`, `--overwrite`, `--strict`, and `--project-root`; rejects `--config` (use `--local`/`--global` with `--project-root`). |
 | `show-model-setup.py` | Viewer | Read-only report of configured models: global, project-local, and merged effective config, plus optional TUI state. Flags: `--global`, `--local`, `--effective`, `--state` (additive), `--json`, and `--project-root`. Honors `XDG_CONFIG_HOME`/`XDG_STATE_HOME`/`SNAP_REAL_HOME`. |
 | `global-handoff-setup.sh` | Installer | Installs the `handoff`-tagged commands (`handoff`, `resume`, `handoff-auto`, `resume-auto`) into `~/.config/opencode/commands/` with `644` permissions, timestamped backups of changed files, and collision handling for customized files (`--skip-customized`, `--on-conflict backup|skip|ask`, `--version`). |
 | `setup-handoff.sh` | Installer | Installs the same `handoff`-tagged commands into `./.opencode/commands/` (local scope) with the same collision handling/options; `--exclude` adds `.opencode/` and `.handoff.md` to `.git/info/exclude`. |
@@ -48,7 +47,6 @@ Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/
 | `compare_opencode_runs.py` | Telemetry | Lists recent sessions (`--list`) with recorded cost, working directory, and a total-cost footer, optionally filtered by `--days N` or `--dir`; `--estimate-auto-cost SLUG` estimates the missing cost of zero-cost `openrouter/auto` messages. Also compares recorded token/cost fields, cache-rate estimates, and root-assistant interval sums between a continuous session and handoff sessions. |
 | `active_compute_time.py` | Telemetry | Reports overlapping (`union`) versus raw (`sum`) assistant-message wall-clock intervals. These are observational durations, not guaranteed LLM execution time. |
 | `zdrcompliant-model-search.sh` | Utility | Quick read-only search for the cheapest tool-capable models with Zero Data Retention endpoints. Pass `--all` to include models without tool support. Requires network access; no files are modified. |
-| `select-openrouter-models-optimized-for-cost.py` | Deprecated | Generates an `openrouter/auto-code` config and prints a deprecation warning. **Superseded** by the pinned flow: `recommend-models.py --engine-select --output candidate_models.json` then `setup-model-choices.sh`. `auto-code` can fail when OpenRouter's routing pool rejects restricted slugs, so prefer the pinned `complex` / `routine` setup. Scheduled for removal in v3.0.0. |
 
 ## 2. Detailed Workstation & Repository Setup
 
@@ -646,10 +644,15 @@ The compatibility document is the canonical source for version support and verif
 - **Database:** scripts read only `session` and `message`; `parent_id` and `directory` are optional. Without `parent_id`, child sessions are not expanded; without `directory`, listings show `-`. Both tools open the database read-only.
 - **Python:** standard library only; no third-party packages are required.
 - **Version:** every setup and guard entry point (including `setup-handoff.sh` and `global-handoff-setup.sh`) accepts `--version`; `python3 toolkit_version.py [--json]` reports the toolkit and detected OpenCode versions.
-- **OpenCode CLI:** `setup-model-choices.sh` (and the deprecated `setup-global-model-choices.sh`) validate the candidate config through `vibe_toolkit.config_io` under an isolated `HOME` (`debug config --pure` on OpenCode v1, `--standalone` on v2). If the CLI is missing, the installer warns and skips validation; `select-openrouter-models-optimized-for-cost.py` warns but still writes; pass `--require-validation` there to make a missing CLI fatal.
+- **OpenCode CLI:** `setup-model-choices.sh` validates the candidate config through `vibe_toolkit.config_io` under an isolated `HOME` (`debug config --pure` on OpenCode v1, `--standalone` on v2). If the CLI is missing, the installer warns and skips validation.
 - **Permission schema:** `guard-project.py` emits V1 `permission` rules on OpenCode 1.x and automatically emits V2 `permissions`/`agents` on OpenCode 2.x. Use `--permission-format v1|v2` to override.
 - **Access guardrails:** the project config denies `~/.ssh`, `~/.aws`, and `~/.gnupg` and keeps `explore` read-only. OpenCode 1.x sets `external_directory: ask`; OpenCode 2.x denies external directories and re-allows only the toolkit directory and the live OpenCode database path. Bash rules (`sudo *` deny) are defense-in-depth; use a container for hard isolation.
 - **Network:** `--check-config`, `--check-file`, catalog fetches, and `zdrcompliant-model-search.sh` need network access. Use `recommend-models.py --catalog-cache <path> --offline` for repeat or air-gapped audits.
+
+Removed in v3.0.0: `setup-global-model-choices.sh` (use
+`setup-model-choices.sh --global` or `vibe models install --global`) and
+`select-openrouter-models-optimized-for-cost.py` (use the pinned
+`recommend-models.py --engine-select --output candidate_models.json` flow).
 
 Migrating from an older setup:
 
@@ -673,7 +676,6 @@ The toolkit is opinionated: most tools produce a useful result with **no flags**
 |------|-------------------|---------|
 | `setup-vibe.sh` | Interactive local setup (plan → confirm) | after confirm |
 | `setup-model-choices.sh` | Install models into project `opencode.jsonc` (local) | yes |
-| `setup-global-model-choices.sh` | Deprecated; installs global config | yes |
 | `setup-handoff.sh` | Install command templates into `./.opencode/commands/` | yes |
 | `global-handoff-setup.sh` | Install handoff/resume command templates globally | yes |
 | `setup-commands.sh` | Granular command selection/status installation | yes (with `--dry-run`) |
@@ -683,4 +685,3 @@ The toolkit is opinionated: most tools produce a useful result with **no flags**
 | `compare_opencode_runs.py` | Read-only recent-sessions list | no |
 | `active_compute_time.py` | Measure the most recent root session (`--last N`) | no |
 | `zdrcompliant-model-search.sh` | List cheapest ZDR, tool-capable models | no (network) |
-| `select-openrouter-models-optimized-for-cost.py` | Deprecated; use the pinned two-step flow | yes |
