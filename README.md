@@ -51,8 +51,8 @@ For an existing project or manual control, follow
 
 ## `vibe` CLI bridge
 
-2.2.0 adds an additive `vibe` launcher. Use `vibe`; legacy commands remain
-available only until the v3.0.0 cleanup completes.
+2.2.0 adds an additive `vibe` launcher. Use `vibe`; legacy commands are being
+removed during the v3.0.0 cleanup.
 
 ```bash
 vibe setup                    # maps setup-vibe.sh

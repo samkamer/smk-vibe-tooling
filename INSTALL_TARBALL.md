@@ -83,7 +83,7 @@ Resulting layout:
 ```
 
 The 2.2.0 archive includes the additive `vibe` CLI launcher (`vibe --help`).
-Use `vibe`; old commands remain unchanged until v3.0.0.
+Use `vibe`; legacy commands are being removed during the v3.0.0 cleanup.
 
 ## Add `tools/` to your PATH
 

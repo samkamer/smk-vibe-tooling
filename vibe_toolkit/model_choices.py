@@ -9,7 +9,7 @@ from pathlib import Path
 from . import models
 from .version import summary
 
-LOCAL_USAGE = """Usage: setup-model-choices.sh [OPTIONS]
+LOCAL_USAGE = """Usage: {command} [OPTIONS]
 
 Install or merge OpenCode model choices. Defaults to the project-local
 <project-root>/opencode.jsonc. Use --global for ~/.config/opencode/opencode.jsonc.
@@ -89,7 +89,7 @@ def _run_setup(
     return models.main(args)
 
 
-def _run_local(argv: list[str]) -> int:
+def _run_local(argv: list[str], command: str) -> int:
     scope = "local"
     project_root = ""
     models_file = ""
@@ -128,19 +128,19 @@ def _run_local(argv: list[str]) -> int:
             project_root = arg.split("=", 1)[1]
         elif arg == "--config" or arg.startswith("--config="):
             print(
-                "Error: --config is not supported by setup-model-choices.sh; use --local/--global and --project-root.",
+                f"Error: --config is not supported by {command}; use --local/--global and --project-root.",
                 file=sys.stderr,
             )
             return 1
         elif arg in ("-h", "--help"):
-            print(LOCAL_USAGE, end="")
+            print(LOCAL_USAGE.format(command=command), end="")
             return 0
         elif arg == "--version":
             print(summary())
             return 0
         else:
             print(f"Unknown option: {arg}", file=sys.stderr)
-            print(LOCAL_USAGE, end="", file=sys.stderr)
+            print(LOCAL_USAGE.format(command=command), end="", file=sys.stderr)
             return 1
         index += 1
     return _run_setup(
@@ -154,9 +154,13 @@ def _run_local(argv: list[str]) -> int:
     )
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    command: str = "setup-model-choices.sh",
+) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    return _run_local(args)
+    return _run_local(args, command)
 
 
 if __name__ == "__main__":

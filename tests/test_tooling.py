@@ -9404,6 +9404,23 @@ def test_c4b_vibe_subcommand_help_and_version_parity(tmp_path, old_script, vibe_
     assert "vibe-toolkit" in vibe_version.stdout + vibe_version.stderr
 
 
+def test_c4b_model_install_help_uses_invoked_command_name(tmp_path):
+    env = _isolated_env(tmp_path)
+    vibe_help = run("vibe", "models", "install", "--help", cwd=tmp_path, env=env)
+    assert vibe_help.returncode == 0, vibe_help.stderr
+    assert "Usage: vibe models install [OPTIONS]" in vibe_help.stdout
+
+    legacy_help = run("setup-model-choices.sh", "--help", cwd=tmp_path, env=env)
+    assert legacy_help.returncode == 0, legacy_help.stderr
+    assert "Usage: setup-model-choices.sh [OPTIONS]" in legacy_help.stdout
+
+    rejected = run(
+        "vibe", "models", "install", "--config", "x", cwd=tmp_path, env=env
+    )
+    assert rejected.returncode == 1
+    assert "vibe models install" in rejected.stderr
+
+
 def test_c4b_vibe_subcommand_effects_and_commands_exclude_parity(tmp_path):
     env = _isolated_env(tmp_path)
 
