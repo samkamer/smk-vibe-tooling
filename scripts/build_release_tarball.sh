@@ -38,10 +38,6 @@ COMMAND_SCRIPTS=(
   vibe
   zdrcompliant-model-search.sh
 )
-INTERNAL_MODULES=(
-  opencode_config.py
-  opencode_sessions.py
-)
 PACKAGE_MODULES=(
   __init__.py
   catalogs.py
@@ -105,13 +101,10 @@ copy_required() {
   chmod 644 "$dest"
 }
 
-# Commands + internal compatibility modules go in tools/ so SCRIPT_DIR resolves.
+# Commands go in tools/ so SCRIPT_DIR resolves.
 for script in "${COMMAND_SCRIPTS[@]}"; do
   copy_required "${ROOT}/${script}" "${BUILD}/tools/${script}"
   chmod 755 "${BUILD}/tools/${script}"
-done
-for module in "${INTERNAL_MODULES[@]}"; do
-  copy_required "${ROOT}/${module}" "${BUILD}/tools/${module}"
 done
 
 # Shared package modules (explicit list; never copy __pycache__ or stray files).

@@ -726,7 +726,7 @@ docs/
   guard-project.md
   handoff.md resume.md handoff-auto.md resume-auto.md   (reference copies)
 tools/
-  <all commands .sh/.py, including opencode_config.py and opencode_sessions.py>
+  <all commands .sh/.py>
   handoff.md resume.md handoff-auto.md resume-auto.md    (working templates)
   candidate_models.example.json
 ```

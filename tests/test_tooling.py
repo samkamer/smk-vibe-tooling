@@ -30,6 +30,12 @@ HANDOFF_FILES = [spec.filename for spec in CATALOG_SPECS if "handoff" in spec.ta
 WORKFLOW_FILES = [spec.filename for spec in CATALOG_SPECS if spec.group == "workflow"]
 NON_WIKI_FILES = [spec.filename for spec in CATALOG_SPECS if "wiki" not in spec.tags]
 
+from vibe_toolkit import catalogs as vt_catalogs
+from vibe_toolkit import config_io as vt_config_io
+from vibe_toolkit import fsutil as vt_fsutil
+from vibe_toolkit import models as vt_models
+from vibe_toolkit import sessions as vt_sessions
+
 
 def run(script, *args, cwd, env=None, input_text=None, stdin=None):
     merged_env = os.environ.copy()
@@ -1485,15 +1491,6 @@ spec = importlib.util.spec_from_file_location(
     assert "not a measured saving" in src, "Should explicitly note it is not a measured saving"
 
 
-def _load_opencode_sessions_module():
-    spec = importlib.util.spec_from_file_location(
-        "opencode_sessions", REPO_ROOT / "opencode_sessions.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def _readonly_conn(db):
     return sqlite3.connect(f"file:{db}?mode=ro", uri=True)
 
@@ -1501,9 +1498,8 @@ def _readonly_conn(db):
 def test_fetch_recent_root_sessions_returns_ordered_roots(tmp_path):
     db = tmp_path / "opencode.db"
     _create_many_sessions_db(db, num_roots=25, num_children=5)
-    module = _load_opencode_sessions_module()
     conn = _readonly_conn(db)
-    ids = module.fetch_recent_root_sessions(conn, 20)
+    ids = vt_sessions.fetch_recent_root_sessions(conn, 20)
     conn.close()
 
     assert len(ids) == 20
@@ -1515,9 +1511,8 @@ def test_fetch_recent_root_sessions_returns_ordered_roots(tmp_path):
 def test_fetch_recent_root_sessions_excludes_children(tmp_path):
     db = tmp_path / "opencode.db"
     _create_many_sessions_db(db, num_roots=10, num_children=10)
-    module = _load_opencode_sessions_module()
     conn = _readonly_conn(db)
-    ids = module.fetch_recent_root_sessions(conn, 20)
+    ids = vt_sessions.fetch_recent_root_sessions(conn, 20)
     conn.close()
 
     assert len(ids) == 10
@@ -1527,9 +1522,8 @@ def test_fetch_recent_root_sessions_excludes_children(tmp_path):
 def test_fetch_recent_root_sessions_handles_fewer_than_limit(tmp_path):
     db = tmp_path / "opencode.db"
     _create_many_sessions_db(db, num_roots=5, num_children=0)
-    module = _load_opencode_sessions_module()
     conn = _readonly_conn(db)
-    ids = module.fetch_recent_root_sessions(conn, 20)
+    ids = vt_sessions.fetch_recent_root_sessions(conn, 20)
     conn.close()
 
     assert len(ids) == 5
@@ -1538,9 +1532,8 @@ def test_fetch_recent_root_sessions_handles_fewer_than_limit(tmp_path):
 def test_fetch_recent_root_sessions_limit_zero_returns_all(tmp_path):
     db = tmp_path / "opencode.db"
     _create_many_sessions_db(db, num_roots=100, num_children=0)
-    module = _load_opencode_sessions_module()
     conn = _readonly_conn(db)
-    ids = module.fetch_recent_root_sessions(conn, 0)
+    ids = vt_sessions.fetch_recent_root_sessions(conn, 0)
     conn.close()
 
     assert len(ids) == 100
@@ -1944,57 +1937,39 @@ def test_select_no_validate_skips_cli(monkeypatch, tmp_path):
     assert out_path.exists()
 
 
-# Tests for opencode_config module
-def _load_opencode_config_module():
-    spec = importlib.util.spec_from_file_location(
-        "opencode_config",
-        REPO_ROOT / "opencode_config.py",
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+# Tests for vibe_toolkit config helpers
+def test_vibe_toolkit_candidate_models():
+    """CANDIDATE_MODELS contains expected models."""
+    assert isinstance(vt_catalogs.CANDIDATE_MODELS, list)
+    assert len(vt_catalogs.CANDIDATE_MODELS) > 0
+    assert "anthropic/claude-sonnet-4.6" in vt_catalogs.CANDIDATE_MODELS
+    assert "deepseek/deepseek-v4.1-flash-1017" in vt_catalogs.CANDIDATE_MODELS
 
 
-def test_opencode_config_candidate_models():
-    """CANDIDATE_MODELS is properly exported and contains expected models."""
-    module = _load_opencode_config_module()
-    
-    assert isinstance(module.CANDIDATE_MODELS, list)
-    assert len(module.CANDIDATE_MODELS) > 0
-    assert "anthropic/claude-sonnet-4.6" in module.CANDIDATE_MODELS
-    assert "deepseek/deepseek-v4.1-flash-1017" in module.CANDIDATE_MODELS
-
-
-def test_opencode_config_model_tiers():
+def test_vibe_toolkit_model_tiers():
     """MODEL_TIERS is properly partitioned into frontier and cheap."""
-    module = _load_opencode_config_module()
-    
-    assert "frontier" in module.MODEL_TIERS
-    assert "cheap" in module.MODEL_TIERS
-    assert isinstance(module.MODEL_TIERS["frontier"], list)
-    assert isinstance(module.MODEL_TIERS["cheap"], list)
-    assert len(module.MODEL_TIERS["frontier"]) > 0
-    assert len(module.MODEL_TIERS["cheap"]) > 0
-    assert "anthropic/claude-sonnet-4.6" in module.MODEL_TIERS["frontier"]
-    assert "deepseek/deepseek-v4.1-flash-1017" in module.MODEL_TIERS["cheap"]
+    assert "frontier" in vt_catalogs.MODEL_TIERS
+    assert "cheap" in vt_catalogs.MODEL_TIERS
+    assert isinstance(vt_catalogs.MODEL_TIERS["frontier"], list)
+    assert isinstance(vt_catalogs.MODEL_TIERS["cheap"], list)
+    assert len(vt_catalogs.MODEL_TIERS["frontier"]) > 0
+    assert len(vt_catalogs.MODEL_TIERS["cheap"]) > 0
+    assert "anthropic/claude-sonnet-4.6" in vt_catalogs.MODEL_TIERS["frontier"]
+    assert "deepseek/deepseek-v4.1-flash-1017" in vt_catalogs.MODEL_TIERS["cheap"]
 
 
 def test_strip_jsonc_removes_line_comments():
     """strip_jsonc removes // line comments."""
-    module = _load_opencode_config_module()
-    
     text = '{"key": "value"} // this is a comment'
-    result = module.strip_jsonc(text)
+    result = vt_config_io.strip_jsonc(text)
     assert "//" not in result
     assert "value" in result
 
 
 def test_strip_jsonc_removes_block_comments():
     """strip_jsonc removes /* block comments */."""
-    module = _load_opencode_config_module()
-    
     text = '{"key": /* comment */ "value"}'
-    result = module.strip_jsonc(text)
+    result = vt_config_io.strip_jsonc(text)
     assert "/*" not in result
     assert "*/" not in result
     assert "value" in result
@@ -2002,57 +1977,47 @@ def test_strip_jsonc_removes_block_comments():
 
 def test_strip_jsonc_removes_trailing_commas():
     """strip_jsonc removes trailing commas before } and ]."""
-    module = _load_opencode_config_module()
-    
     text = '{"key": "value",} // comment\n["a",]'
-    result = module.strip_jsonc(text)
+    result = vt_config_io.strip_jsonc(text)
     assert result.count(",}") == 0
     assert result.count(",]") == 0
 
 
 def test_strip_jsonc_preserves_string_content():
     """strip_jsonc preserves content inside strings, including special chars."""
-    module = _load_opencode_config_module()
-    
     text = r'{"comment": "this // is not a comment", "url": "https://example.com"}'
-    result = module.strip_jsonc(text)
+    result = vt_config_io.strip_jsonc(text)
     assert "//" in result  # The // inside string is preserved
     assert "https://example.com" in result
 
 
 def test_deep_merge_shallow():
     """deep_merge combines two flat dicts."""
-    module = _load_opencode_config_module()
-    
     base = {"a": 1, "b": 2}
     overlay = {"b": 3, "c": 4}
-    result = module.deep_merge(base, overlay)
-    
+    result = vt_config_io.deep_merge(base, overlay)
+
     assert result == {"a": 1, "b": 3, "c": 4}
     assert base == {"a": 1, "b": 2}  # Original unchanged
 
 
 def test_deep_merge_nested():
     """deep_merge recursively merges nested dicts."""
-    module = _load_opencode_config_module()
-    
     base = {"x": {"a": 1, "b": 2}, "y": 10}
     overlay = {"x": {"b": 3, "c": 4}, "z": 20}
-    result = module.deep_merge(base, overlay)
-    
+    result = vt_config_io.deep_merge(base, overlay)
+
     assert result == {"x": {"a": 1, "b": 3, "c": 4}, "y": 10, "z": 20}
     assert base["x"]["b"] == 2  # Original unchanged
 
 
 def test_backup_file_creates_backup(tmp_path):
-    """backup_file creates a timestamped copy in the same directory."""
-    module = _load_opencode_config_module()
-    
+    """backup_file creates a timestamped copy in the requested directory."""
     orig_file = tmp_path / "config.json"
     orig_file.write_text('{"key": "value"}')
-    
-    backup_path = module.backup_file(orig_file)
-    
+
+    backup_path = vt_fsutil.backup_file(orig_file, backup_dir=orig_file.parent)
+
     assert backup_path.exists()
     assert backup_path.name.startswith("config.")
     assert backup_path.name.endswith(".bak")
@@ -2061,44 +2026,36 @@ def test_backup_file_creates_backup(tmp_path):
 
 def test_backup_file_raises_if_not_exists(tmp_path):
     """backup_file raises FileNotFoundError if file does not exist."""
-    module = _load_opencode_config_module()
-    
     missing = tmp_path / "missing.json"
-    
+
     with pytest.raises(FileNotFoundError):
-        module.backup_file(missing)
+        vt_fsutil.backup_file(missing)
 
 
 def test_validate_candidates_valid_minimal(tmp_path):
     """validate_candidates accepts minimal valid JSON."""
-    module = _load_opencode_config_module()
-    
     override = tmp_path / "override.json"
     override.write_text("{}")
-    
-    is_valid, detail = module.validate_candidates(override)
-    
+
+    is_valid, detail = vt_models.validate_candidates(override)
+
     assert is_valid
     assert "valid" in detail
 
 
 def test_validate_candidates_with_models_list(tmp_path):
     """validate_candidates accepts models list."""
-    module = _load_opencode_config_module()
-    
     override = tmp_path / "override.json"
     override.write_text('{"models": ["openai/gpt-4", "anthropic/claude-3"]}')
-    
-    is_valid, detail = module.validate_candidates(override)
-    
+
+    is_valid, detail = vt_models.validate_candidates(override)
+
     assert is_valid
     assert "valid" in detail
 
 
 def test_validate_candidates_with_jsonc(tmp_path):
     """validate_candidates strips comments before parsing."""
-    module = _load_opencode_config_module()
-    
     override = tmp_path / "override.jsonc"
     override.write_text('''
     {
@@ -2107,131 +2064,94 @@ def test_validate_candidates_with_jsonc(tmp_path):
         /* exclude cheap */ "exclude": []
     }
     ''')
-    
-    is_valid, detail = module.validate_candidates(override)
-    
+
+    is_valid, detail = vt_models.validate_candidates(override)
+
     assert is_valid
 
 
 def test_validate_candidates_missing_file(tmp_path):
     """validate_candidates rejects missing file."""
-    module = _load_opencode_config_module()
-    
     missing = tmp_path / "missing.json"
-    
-    is_valid, detail = module.validate_candidates(missing)
-    
+
+    is_valid, detail = vt_models.validate_candidates(missing)
+
     assert not is_valid
     assert "not found" in detail
 
 
 def test_validate_candidates_invalid_json(tmp_path):
     """validate_candidates rejects invalid JSON."""
-    module = _load_opencode_config_module()
-    
     override = tmp_path / "override.json"
     override.write_text("{invalid json")
-    
-    is_valid, detail = module.validate_candidates(override)
-    
+
+    is_valid, detail = vt_models.validate_candidates(override)
+
     assert not is_valid
     assert "parse error" in detail.lower()
 
 
 def test_validate_candidates_non_dict_root(tmp_path):
     """validate_candidates rejects non-dict root."""
-    module = _load_opencode_config_module()
-    
     override = tmp_path / "override.json"
     override.write_text('["list", "not", "dict"]')
-    
-    is_valid, detail = module.validate_candidates(override)
-    
+
+    is_valid, detail = vt_models.validate_candidates(override)
+
     assert not is_valid
     assert "object" in detail
 
 
 def test_validate_candidates_models_not_list(tmp_path):
     """validate_candidates rejects if models is not a list."""
-    module = _load_opencode_config_module()
-    
     override = tmp_path / "override.json"
     override.write_text('{"models": "openai/gpt-4"}')
-    
-    is_valid, detail = module.validate_candidates(override)
-    
+
+    is_valid, detail = vt_models.validate_candidates(override)
+
     assert not is_valid
     assert "list" in detail
 
 
 def test_validate_candidates_models_non_string_item(tmp_path):
     """validate_candidates rejects non-string items in models list."""
-    module = _load_opencode_config_module()
-    
     override = tmp_path / "override.json"
     override.write_text('{"models": ["openai/gpt-4", 123]}')
-    
-    is_valid, detail = module.validate_candidates(override)
-    
+
+    is_valid, detail = vt_models.validate_candidates(override)
+
     assert not is_valid
     assert "string" in detail
 
 
-def test_validate_config_with_opencode_cli_unavailable(monkeypatch):
-    """validate_config_with_opencode_cli returns ok=True when CLI unavailable."""
-    module = _load_opencode_config_module()
-    
-    # Mock shutil.which to simulate CLI not found
+def test_validate_config_text_unavailable(monkeypatch):
+    """validate_config_text returns ok=True when the CLI unavailable."""
     monkeypatch.setattr("shutil.which", lambda x: None)
-    
-    is_valid, detail = module.validate_config_with_opencode_cli('{"key": "value"}')
-    
+
+    is_valid, detail = vt_config_io.validate_config_text('{"key": "value"}')
+
     assert is_valid
     assert "unavailable" in detail
 
 
-def test_import_opencode_config_module():
-    """opencode_config.py can be imported without errors."""
-    module = _load_opencode_config_module()
-    
-    # Verify all required exports exist
-    assert hasattr(module, "CANDIDATE_MODELS")
-    assert hasattr(module, "MODEL_TIERS")
-    assert hasattr(module, "strip_jsonc")
-    assert hasattr(module, "deep_merge")
-    assert hasattr(module, "backup_file")
-    assert hasattr(module, "validate_config_with_opencode_cli")
-    assert hasattr(module, "validate_candidates")
-    # Snap-aware path functions
-    assert hasattr(module, "get_opencode_home")
-    assert hasattr(module, "get_opencode_config_home")
-
-
 def test_get_opencode_home_without_snap_real_home(monkeypatch):
     """get_opencode_home() returns ~/.local/share/opencode when SNAP_REAL_HOME is not set."""
-    module = _load_opencode_config_module()
-    
-    # Ensure SNAP_REAL_HOME is not set
     monkeypatch.delenv("SNAP_REAL_HOME", raising=False)
-    
-    result = module.get_opencode_home()
-    
-    # Should resolve to ~/.local/share/opencode
+
+    result = vt_config_io.get_opencode_home()
+
     assert result == Path.home() / ".local" / "share" / "opencode"
     assert str(result).endswith(".local/share/opencode")
 
 
 def test_get_opencode_home_with_snap_real_home(monkeypatch, tmp_path):
     """get_opencode_home() returns $SNAP_REAL_HOME/.local/share/opencode when SNAP_REAL_HOME is set."""
-    module = _load_opencode_config_module()
-    
     snap_home = tmp_path / "snap_real_home"
     snap_home.mkdir()
     monkeypatch.setenv("SNAP_REAL_HOME", str(snap_home))
-    
-    result = module.get_opencode_home()
-    
-    # Should resolve to SNAP_REAL_HOME/.local/share/opencode, not real home
+
+    result = vt_config_io.get_opencode_home()
+
     expected = snap_home / ".local" / "share" / "opencode"
     assert result == expected
     assert str(snap_home) in str(result)
@@ -2239,29 +2159,22 @@ def test_get_opencode_home_with_snap_real_home(monkeypatch, tmp_path):
 
 def test_get_opencode_config_home_without_snap_real_home(monkeypatch):
     """get_opencode_config_home() returns ~/.config/opencode when SNAP_REAL_HOME is not set."""
-    module = _load_opencode_config_module()
-    
-    # Ensure SNAP_REAL_HOME is not set
     monkeypatch.delenv("SNAP_REAL_HOME", raising=False)
-    
-    result = module.get_opencode_config_home()
-    
-    # Should resolve to ~/.config/opencode
+
+    result = vt_config_io.get_opencode_config_home()
+
     assert result == Path.home() / ".config" / "opencode"
     assert str(result).endswith(".config/opencode")
 
 
 def test_get_opencode_config_home_with_snap_real_home(monkeypatch, tmp_path):
     """get_opencode_config_home() returns $SNAP_REAL_HOME/.config/opencode when SNAP_REAL_HOME is set."""
-    module = _load_opencode_config_module()
-    
     snap_home = tmp_path / "snap_real_home"
     snap_home.mkdir()
     monkeypatch.setenv("SNAP_REAL_HOME", str(snap_home))
-    
-    result = module.get_opencode_config_home()
-    
-    # Should resolve to SNAP_REAL_HOME/.config/opencode, not real home
+
+    result = vt_config_io.get_opencode_config_home()
+
     expected = snap_home / ".config" / "opencode"
     assert result == expected
     assert str(snap_home) in str(result)
@@ -2269,37 +2182,28 @@ def test_get_opencode_config_home_with_snap_real_home(monkeypatch, tmp_path):
 
 def test_snap_aware_paths_differ_from_home_when_in_snap(monkeypatch, tmp_path):
     """When SNAP_REAL_HOME is set, snap-aware paths differ from regular home paths."""
-    module = _load_opencode_config_module()
-    
     snap_home = tmp_path / "snap_real_home"
     snap_home.mkdir()
     monkeypatch.setenv("SNAP_REAL_HOME", str(snap_home))
-    
-    snap_data_path = module.get_opencode_home()
-    snap_config_path = module.get_opencode_config_home()
+
+    snap_data_path = vt_config_io.get_opencode_home()
+    snap_config_path = vt_config_io.get_opencode_config_home()
     real_home = Path.home()
-    
-    # Paths should NOT contain the real home directory
+
     assert str(real_home) not in str(snap_data_path)
     assert str(real_home) not in str(snap_config_path)
-    
-    # Paths SHOULD contain the snap home directory
     assert str(snap_home) in str(snap_data_path)
     assert str(snap_home) in str(snap_config_path)
 
 
 def test_snap_aware_paths_same_as_home_when_not_in_snap(monkeypatch):
     """When SNAP_REAL_HOME is not set, snap-aware paths are same as regular home paths."""
-    module = _load_opencode_config_module()
-    
-    # Ensure SNAP_REAL_HOME is not set
     monkeypatch.delenv("SNAP_REAL_HOME", raising=False)
-    
-    snap_data_path = module.get_opencode_home()
-    snap_config_path = module.get_opencode_config_home()
+
+    snap_data_path = vt_config_io.get_opencode_home()
+    snap_config_path = vt_config_io.get_opencode_config_home()
     real_home = Path.home()
-    
-    # Paths should be based on regular home
+
     assert snap_data_path == real_home / ".local" / "share" / "opencode"
     assert snap_config_path == real_home / ".config" / "opencode"
 
@@ -2354,35 +2258,26 @@ def test_recommend_models_optimize_for_choices():
 
 def test_recommend_models_model_tiers_frontier_in_code():
     """MODEL_TIERS['frontier'] contains frontier-tier models."""
-    module = _load_opencode_config_module()
-    
-    frontier = module.MODEL_TIERS.get("frontier", [])
+    frontier = vt_catalogs.MODEL_TIERS.get("frontier", [])
     assert len(frontier) > 0
-    
-    # Check for some expected frontier models
+
     assert any("anthropic/claude-sonnet" in m for m in frontier)
     assert any("openai/gpt-5.4" in m or "openai/gpt-" in m for m in frontier)
 
 
 def test_recommend_models_model_tiers_cheap_in_code():
     """MODEL_TIERS['cheap'] contains cheap-tier models."""
-    module = _load_opencode_config_module()
-    
-    cheap = module.MODEL_TIERS.get("cheap", [])
+    cheap = vt_catalogs.MODEL_TIERS.get("cheap", [])
     assert len(cheap) > 0
-    
-    # Check for some expected cheap models
+
     assert any("deepseek" in m or "z-ai/glm" in m or "openai/gpt-oss" in m for m in cheap)
 
 
 def test_recommend_models_frontier_and_cheap_tiers_partition():
     """Frontier and cheap tiers partition the candidates without overlap."""
-    module = _load_opencode_config_module()
-    
-    frontier = set(module.MODEL_TIERS.get("frontier", []))
-    cheap = set(module.MODEL_TIERS.get("cheap", []))
-    
-    # Tiers should not overlap
+    frontier = set(vt_catalogs.MODEL_TIERS.get("frontier", []))
+    cheap = set(vt_catalogs.MODEL_TIERS.get("cheap", []))
+
     overlap = frontier & cheap
     assert len(overlap) == 0, f"Frontier and cheap tiers overlap: {overlap}"
 
@@ -2431,8 +2326,7 @@ def test_recommend_models_optimize_for_cheapest_sorts_by_cost():
 
 def test_recommend_models_optimize_for_optimal_prioritizes_frontier():
     """The optimal optimization strategy prioritizes frontier models."""
-    module = _load_opencode_config_module()
-    frontier_models = module.MODEL_TIERS.get("frontier", [])
+    frontier_models = vt_catalogs.MODEL_TIERS.get("frontier", [])
     
     # Mock results with both frontier and cheap models
     results = [
@@ -2464,8 +2358,7 @@ def test_recommend_models_optimize_for_optimal_prioritizes_frontier():
 
 def test_recommend_models_optimize_for_balanced_prefers_frontier():
     """The balanced optimization strategy prefers frontier models with similar cost."""
-    module = _load_opencode_config_module()
-    frontier_models = module.MODEL_TIERS.get("frontier", [])
+    frontier_models = vt_catalogs.MODEL_TIERS.get("frontier", [])
     
     # Mock results
     results = [
@@ -2487,7 +2380,6 @@ def test_recommend_models_optimize_for_balanced_prefers_frontier():
     # At similar costs, frontier models are preferred
     assert sorted_results[1][3] in frontier_models
     assert sorted_results[2][3] in frontier_models
-    assert hasattr(module, "get_opencode_config_home")
 
 
 def test_active_compute_time_uses_snap_aware_paths(monkeypatch, tmp_path):
@@ -5074,8 +4966,7 @@ def test_snapcraft_defines_show_model_setup_app():
     assert "opencode-state:" in text
 
 
-def test_opencode_config_extracts_configured_models(tmp_path):
-    module = _load_opencode_config_module()
+def test_extracts_configured_models(tmp_path):
     cfg = tmp_path / "opencode.jsonc"
     cfg.write_text(json.dumps({
         "model": "openrouter/a/model",
@@ -5087,7 +4978,7 @@ def test_opencode_config_extracts_configured_models(tmp_path):
         },
     }))
 
-    entries = dict(module.extract_configured_models(cfg))
+    entries = dict(vt_models.extract_configured_models(cfg))
     assert entries["model"] == "openrouter/a/model"
     assert entries["small_model"] == "openrouter/b/small"
     assert entries["agent.complex.model"] == "openrouter/c/complex"
@@ -5493,11 +5384,13 @@ def test_m28_docs_restructure_and_canonical_links():
         "Make all four handoff/resume",
         "makes all four handoff/resume",
         "all four handoff/resume",
+        "opencode_config.py",
+        "opencode_sessions.py",
     ):
         assert stale not in guide, stale
     assert "compatibility.md" in guide
     assert "no uninstall option" in guide
-    assert "vibe_toolkit/sessions.py" in guide
+    assert "vibe_toolkit/" in guide
 
     commands = (REPO_ROOT / "docs" / "commands.md").read_text(encoding="utf-8")
     assert "Adding or extending commands" in commands
@@ -5722,7 +5615,6 @@ def test_release_tarball_explicit_allowlist_and_modes(tmp_path):
         "vibe",
         "zdrcompliant-model-search.sh",
     }
-    internal_modules = {"opencode_config.py", "opencode_sessions.py"}
     package_modules = {
         "__init__.py",
         "catalogs.py",
@@ -5757,7 +5649,7 @@ def test_release_tarball_explicit_allowlist_and_modes(tmp_path):
     }
 
     expected = {"README.md"} | {f"docs/{name}" for name in docs | templates | release_notes}
-    expected |= {f"tools/{name}" for name in command_scripts | internal_modules | templates}
+    expected |= {f"tools/{name}" for name in command_scripts | templates}
     expected |= {f"tools/vibe_toolkit/{name}" for name in package_modules}
     expected |= {"tools/VERSION", "tools/candidate_models.example.json"}
 
@@ -6448,22 +6340,11 @@ def test_fsutil_default_file_mode_respects_umask():
         os.umask(old)
 
 
-def test_model_defaults_match_opencode_config_tiers():
-    import sys
-
-    added = str(REPO_ROOT) not in sys.path
-    if added:
-        sys.path.insert(0, str(REPO_ROOT))
-    try:
-        from vibe_toolkit import models
-    finally:
-        if added:
-            sys.path.remove(str(REPO_ROOT))
-    config = _load_opencode_config_module()
-    tiers = config.MODEL_TIERS
-    assert models.DEFAULT_COMPLEX_MODEL == "openrouter/" + tiers["frontier"][0]
-    assert models.DEFAULT_ROUTINE_MODEL == "openrouter/" + tiers["cheap"][0]
-    assert models.DEFAULT_EXPLORE_MODEL == "openrouter/" + tiers["cheap"][0]
+def test_model_defaults_match_vibe_toolkit_tiers():
+    tiers = vt_catalogs.MODEL_TIERS
+    assert vt_models.DEFAULT_COMPLEX_MODEL == "openrouter/" + tiers["frontier"][0]
+    assert vt_models.DEFAULT_ROUTINE_MODEL == "openrouter/" + tiers["cheap"][0]
+    assert vt_models.DEFAULT_EXPLORE_MODEL == "openrouter/" + tiers["cheap"][0]
 
 
 # ---------------------------------------------------------------------------
@@ -6528,8 +6409,7 @@ def test_guard_v1_preserves_string_form_deny_all():
     assert module._perm_effect(explore_bash, "*") == "deny"
 
 
-def test_opencode_config_extracts_v2_configured_models(tmp_path):
-    module = _load_opencode_config_module()
+def test_extracts_v2_configured_models(tmp_path):
     cfg = tmp_path / "opencode.jsonc"
     cfg.write_text(json.dumps({
         "model": "openrouter/a/model",
@@ -6541,7 +6421,7 @@ def test_opencode_config_extracts_v2_configured_models(tmp_path):
         },
     }))
 
-    entries = dict(module.extract_configured_models(cfg))
+    entries = dict(vt_models.extract_configured_models(cfg))
     assert entries["model"] == "openrouter/a/model"
     assert entries["small_model"] == "openrouter/b/small"
     assert entries["agents.complex.model"] == "openrouter/c/complex"
@@ -7339,8 +7219,6 @@ def test_architecture_root_scripts_respect_package_layers():
         "active_compute_time.py",
         "compare_opencode_runs.py",
         "guard-project.py",
-        "opencode_config.py",
-        "opencode_sessions.py",
         "recommend-models.py",
         "select-openrouter-models-optimized-for-cost.py",
         "show-model-setup.py",
@@ -7358,20 +7236,6 @@ def test_architecture_root_scripts_respect_package_layers():
             assert layers[dependency] <= 1, (
                 f"root script {path.name} imports L2 {dependency}"
             )
-        import ast
-
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            imported: list[str] = []
-            if isinstance(node, ast.Import):
-                imported = [alias.name.split(".")[0] for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                imported = [node.module.split(".")[0]]
-            for name in imported:
-                assert name not in {"opencode_config", "opencode_sessions"}, (
-                    f"{path.name} imports legacy root module {name}; "
-                    "import vibe_toolkit owners directly"
-                )
 
 
 def test_architecture_single_owners_and_no_duplicate_helpers():
@@ -7422,29 +7286,6 @@ def test_architecture_single_owners_and_no_duplicate_helpers():
         "union_interval_ms": "vibe_toolkit/sessions.py",
         "fetch_recent_root_sessions": "vibe_toolkit/sessions.py",
     }
-    shim_only = {
-        "validate_config_with_opencode_cli": "vibe_toolkit/config_io.py",
-    }
-    allowed_shims = {
-        ("opencode_config.py", "backup_file"): "vibe_toolkit/fsutil.py",
-        ("opencode_config.py", "validate_config_with_opencode_cli"): "vibe_toolkit/config_io.py",
-    }
-
-    def is_delegating_shim(node: ast.FunctionDef) -> bool:
-        body = node.body
-        if (
-            body
-            and isinstance(body[0], ast.Expr)
-            and isinstance(body[0].value, ast.Constant)
-            and isinstance(body[0].value.value, str)
-        ):
-            body = body[1:]
-        return (
-            len(body) == 1
-            and isinstance(body[0], ast.Return)
-            and isinstance(body[0].value, ast.Call)
-        )
-
     defined_in_owner: dict[str, set[str]] = {}
     for path in source_files:
         rel = str(path.relative_to(REPO_ROOT))
@@ -7453,15 +7294,10 @@ def test_architecture_single_owners_and_no_duplicate_helpers():
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 defs.add(node.name)
-                owner = owners.get(node.name) or shim_only.get(node.name)
-                if owner is None or rel == owner:
-                    continue
-                assert allowed_shims.get((rel, node.name)) == owner, (
+                owner = owners.get(node.name)
+                assert owner is None or rel == owner, (
                     f"duplicate helper implementation {node.name} in {rel}; "
                     f"owner is {owner}"
-                )
-                assert is_delegating_shim(node), (
-                    f"{rel}:{node.name} must be a thin delegating shim"
                 )
             if isinstance(node, (ast.Assign, ast.AnnAssign)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -7511,29 +7347,6 @@ def test_architecture_single_owners_and_no_duplicate_helpers():
                 assert match.group(1) not in forbidden_shell_helpers, (
                     f"shell duplicate helper {match.group(1)} in {path.name}"
                 )
-
-
-def test_legacy_root_shims_delegate_to_package_owners():
-    import sys
-
-    if str(REPO_ROOT) not in sys.path:
-        sys.path.insert(0, str(REPO_ROOT))
-    from vibe_toolkit import catalogs, config_io, models, sessions
-
-    opencode_config = _load_opencode_config_module()
-    assert opencode_config.CANDIDATE_MODELS is catalogs.CANDIDATE_MODELS
-    assert opencode_config.MODEL_TIERS is catalogs.MODEL_TIERS
-    assert opencode_config.get_opencode_home is config_io.get_opencode_home
-    assert opencode_config.get_opencode_config_home is config_io.get_opencode_config_home
-    assert opencode_config.extract_configured_models is models.extract_configured_models
-    assert opencode_config.validate_candidates is models.validate_candidates
-
-    opencode_sessions = _load_opencode_sessions_module()
-    assert opencode_sessions.connect_readonly is sessions.connect_readonly
-    assert (
-        opencode_sessions.fetch_recent_root_sessions
-        is sessions.fetch_recent_root_sessions
-    )
 
 
 def test_architecture_debug_config_only_in_config_io():
@@ -7682,14 +7495,11 @@ def test_guard_semantic_problems_hints_upstream_debug_config_change():
 
 
 def test_architecture_public_wrappers_have_generic_cli_parity(tmp_path):
-    internal_root_modules = {"opencode_config.py", "opencode_sessions.py"}
     wrappers = sorted(
         [
             path.name
             for path in REPO_ROOT.iterdir()
-            if path.is_file()
-            and path.suffix in (".py", ".sh")
-            and path.name not in internal_root_modules
+            if path.is_file() and path.suffix in (".py", ".sh")
         ]
         + (["vibe"] if (REPO_ROOT / "vibe").is_file() else [])
     )

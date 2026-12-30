@@ -18,7 +18,7 @@ See [`docs/quickstart.md`](quickstart.md) for the 5-minute path. This guide cove
 
 ## 1. Repository Layout & File Roles
 
-Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/`). Notice that the command installers read the catalog templates from the toolkit directory (`SCRIPT_DIR`) and Python analytics scripts import package modules from `vibe_toolkit/`; the legacy root modules (`opencode_config.py`, `opencode_sessions.py`) remain only as compatibility shims.
+Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/`). Notice that the command installers read the catalog templates from the toolkit directory (`SCRIPT_DIR`) and Python analytics scripts import package modules from `vibe_toolkit/`.
 
 | File | Category | Purpose |
 | ----- | ----- | ----- |
@@ -32,8 +32,6 @@ Keep all toolkit files together in one folder (for example, `~/opencode-toolkit/
 | `setup-commands.sh` | Installer | Granular power-user command installer over the single catalog: `--local`/`--global`, `--group workflow|practices`, `--tag handoff|wiki`, `--commands`, `--all`, `--list` with installed status, `--install-wiki`/`--no-wiki`, plus dry-run/collision flags. Defaults to `workflow`. |
 | `handoff.md` & `resume.md` | Slash Commands | Standard checkpoint pair (< 350 words) with an explicit `Active File Map` (`path:start-end`) so fresh sessions read target files directly without `@explore` scans. |
 | `handoff-auto.md` & `resume-auto.md` | Slash Commands | Variants that add a `## Routing Hint` (`ROUTINE` vs. `COMPLEX`) for sessions using `openrouter/auto` or `openrouter/auto-code`. |
-| `opencode_config.py` | Compatibility shim | Re-exports package owners: model catalog constants (`vibe_toolkit/catalogs.py`), JSONC/path helpers (`vibe_toolkit/config_io.py`), backups (`vibe_toolkit/fsutil.py`), and configured-model extraction/validation (`vibe_toolkit/models.py`). Kept for existing scripts and callers. |
-| `opencode_sessions.py` | Compatibility shim | Thin re-export of read-only SQLite helpers in `vibe_toolkit/sessions.py`; analytics scripts use the package module directly. |
 | `guard-project.py` | Setup | Re-runnable project guard: creates `.scratch/{tmp,cache,toolchains,logs}`, gitignores `/.scratch/`, merges the OpenCode permission policy (V1 `permission` or V2 `permissions`, auto-detected), and writes `docs/agent-policy.md` plus `docs/engineering-practices.md`; `--install-commands` additionally installs workflow and non-wiki practices commands through the same catalog installer, and `--install-wiki` adds the wiki scaffold and wiki-tagged commands (backs up changed files, reports collisions, and exits non-zero if a template is missing). |
 | `toolkit_version.py` | Utility | Prints the toolkit and detected OpenCode versions (`--json`, `--major`); setup and guard entry points also accept `--version`. |
 | `guard-project.md` | Slash Command | Asks the agent to run `guard-project.py` (preview first) to initialize or refresh guardrails in the current project. |
